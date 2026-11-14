@@ -203,10 +203,11 @@ SF Pro, mediante los estilos de texto del sistema (`Tipo`). Respetan el tamaño 
 | `Tipo.entradilla` | `.title3` | 15 pt | 20 pt | Regular | Una o dos frases bajo el título de una pantalla, siempre en `textoSecundario` |
 | `Tipo.titulo` | `.title2` | 17 pt | 22 pt | Semibold | Cabecera de un detalle (conexión, Ayudante, Cuenta de Google, actualización) |
 | `Tipo.encabezado` | `.headline` | 13 pt | 16 pt | Bold | Título del panel y de diálogos; secciones de notas |
-| `Tipo.cuerpoEnfasis` | `.body` | 13 pt | 16 pt | Medium | Nombre de una conexión, título de un paso |
-| `Tipo.cuerpo` | `.body` | 13 pt | 16 pt | Regular | Texto general |
+| `Tipo.cuerpoEnfasis` | `.body` | 13 pt | 16 pt | Medium | Título de un paso, función en Permisos, mensaje del panel del código |
+| `Tipo.cuerpo` | `.body` | 13 pt | 16 pt | Regular | Texto general; nombre de una conexión en el panel |
 | `Tipo.apoyo` | `.callout` | 12 pt | 15 pt | Regular | Explicaciones, detalle de un paso, barra de acciones |
-| `Tipo.nota` | `.caption` | 10 pt | 13 pt | Regular | Estado de una fila, subtítulos |
+| `Tipo.estadoFila` | `.subheadline` | 11 pt | 14 pt | Regular | Estado bajo el nombre de una fila del panel, con la densidad del Centro de control |
+| `Tipo.nota` | `.caption` | 10 pt | 13 pt | Regular | Detalles del túnel, avisos del panel, subtítulos |
 | `Tipo.etiqueta` | `.caption2` | 10 pt | 13 pt | Semibold | Pastillas, rótulos en mayúsculas |
 | `Tipo.mono` / `Tipo.monoNota` | `.body` / `.caption` monoespaciada | 13 / 10 pt | 16 / 13 pt | Regular | Servidores, comandos, huellas |
 | `Tipo.codigo` | `.title2` monoespaciada | 17 pt | 22 pt | Semibold | Código de verificación |
@@ -247,7 +248,7 @@ Retícula de 2 pt (`Espacio`):
 
 | Token | Valor | Uso |
 | --- | --- | --- |
-| `Tamano.panel` | 360 | Ancho del panel: espacio para estado legible y acciones explícitas |
+| `Tamano.panel` | 340 | Ancho del panel: estado legible y acciones explícitas («Desconectar», «Reconectar») en una línea |
 | `Tamano.codigoAnchoIdeal` / `codigoAnchoMinimo` | 360 / 300 | Ventana del código: ancho normal y mínimo en pantallas estrechas |
 | `Tamano.codigoAltoIdeal` / `codigoAltoMinimo` / `codigoAltoMaximo` | 340 / 280 / 560 | Inicia a 340 pt, solo se reduce si la pantalla no permite los márgenes y admite redimensionarse hasta 560 pt; el contenido se desplaza si hace falta |
 | `Tamano.columnaFormulario` | 704 | Ancho máximo de las secciones de un `Form` agrupado en macOS 27 (medido). La barra de acciones usa la misma columna |
@@ -467,7 +468,7 @@ IconoCuadrado(simbolo: "shield.lefthalf.filled", color: Paleta.iconoAyudante,
 
 `FilaVPN` tiene:
 - un círculo opaco de 28 pt: `rellenoIntenso` en neutro, acento al conectar y el color del estado al 16 % cuando requiere atención;
-- el nombre en `cuerpoEnfasis` y el estado en `apoyo` con cifras tabulares, para dar legibilidad a la información principal;
+- el nombre en `cuerpo` y el estado en `estadoFila` con cifras tabulares: la densidad de los módulos del Centro de control;
 - un accesorio a la derecha con la acción explícita y un botón de detalles cuando corresponde. Los atajos `⌘1…⌘9` siguen disponibles.
 
 Cuando está desconectada, toda la fila es un botón con `EstiloFila` y el texto «Conectar». En los demás estados, la acción tiene un botón explícito: Desconectar, Reconectar, Cancelar, Añadir o Completar. El círculo es un indicador decorativo y no duplica controles para VoiceOver. «Código…» trae al frente la ventana de verificación existente. Los detalles se abren con un botón accesible, sin depender de un gesto sobre el texto.
@@ -537,7 +538,7 @@ Cuando está desconectada, toda la fila es un botón con `EstiloFila` y el texto
 
 ## 12. Diseño adaptable
 
-- **Panel:** 320 pt de ancho; con más de 8 conexiones, la lista se desplaza dentro de 8 filas de alto.
+- **Panel:** 340 pt de ancho; la cabecera resume el conjunto («1 conectada · 1 conectando») sin ocultar las VPN activas; con más de 8 conexiones, la lista se desplaza dentro de 8 filas de alto.
 - **Ajustes:** barra lateral de 210–300 pt y detalle flexible; mínimo 780 × 580. Revisado a 780 × 580, 820 × 640 y 1180 × 820. Las secciones crecen hasta 704 pt y después se centran; la barra de acciones sigue la misma columna.
 - **Permisos en General:** resumen de acciones para funciones utilizadas; hasta tres filas con función, motivo y acción concreta. El despliegue nativo muestra las restantes y la autorización conjunta. Una función opcional sin configurar no se marca como permiso faltante; un estado desconocido conserva esa incertidumbre.
 - **Diálogos:** ancho fijo y alto según el contenido. La ventana del código inicia compacta a 360 × 340 pt y permanece en el nivel flotante estándar mientras la operación esté activa; los textos largos envuelven (`.fixedSize(horizontal: false, vertical: true)`).

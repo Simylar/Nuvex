@@ -159,11 +159,11 @@ struct FilaVPN: View {
     private var textos: some View {
         VStack(alignment: .leading, spacing: Espacio.xxs / 2) {
             Text(vpn.name)
-                .font(Tipo.cuerpoEnfasis)
+                .font(Tipo.cuerpo)
                 .lineLimit(1)
             TimelineView(.periodic(from: .now, by: estado == .conectando ? 1 : 30)) { _ in
                 Text(descripcion)
-                    .font(Tipo.apoyo)
+                    .font(Tipo.estadoFila)
                     .monospacedDigit()
                     .foregroundStyle(colorDescripcion)
                     .lineLimit(2)
@@ -393,13 +393,9 @@ struct PanelVPN: View {
     private var resumen: String {
         if modelo.errorConsulta != nil || modelo.errorCargaConfiguracion != nil { return "Requiere atención" }
         if modelo.instalandoAyudante { return "Preparando conexión…" }
-        if !modelo.desconectando.isEmpty { return "Desconectando…" }
-        if modelo.hayConectando || !modelo.recuperando.isEmpty { return "Conectando…" }
-        switch modelo.conectadas {
-        case 0: return modelo.vpnsVisibles.isEmpty ? "" : "Sin conexiones activas"
-        case 1: return "1 conectada"
-        case let n: return "\(n) conectadas"
-        }
+        let conteo = modelo.conteoPanel
+        return Formato.resumenPanel(conectadas: conteo.conectadas, conectando: conteo.conectando,
+                                    desconectando: conteo.desconectando, hayVisibles: !modelo.vpnsVisibles.isEmpty)
     }
 
     private func abrirAjustes(_ id: String? = nil) {

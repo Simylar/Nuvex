@@ -141,6 +141,9 @@ enum Tipo {
     static let cuerpo = Font.body
     static let cuerpoEnfasis = Font.body.weight(.medium)
     static let apoyo = Font.callout
+    /// Estado bajo el nombre de una fila del panel: entre `apoyo` y `nota`,
+    /// con la densidad de los módulos del Centro de control.
+    static let estadoFila = Font.subheadline
     static let nota = Font.caption
     static let etiqueta = Font.caption2.weight(.semibold)
     static let mono = Font.body.monospaced()
@@ -171,7 +174,7 @@ enum Espacio {
 
 /// Medidas fijas de componentes.
 enum Tamano {
-    static let panel: CGFloat = 360
+    static let panel: CGFloat = 340
     /// Ventana dedicada al código: admite pantallas estrechas y contenido
     /// ampliado sin crecer fuera del área visible.
     static let codigoAnchoIdeal: CGFloat = 360

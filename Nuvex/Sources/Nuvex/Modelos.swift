@@ -333,4 +333,25 @@ enum Formato {
         if horas < 24 { return minutos % 60 == 0 ? "\(horas) h" : "\(horas) h \(minutos % 60) min" }
         return horas % 24 == 0 ? "\(horas / 24) d" : "\(horas / 24) d \(horas % 24) h"
     }
+
+    /// Cuenta cada VPN en una sola categoría. Prioridad: desconectando (una
+    /// cancelación conserva `.conectando` hasta confirmarse), conectando y
+    /// conectada.
+    static func conteoPanel(conectadas: Set<String>, conectando: Set<String>,
+                            desconectando: Set<String>) -> (conectadas: Int, conectando: Int, desconectando: Int) {
+        let enCurso = conectando.subtracting(desconectando)
+        return (conectadas.subtracting(desconectando).subtracting(enCurso).count, enCurso.count, desconectando.count)
+    }
+
+    /// Resumen de la cabecera del panel, fiel al conjunto: una VPN que conecta
+    /// o se desconecta no oculta las que siguen activas.
+    static func resumenPanel(conectadas: Int, conectando: Int, desconectando: Int, hayVisibles: Bool,
+                             separador: String = " · ") -> String {
+        var partes: [String] = []
+        if conectadas > 0 { partes.append(conectadas == 1 ? "1 conectada" : "\(conectadas) conectadas") }
+        if conectando > 0 { partes.append("\(conectando) conectando") }
+        if desconectando > 0 { partes.append("\(desconectando) desconectando") }
+        if partes.isEmpty { return hayVisibles ? "Sin conexiones activas" : "" }
+        return partes.joined(separator: separador)
+    }
 }

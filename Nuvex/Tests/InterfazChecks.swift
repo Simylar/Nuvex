@@ -190,6 +190,23 @@ struct InterfazChecks {
         precondition(Formato.duracion(desde: inicio, hasta: inicio.addingTimeInterval(51 * 3600)) == "2 d 3 h")
         precondition(Formato.duracion(desde: inicio, hasta: inicio.addingTimeInterval(-60)) == "ahora")
 
+        // Resumen de la cabecera del panel: una VPN que conecta o se
+        // desconecta no oculta las que siguen activas.
+        precondition(Formato.resumenPanel(conectadas: 0, conectando: 0, desconectando: 0, hayVisibles: false) == "")
+        precondition(Formato.resumenPanel(conectadas: 0, conectando: 0, desconectando: 0, hayVisibles: true) == "Sin conexiones activas")
+        precondition(Formato.resumenPanel(conectadas: 1, conectando: 0, desconectando: 0, hayVisibles: true) == "1 conectada")
+        precondition(Formato.resumenPanel(conectadas: 1, conectando: 1, desconectando: 0, hayVisibles: true) == "1 conectada · 1 conectando",
+                     "la cabecera no debe ocultar la VPN activa mientras otra conecta")
+        precondition(Formato.resumenPanel(conectadas: 2, conectando: 0, desconectando: 1, hayVisibles: true) == "2 conectadas · 1 desconectando")
+        precondition(Formato.resumenPanel(conectadas: 0, conectando: 2, desconectando: 0, hayVisibles: true) == "2 conectando")
+        precondition(Formato.resumenPanel(conectadas: 1, conectando: 1, desconectando: 0, hayVisibles: false, separador: ", ")
+                     == "1 conectada, 1 conectando", "la descripción del icono usa el mismo resumen")
+        // Cada VPN cuenta una sola vez: cancelar conserva `.conectando` hasta confirmarse.
+        let cancelada = Formato.conteoPanel(conectadas: [], conectando: ["a"], desconectando: ["a"])
+        precondition(cancelada == (0, 0, 1), "una cancelación en curso cuenta solo como desconectando")
+        let mezcla = Formato.conteoPanel(conectadas: ["a", "b"], conectando: ["b", "c"], desconectando: ["d"])
+        precondition(mezcla == (1, 2, 1), "una VPN conectada que vuelve a conectar no cuenta dos veces")
+
         print("Interfaz: comprobaciones superadas")
     }
 }

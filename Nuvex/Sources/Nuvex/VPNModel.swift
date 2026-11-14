@@ -165,6 +165,15 @@ final class VPNModel: ObservableObject {
     var hayAlgunaConectada: Bool { vpns.contains { $0.connected } }
     var conectadas: Int { vpns.filter { $0.connected }.count }
     var hayConectando: Bool { estados.values.contains(.conectando) }
+    /// Conteo compartido por la cabecera del panel y la descripción del icono.
+    /// Incluye un intento recién guardado que aún no llegó en el sondeo.
+    var conteoPanel: (conectadas: Int, conectando: Int, desconectando: Int) {
+        let ids = Set(vpns.map(\.id)).union(estados.keys)
+        return Formato.conteoPanel(
+            conectadas: Set(vpns.filter(\.connected).map(\.id)),
+            conectando: ids.filter { estado(id: $0) == .conectando || recuperando.contains($0) },
+            desconectando: desconectando)
+    }
     /// Hay una operación que un reinicio de la app interrumpiría.
     var ocupado: Bool {
         hayConectando || !esperandoCodigo.isEmpty || !desconectando.isEmpty || !recuperando.isEmpty

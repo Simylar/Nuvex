@@ -27,6 +27,28 @@ Las capturas dibujan solo la vista, sin la ventana. Por eso el panel del código
 salía sin fondo en oscuro. `Captura.guardar` pinta ahora el fondo de ventana del
 sistema detrás de cada vista.
 
+## Fase 2: panel de la barra de menús
+
+El nombre de cada fila pasa de `cuerpoEnfasis` a `cuerpo` y el estado, de
+`apoyo` (12 pt) a `Tipo.estadoFila` (`.subheadline`, 11 pt), la densidad de los
+módulos del Centro de control. El panel mide 340 pt en lugar de 360: los
+botones de fila caben en una línea. La cabecera resume el conjunto con
+`Formato.resumenPanel`. Antes, una VPN conectando ocultaba la activa
+(«Conectando…»); ahora dice «1 conectada · 1 conectando». Cada VPN cuenta una
+sola vez (`Formato.conteoPanel`). El orden de prioridad es desconectando,
+conectando y conectada. Una cancelación conserva `.conectando` hasta
+confirmarse y no debe sumar dos veces. La descripción del icono para VoiceOver
+usa el mismo conteo, por ejemplo «Nuvex, 1 conectada, 1 conectando». Antes
+decía solo «conectando» aunque hubiera otra activa. La prueba de interfaz cubre
+estas combinaciones. La revisión de Codex detectó el doble conteo y la
+diferencia entre la cabecera y el icono.
+
+La navegación con flechas por «Añadir conexión…», «Ajustes de Nuvex…» y «Salir
+de Nuvex» queda pendiente. Con eventos locales, la ventana de prueba no llega a
+ser la ventana activa, y sin ella SwiftUI no entrega el foco. No se pudo
+comprobar si un cambio funcionaba, así que no se añadió. Hay que revisarlo a mano
+en el panel real, con «Navegación con teclado» activada y desactivada.
+
 ## Revisión de octubre de 2026
 
 Revisión y refinamiento del 28–29 de octubre de 2026. No se instaló, publicó ni

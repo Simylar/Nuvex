@@ -289,44 +289,38 @@ struct AjustesAutomatizacion: View {
     @State private var errorPreferencias: String?
     @State private var comprobando = false
 
-    /// La muestra de depuración no depende del registro real de inicio de sesión.
-    private var inicioActivo: Bool { ModoDemostracion.activo || InicioDeSesion.activo }
+    private var comandoResumen: ResumenAutomatizacion.Comando {
+        switch estadoComando {
+        case .instalado: return .instalado
+        case .ausente: return .ausente
+        case .otraCopia: return .otraCopia
+        case .noIncluido: return .noIncluido
+        case .ajeno: return .ajeno
+        }
+    }
 
-    private func asistentePreparado(_ destino: IntegracionAsistentes.Destino) -> Bool {
-        let habilidad = estados[destino.id] ?? .sinHerramienta
-        let acceso = autorizaciones[destino.id] ?? .noDisponible
-        return habilidad == .sinHerramienta || (habilidad == .instalada && acceso == .instalada)
+    /// La muestra de depuración no depende del registro real de inicio de sesión.
+    private var inicioResumen: ResumenAutomatizacion.Inicio {
+        if ModoDemostracion.activo || InicioDeSesion.activo { return .activo }
+        return InicioDeSesion.requiereAprobacion ? .requiereAprobacion : .inactivo
+    }
+
+    private var asistentesResumen: [ResumenAutomatizacion.Asistente] {
+        IntegracionAsistentes.destinos.map { destino in
+            let habilidad = estados[destino.id] ?? .sinHerramienta
+            let acceso = autorizaciones[destino.id] ?? .noDisponible
+            return .init(nombre: destino.nombre, detectado: habilidad != .sinHerramienta,
+                         preparado: habilidad == .instalada && acceso == .instalada,
+                         ajeno: habilidad == .ajena || acceso == .ajena)
+        }
     }
 
     /// Lo primero que falta, con la acción que lo resuelve; nil si está lista.
     private var pendienteAutomatizacion: String? {
-        switch estadoComando {
-        case .instalado: break
-        case .ausente: return "Falta instalar el comando nuvex."
-        case .otraCopia: return "El comando nuvex apunta a otra copia de Nuvex."
-        case .noIncluido: return "Esta compilación no incluye el comando nuvex."
-        case .ajeno: return "Ya existe otro comando nuvex. Revisa el diagnóstico."
-        }
-        if !inicioActivo {
-            return InicioDeSesion.requiereAprobacion
-                ? "Falta permitir Nuvex en los ítems de inicio." : "Falta abrir Nuvex al iniciar sesión."
-        }
-        guard let destino = IntegracionAsistentes.destinos.first(where: { !asistentePreparado($0) }) else { return nil }
-        if estados[destino.id] == .ajena || autorizaciones[destino.id] == .ajena {
-            return "\(destino.nombre) tiene una configuración que Nuvex no modifica."
-        }
-        return "Falta preparar \(destino.nombre)."
+        ResumenAutomatizacion.pendiente(comando: comandoResumen, inicio: inicioResumen, asistentes: asistentesResumen)
     }
 
-    /// Nombra solo los asistentes detectados en esta Mac.
-    private var resumenLista: String {
-        let detectados = IntegracionAsistentes.destinos.filter { (estados[$0.id] ?? .sinHerramienta) != .sinHerramienta }
-        switch detectados.count {
-        case 0: return "El comando nuvex está listo. No se detectó ningún asistente."
-        case 1: return "\(detectados[0].nombre) puede usar el comando oficial."
-        default: return "Codex y Claude Code pueden usar el comando oficial."
-        }
-    }
+    private var resumenLista: String { ResumenAutomatizacion.lista(asistentes: asistentesResumen) }
 
     private var automatizacionLista: Bool { pendienteAutomatizacion == nil }
 

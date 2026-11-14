@@ -355,3 +355,52 @@ enum Formato {
         return partes.joined(separator: separador)
     }
 }
+
+// MARK: - Cabecera de Automatización
+
+/// Textos de la cabecera de Automatización a partir de estados simples, para
+/// probarlos sin el sistema de archivos ni los servicios de macOS.
+enum ResumenAutomatizacion {
+    enum Comando: Equatable { case instalado, ausente, otraCopia, noIncluido, ajeno }
+    enum Inicio: Equatable { case activo, requiereAprobacion, inactivo }
+
+    struct Asistente: Equatable {
+        let nombre: String
+        /// La herramienta está instalada en esta Mac.
+        let detectado: Bool
+        /// Habilidad y autorización instaladas por Nuvex.
+        let preparado: Bool
+        /// Tiene una habilidad o una regla que Nuvex no modifica.
+        let ajeno: Bool
+    }
+
+    /// Lo primero que falta, con la acción que lo resuelve; nil si está lista.
+    static func pendiente(comando: Comando, inicio: Inicio, asistentes: [Asistente]) -> String? {
+        switch comando {
+        case .instalado: break
+        case .ausente: return "Falta instalar el comando nuvex."
+        case .otraCopia: return "El comando nuvex apunta a otra copia de Nuvex."
+        case .noIncluido: return "Esta compilación no incluye el comando nuvex."
+        case .ajeno: return "Ya existe otro comando nuvex. Revisa el diagnóstico."
+        }
+        switch inicio {
+        case .activo: break
+        case .requiereAprobacion: return "Falta permitir Nuvex en los ítems de inicio."
+        case .inactivo: return "Falta abrir Nuvex al iniciar sesión."
+        }
+        guard let asistente = asistentes.first(where: { $0.detectado && !$0.preparado }) else { return nil }
+        return asistente.ajeno
+            ? "\(asistente.nombre) tiene una configuración que Nuvex no modifica."
+            : "Falta preparar \(asistente.nombre)."
+    }
+
+    /// Estado listo: nombra solo los asistentes detectados. Llegan en el orden
+    /// de `IntegracionAsistentes.destinos` (Claude Code, Codex) y se nombran al
+    /// revés, como en el texto aprobado: «Codex y Claude Code…».
+    static func lista(asistentes: [Asistente]) -> String {
+        let nombres = asistentes.filter(\.detectado).map(\.nombre).reversed()
+        guard let ultimo = nombres.last else { return "El comando nuvex está listo. No se detectó ningún asistente." }
+        if nombres.count == 1 { return "\(ultimo) puede usar el comando oficial." }
+        return nombres.dropLast().joined(separator: ", ") + " y \(ultimo) pueden usar el comando oficial."
+    }
+}

@@ -207,6 +207,38 @@ struct InterfazChecks {
         let mezcla = Formato.conteoPanel(conectadas: ["a", "b"], conectando: ["b", "c"], desconectando: ["d"])
         precondition(mezcla == (1, 2, 1), "una VPN conectada que vuelve a conectar no cuenta dos veces")
 
+        // Cabecera de Automatización: dice lo primero que falta y solo nombra
+        // asistentes detectados.
+        typealias RA = ResumenAutomatizacion
+        let codex = RA.Asistente(nombre: "Codex", detectado: true, preparado: true, ajeno: false)
+        let claude = RA.Asistente(nombre: "Claude Code", detectado: true, preparado: true, ajeno: false)
+        let ausente = RA.Asistente(nombre: "Claude Code", detectado: false, preparado: false, ajeno: false)
+        let sinPreparar = RA.Asistente(nombre: "Codex", detectado: true, preparado: false, ajeno: false)
+        let ajeno = RA.Asistente(nombre: "Codex", detectado: true, preparado: false, ajeno: true)
+        precondition(RA.pendiente(comando: .ausente, inicio: .inactivo, asistentes: [sinPreparar]) == "Falta instalar el comando nuvex.",
+                     "el comando va primero")
+        precondition(RA.pendiente(comando: .noIncluido, inicio: .activo, asistentes: []) == "Esta compilación no incluye el comando nuvex.",
+                     "no se pide instalar un comando que esta compilación no trae")
+        precondition(RA.pendiente(comando: .ajeno, inicio: .activo, asistentes: []) == "Ya existe otro comando nuvex. Revisa el diagnóstico.")
+        precondition(RA.pendiente(comando: .otraCopia, inicio: .activo, asistentes: []) == "El comando nuvex apunta a otra copia de Nuvex.")
+        precondition(RA.pendiente(comando: .instalado, inicio: .inactivo, asistentes: []) == "Falta abrir Nuvex al iniciar sesión.")
+        precondition(RA.pendiente(comando: .instalado, inicio: .requiereAprobacion, asistentes: []) == "Falta permitir Nuvex en los ítems de inicio.")
+        precondition(RA.pendiente(comando: .instalado, inicio: .activo, asistentes: [claude, sinPreparar]) == "Falta preparar Codex.")
+        precondition(RA.pendiente(comando: .instalado, inicio: .activo, asistentes: [ajeno]) == "Codex tiene una configuración que Nuvex no modifica.",
+                     "una configuración ajena no se presenta como algo que Configurar resuelve")
+        precondition(RA.pendiente(comando: .instalado, inicio: .activo, asistentes: [ausente, codex]) == nil,
+                     "un asistente que no está en la Mac no impide que esté lista")
+        // Los asistentes llegan en el orden de `destinos`: Claude Code y Codex.
+        let claudeSinPreparar = RA.Asistente(nombre: "Claude Code", detectado: true, preparado: false, ajeno: false)
+        precondition(RA.pendiente(comando: .instalado, inicio: .activo, asistentes: [claudeSinPreparar, sinPreparar]) == "Falta preparar Claude Code.",
+                     "con dos pendientes se nombra el primero de `destinos`")
+        precondition(RA.lista(asistentes: [claude, codex]) == "Codex y Claude Code pueden usar el comando oficial.",
+                     "el texto aprobado nombra primero a Codex")
+        precondition(RA.lista(asistentes: [ausente, codex]) == "Codex puede usar el comando oficial.",
+                     "no se nombra un asistente que no está instalado")
+        precondition(RA.lista(asistentes: [ausente]) == "El comando nuvex está listo. No se detectó ningún asistente.")
+
+
         print("Interfaz: comprobaciones superadas")
     }
 }

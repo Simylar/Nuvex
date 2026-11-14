@@ -70,7 +70,11 @@ sesión o preparar un asistente concreto (o revisar su configuración ajena).
 Cuando está lista nombra solo los asistentes detectados, por ejemplo «Codex y
 Claude Code pueden usar el comando oficial.». «Actualizar» deja de ser la
 acción con tinte cuando ya no falta nada. La muestra de depuración simula el
-inicio de sesión para no depender del registro real de macOS.
+inicio de sesión para no depender del registro real de macOS. Los textos salen de
+`ResumenAutomatizacion` (`Modelos.swift`), y la prueba de interfaz cubre cada
+caso: comando ausente, ajeno, de otra copia o no incluido; inicio de sesión
+inactivo o pendiente de permiso; asistente sin preparar o con configuración
+ajena, y el estado listo con dos, uno o ningún asistente detectado.
 
 La revisión de Codex detectó que el primer texto pedía instalar el comando
 aunque no se pudiera (compilación sin comando o comando ajeno) y que el estado

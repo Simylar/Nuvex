@@ -312,7 +312,10 @@ enum Captura {
         // Como una ventana activa: los controles con tinte, las barras de
         // progreso y la selección se dibujan como en uso, no atenuados. No se
         // activa la app de verdad para no quitar el foco a quien la ejecuta.
-        let host = NSHostingView(rootView: vista.environment(\.controlActiveState, .key).id(nombre))
+        // La imagen solo recoge la vista, no la ventana: se le da el fondo de
+        // ventana del sistema que macOS pinta en las ventanas reales.
+        let host = NSHostingView(rootView: vista.background(Paleta.ventana)
+            .environment(\.controlActiveState, .key).id(nombre))
         host.appearance = NSAppearance(named: oscuro ? .darkAqua : .aqua)
         host.frame = NSRect(origin: .zero, size: host.fittingSize)
         let ventana = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)

@@ -3,9 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT="$(cd "$ROOT/.." && pwd)"
-if [ -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]; then
-  export SDKROOT="${SDKROOT:-/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk}"
-fi
+export SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
 export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$PROJECT/.build-cache/clang}"
 
 DESTINATION="${1:-$PROJECT/.build-cache/capturas}"

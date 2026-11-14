@@ -72,7 +72,6 @@ struct BienvenidaView: View {
             }
         }
         .frame(minWidth: 520, idealWidth: 520, minHeight: 520, idealHeight: 620)
-        .fondoVentana()
         .onAppear { foco = .servidor }
         .onChange(of: borrador.paso) { _, paso in
             if paso == .formulario { foco = contrasenaGuardada ? .servidor : .password }

@@ -52,16 +52,10 @@ enum Paleta {
     /// Acento interactivo: el del sistema, para respetar la preferencia de cada persona.
     static let acento = Color.accentColor
 
-    // Superficies: grafito en oscuro, niebla en claro. Nunca negro puro. En
-    // claro la profundidad la dan las sombras; en oscuro, la luminosidad.
-    static let fondo = Color(claro: 0xF5F5F7, oscuro: 0x16171A)
-    /// Fondo de los formularios agrupados: en claro, el de las ventanas de
-    /// macOS (sus secciones ya contrastan con él); en oscuro, grafito.
-    static let fondoFormulario = Color(nsColor: NSColor(name: nil) { apariencia in
-        let oscuro = apariencia.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        return oscuro ? NSColor(srgbRed: 0x16 / 255, green: 0x17 / 255, blue: 0x1A / 255, alpha: 1)
-                      : .windowBackgroundColor
-    })
+    /// Fondo de ventana del sistema. Las ventanas y los formularios lo reciben
+    /// de macOS sin pintarlo; aquí sirve de referencia para medir contraste y
+    /// para las muestras de la guía.
+    static let ventana = Color(nsColor: .windowBackgroundColor)
     // Cada plano de la escala de `Elevacion` tiene su superficie. En oscuro
     // cada paso sube unos 9 puntos de luminosidad; en claro todas son blancas
     // y las separa la sombra.
@@ -391,7 +385,7 @@ enum Elevacion: CaseIterable {
 
     var relleno: Color {
         switch self {
-        case .base: return Paleta.fondo
+        case .base: return Paleta.ventana
         case .contenido: return Paleta.superficie
         case .elevado: return Paleta.superficieElevada
         case .flotante: return Paleta.superficieFlotante
@@ -442,17 +436,14 @@ extension View {
         modifier(ModificadorSuperficie(elevacion: elevacion, radio: radio))
     }
 
-    /// Formulario agrupado del sistema sobre el fondo de Nuvex.
+    /// Formulario agrupado del sistema, con su fondo y su efecto de borde.
     func formularioNuvex() -> some View {
         formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .background(Paleta.fondoFormulario)
     }
 
     /// Barra de acciones al pie de un contenido desplazable. En macOS 26 o
     /// posterior es una barra del sistema con efecto de borde: el contenido se
-    /// desvanece bajo ella y los botones de vidrio no se apilan sobre otro
-    /// vidrio. Antes, una barra con material y separador.
+    /// desvanece bajo ella. Antes, una barra con material y separador.
     @ViewBuilder
     func barraAcciones(@ViewBuilder _ contenido: () -> some View) -> some View {
         if #available(macOS 26.0, *), Diseno.vidrioDelSistema {
@@ -477,11 +468,6 @@ extension View {
             }
         }
     }
-
-    /// Fondo de una ventana propia de Nuvex.
-    func fondoVentana() -> some View {
-        background(Paleta.fondo.ignoresSafeArea())
-    }
 }
 
 private struct SombraOpcional: ViewModifier {
@@ -493,6 +479,9 @@ private struct SombraOpcional: ViewModifier {
 
 // MARK: - Botones
 
+/// Los botones del contenido (formularios, filas, diálogos) son los estándar
+/// de macOS: el sistema elige su forma según el tamaño y les da su estado al
+/// pasar el puntero, pulsar o enfocar. El vidrio queda para lo que flota.
 enum EstiloBoton {
     /// La acción principal de una pantalla. Una sola por vista.
     case principal
@@ -505,22 +494,14 @@ enum EstiloBoton {
 }
 
 extension View {
-    /// Botón en forma de cápsula. En macOS 26 o posterior es Liquid Glass;
-    /// antes, el botón con borde del sistema.
+    /// Botón estándar del sistema: con tinte para la acción principal y con
+    /// borde para las demás.
     @ViewBuilder
     func estiloBoton(_ estilo: EstiloBoton) -> some View {
-        if estilo == .destructivo {
-            buttonStyle(.bordered).foregroundStyle(Paleta.errorTexto)
-        } else if #available(macOS 26.0, *), Diseno.vidrioDelSistema {
-            switch estilo {
-            case .principal: buttonStyle(.glassProminent)
-            default: buttonStyle(.glass)
-            }
-        } else {
-            switch estilo {
-            case .principal: buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-            default: buttonStyle(.bordered).buttonBorderShape(.capsule)
-            }
+        switch estilo {
+        case .principal: buttonStyle(.borderedProminent)
+        case .secundario: buttonStyle(.bordered)
+        case .destructivo: buttonStyle(.bordered).foregroundStyle(Paleta.errorTexto)
         }
     }
 }

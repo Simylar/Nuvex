@@ -363,7 +363,6 @@ struct PanelCodigoView: View {
         }
         .frame(minWidth: Tamano.codigoAnchoMinimo, idealWidth: Tamano.codigoAnchoIdeal,
                minHeight: Tamano.codigoAltoMinimo, idealHeight: Tamano.codigoAltoIdeal)
-        .fondoVentana()
         .onAppear { enfocado = true }
     }
 

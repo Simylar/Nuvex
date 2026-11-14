@@ -1,5 +1,34 @@
 # Experiencia de usuario: revisión e implementación
 
+## Fases 0 y 1: SDK de macOS 27 y controles del sistema
+
+**Fase 0.** `build.sh`, `capturas.sh` y las pruebas compilaban con el SDK de
+macOS 26.5 aunque la Mac de desarrollo tiene macOS 27.2. Ahora usan el SDK de
+las herramientas seleccionadas (`xcrun --sdk macosx --show-sdk-path`, 27.2) y
+`SDKROOT` lo sigue sustituyendo. El binario declara `minos 14.0` y `sdk 27.2`.
+El motor se reutilizó de la caché sin recompilar, así que el ayudante instalado
+sigue siendo válido. La publicación en GitHub Actions usa el SDK del ejecutor
+`macos-26`.
+
+**Fase 1.** `estiloBoton` usa `.borderedProminent` y `.bordered` en lugar de
+`.glassProminent` y `.glass`. El sistema elige la forma según el tamaño y los
+botones del contenido dejan de ser vidrio sobre el vidrio del panel. Ventanas y
+formularios usan el fondo del sistema en lugar del grafito `#16171A` y la
+niebla `#F5F5F7`: desaparecen `Paleta.fondo`, `Paleta.fondoFormulario` y
+`fondoVentana()`. `Paleta.ventana` queda como referencia para medir contraste.
+
+Superficies medidas en macOS 27.2: ventana `#FFFFFF` / `#1E1E1E`; formulario
+agrupado `#FFFFFF` con secciones `#F9F9F9` en claro y `#282828` con secciones
+`#313131` en oscuro. Los textos informativos superan 4,5:1 en todas; el mínimo
+es `infoTexto` sobre una sección oscura (4,59:1). La prueba de interfaz añade el
+fondo de formulario del sistema (`underPageBackgroundColor`).
+
+Las capturas dibujan solo la vista, sin la ventana. Por eso el panel del código
+salía sin fondo en oscuro. `Captura.guardar` pinta ahora el fondo de ventana del
+sistema detrás de cada vista.
+
+## Revisión de octubre de 2026
+
 Revisión y refinamiento del 28–29 de octubre de 2026. No se instaló, publicó ni
 distribuyó una versión. La prueba VPN autorizada se realizó con la copia
 instalada, 3.3.0 (159); los cambios locales se comprobaron por separado.

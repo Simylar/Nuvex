@@ -6,10 +6,8 @@ ROOT="$(cd .. && pwd)"
 ENGINE_DIR="$ROOT/vendor/openfortivpn"
 OPENSSL_PREFIX="$(brew --prefix openssl@3)"
 
-# macOS 27 SDK y Command Line Tools pueden estar desincronizados en esta Mac.
-if [ -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]; then
-  export SDKROOT="${SDKROOT:-/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk}"
-fi
+# SDK actual de las herramientas seleccionadas (xcode-select). SDKROOT lo sustituye.
+export SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
 export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$ROOT/.build-cache/clang}"
 mkdir -p "$CLANG_MODULE_CACHE_PATH"
 

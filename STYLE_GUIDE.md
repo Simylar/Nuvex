@@ -59,8 +59,8 @@ Estas referencias orientan las decisiones de producto. Las API y los respaldos d
 | Pantalla | Estructura | Vidrio | Contenido |
 | --- | --- | --- | --- |
 | Panel de la barra de menús | Menú transitorio con lista de VPN | La ventana `MenuBarExtra` (del sistema) | Filas, avisos y elementos de menú, planos |
-| Ajustes | `NavigationSplitView`: barra lateral + detalle | Barra lateral, barra de acciones y botones (sistema) | `Form` agrupado del sistema |
-| Bienvenida, código, novedades, exportar, importar | Ventanas auxiliares | Solo los botones | Texto y controles sobre `fondo` |
+| Ajustes | `NavigationSplitView`: barra lateral + detalle | Barra lateral y barra de acciones (sistema) | `Form` agrupado del sistema |
+| Bienvenida, código, novedades, exportar, importar | Ventanas auxiliares | Ninguno propio | Texto y controles sobre el fondo de ventana del sistema |
 
 **Auditoría de contenedores**
 
@@ -78,6 +78,8 @@ Estas referencias orientan las decisiones de producto. Las API y los respaldos d
 | Novedades entre dos separadores | Cabecera y notas en un solo desplazamiento; «Continuar» en la barra de acciones | Menos líneas; el texto se funde bajo la barra del sistema |
 | Estados vacíos del panel compuestos a mano | Componente `EstadoVacio` | Misma jerarquía en los tres casos |
 | Secciones de la guía separadas por líneas | Número, título y 64 pt de aire (`Espacio.seccion`) | Aspecto editorial, sin divisores |
+| Botones de vidrio (`.glass`, `.glassProminent`) en formularios, filas y diálogos | Botones estándar (`.bordered`, `.borderedProminent`) con la forma que elige macOS | El vidrio es para lo que flota; los botones del contenido son los de Ajustes del Sistema |
+| Fondo grafito propio (`#16171A`) y niebla `#F5F5F7` | Fondo de ventana y de formulario del sistema | Coincide con Ajustes del Sistema y sigue Aumentar contraste sin código propio |
 
 **Fase de pulido** (esta versión). Lo que impedía el nivel premium y cómo se resolvió:
 
@@ -106,7 +108,7 @@ Estas referencias orientan las decisiones de producto. Las API y los respaldos d
 
 **Identidad propia de Nuvex**
 
-- Grafito en oscuro (`#16171A`), nunca negro puro.
+- Fondos, materiales y forma de los controles del sistema: Nuvex no fija un fondo propio.
 - Círculos de estado al estilo del Centro de control, con el acento al conectar.
 - Iconos de Ajustes en cuadrados de color con reflejo superior; cada conexión conserva su tono.
 - El logotipo hexagonal en degradado cian–índigo, reservado para los momentos de marca: bienvenida, novedades, actualización y estado vacío.
@@ -115,7 +117,7 @@ Estas referencias orientan las decisiones de producto. Las API y los respaldos d
 
 Todos los colores están en `Paleta`. Los de superficie y borde se resuelven según la apariencia y se refuerzan con **Aumentar contraste**. Los de estado son los colores del sistema; los valores de las tablas son los que resuelve macOS 27.
 
-Claro y oscuro **no son una inversión**. En claro, todas las superficies son blancas sobre la niebla `#F5F5F7` y la profundidad la dan las sombras. En oscuro la dan la luminosidad (cada plano sube unos 9 puntos: `#16171A` → `#1F2023` → `#28292D` → `#313236`) y una línea de luz en el borde superior; la sombra solo asienta el borde.
+Las ventanas y los formularios usan el fondo del sistema (`#FFFFFF` y `#1E1E1E` en macOS 27). Las superficies propias (`superficie`, `superficieElevada`, `superficieFlotante`) solo aparecen en las muestras de la referencia visual: en claro las separa la sombra y en oscuro la luminosidad (`#1F2023` → `#28292D` → `#313236`).
 
 ### Marca
 
@@ -131,8 +133,7 @@ Solo para la marca. Nunca para indicar estados.
 
 | Token | Claro | Oscuro | Uso |
 | --- | --- | --- | --- |
-| `Paleta.fondo` | `#F5F5F7` | `#16171A` | Ventanas propias (`fondoVentana()`) |
-| `Paleta.fondoFormulario` | fondo de ventana del sistema (`#FFFFFF` en macOS 27) | `#16171A` | Formularios agrupados (`formularioNuvex()`). En claro es el del sistema: las secciones ya contrastan con él |
+| Fondo de ventana del sistema | `#FFFFFF` | `#1E1E1E` | Ventanas propias y formularios agrupados (`formularioNuvex()`). Lo pone macOS; Nuvex no lo sustituye |
 | `Paleta.superficie` | `#FFFFFF` | `#1F2023` | Plano 1 · contenido (`.superficie(.contenido)`) |
 | `Paleta.superficieElevada` | `#FFFFFF` | `#28292D` | Plano 2 · elevado; vidrio regular con «Reducir transparencia» |
 | `Paleta.superficieFlotante` | `#FFFFFF` | `#313236` | Plano 3 · flotante sin vidrio; vidrio flotante con «Reducir transparencia» |
@@ -172,8 +173,8 @@ Sobre **vidrio** (panel de la barra de menús, barra lateral), el texto usa los 
 | Token | Claro | Oscuro | Contraste (claro / oscuro) | Uso |
 | --- | --- | --- | --- | --- |
 | `.primary` | — | — | — | Títulos, nombres, valores |
-| `Paleta.textoSecundario` | `#6E6E73` | `#A1A1A6` | 4,7:1 / 7,0:1 sobre `fondo`; 5,0:1 en oscuro sobre `superficieFlotante` | Descripciones, pies de sección, metadatos |
-| `Paleta.textoTerciario` | `#838388` | `#808085` | 3,5:1 / 4,6:1 sobre `fondo` | Solo lo que repite algo visible: atajos, números de sección, «Sin cambios». Nunca información nueva |
+| `Paleta.textoSecundario` | `#6E6E73` | `#A1A1A6` | 5,1:1 / 6,5:1 sobre la ventana; 4,8:1 / 5,1:1 sobre las secciones de un formulario | Descripciones, pies de sección, metadatos |
+| `Paleta.textoTerciario` | `#838388` | `#808085` | 3,8:1 / 4,2:1 sobre la ventana; 3,3:1 como mínimo en secciones oscuras | Solo lo que repite algo visible: atajos, números de sección, «Sin cambios». Nunca información nueva |
 | `Paleta.exitoTexto` | `#1E7B34` | `#30DB5B` | 5,3:1 / 8,9:1 sobre `superficie` | Texto de éxito |
 | `Paleta.avisoTexto` | `#B25000` | `#FFB340` | 5,2:1 / 9,1:1 | Texto de atención |
 | `Paleta.errorTexto` | `#D70015` | `#FF6961` | 5,4:1 / 5,8:1 | Texto de error |
@@ -291,7 +292,7 @@ Todas las esquinas son continuas (`RoundedRectangle.nuvex(_:)`).
 | Ventana del panel de la barra de menús | Liquid Glass | macOS (`MenuBarExtra` `.window`) |
 | Barra lateral de Ajustes | Liquid Glass (grande, no cambia de claro a oscuro) | macOS (`NavigationSplitView`) |
 | Barra de acciones de una conexión | Efecto de borde de desplazamiento | macOS (`safeAreaBar`, a través de `.barraAcciones`) |
-| Botones | `.glassProminent` (principal) / `.glass` | macOS (`estiloBoton`) |
+| Botones del contenido | Sin vidrio propio: `.borderedProminent` (principal) / `.bordered` | macOS (`estiloBoton`) |
 | Menús, popovers, diálogos | Liquid Glass | macOS |
 | Filas, círculos, avisos, formularios, textos | **Opacos** | — |
 
@@ -323,7 +324,7 @@ popoverPropio.superficie(.flotante, radio: Radio.xl)
 
 | Plano | Superficie | Borde | Sombra | Ejemplo |
 | --- | --- | --- | --- | --- |
-| 0 · `base` | `fondo` `#F5F5F7` / `#16171A` | ninguno | ninguna | Ventanas propias (`fondoVentana()`) |
+| 0 · `base` | Fondo de ventana del sistema `#FFFFFF` / `#1E1E1E` | ninguno | ninguna | Ventanas propias y formularios |
 | 1 · `contenido` | `superficie` `#FFFFFF` / `#1F2023` | `borde` | ninguna | Muestras, estado vacío fuera de una lista. Las secciones de un `Form` son el plano 1 del sistema |
 | 2 · `elevado` | `superficieElevada` `#FFFFFF` / `#28292D` | `bordeLuz` → `borde` | `sutil` | Una unidad que se lee sola sobre el contenido; `GroupBox` es su equivalente nativo |
 | 3 · `flotante` | `superficieFlotante` `#FFFFFF` / `#313236` | `bordeLuz` → `borde` | `flotante` | Respaldo opaco de lo que flota. Lo normal es el vidrio del sistema (barras, menús, panel) |
@@ -347,11 +348,11 @@ popoverPropio.superficie(.flotante, radio: Radio.xl)
 
 ```swift
 Button("Guardar", action: guardar)
-    .estiloBoton(.principal)             // cápsula con tinte (glassProminent)
+    .estiloBoton(.principal)             // botón con tinte del sistema (borderedProminent)
     .keyboardShortcut("s", modifiers: .command)
 
 Button("Revertir", action: revertir)
-    .estiloBoton(.secundario)            // cápsula neutra (glass)
+    .estiloBoton(.secundario)            // botón con borde del sistema (bordered)
 
 Button("Ahora no", action: cerrar)
     .buttonStyle(.link)
@@ -379,7 +380,7 @@ formulario
     }
 ```
 
-En macOS 26 o posterior es `safeAreaBar(edge: .bottom)`: el formulario se desvanece bajo la barra y los botones son el único vidrio. En macOS 14 y 15 es una barra con `.bar` y un separador.
+En macOS 26 o posterior es `safeAreaBar(edge: .bottom)`: el formulario se desvanece bajo la barra y los botones son los estándar del sistema. En macOS 14 y 15 es una barra con `.bar` y un separador.
 
 ### Campos
 
@@ -479,7 +480,7 @@ Cuando está desconectada, toda la fila es un botón con `EstiloFila` y el texto
 ### Diálogos, menús, popovers y tooltips
 
 - Confirmaciones con `confirmationDialog`: el título es una pregunta y el mensaje explica la consecuencia.
-- Las ventanas propias usan `fondoVentana()` y siguen el orden icono o logotipo, título, contenido y botones al pie (`.large`, el principal a la derecha).
+- Las ventanas propias usan el fondo de ventana del sistema y siguen el orden icono o logotipo, título, contenido y botones al pie (`.large`, el principal a la derecha).
 - Menús, popovers y tooltips (`.help`) son los del sistema.
 
 ### Copiar
@@ -541,7 +542,7 @@ Cuando está desconectada, toda la fila es un botón con `EstiloFila` y el texto
 - **Permisos en General:** resumen de acciones para funciones utilizadas; hasta tres filas con función, motivo y acción concreta. El despliegue nativo muestra las restantes y la autorización conjunta. Una función opcional sin configurar no se marca como permiso faltante; un estado desconocido conserva esa incertidumbre.
 - **Diálogos:** ancho fijo y alto según el contenido. La ventana del código inicia compacta a 360 × 340 pt y permanece en el nivel flotante estándar mientras la operación esté activa; los textos largos envuelven (`.fixedSize(horizontal: false, vertical: true)`).
 - **Truncado:** nombres y servidores en una línea; valores técnicos largos con truncado central.
-- **Versiones:** macOS 14 o posterior. Las API de macOS 26 (vidrio, `safeAreaBar`, botones de vidrio) se comprueban solo en `Diseno.swift`, con respaldo en 14 y 15.
+- **Versiones:** macOS 14 o posterior. Las API de macOS 26 (vidrio y `safeAreaBar`) se comprueban solo en `Diseno.swift`, con respaldo en 14 y 15. La app se compila con el SDK de las herramientas seleccionadas (macOS 27.2 en la Mac de desarrollo); `SDKROOT` lo sustituye.
 
 ## 13. Accesibilidad
 

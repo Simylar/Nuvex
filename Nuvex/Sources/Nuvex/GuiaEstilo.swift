@@ -41,16 +41,16 @@ struct GuiaEstiloView: View {
 
     var body: some View {
         if desplazable {
-            ScrollView { contenido }.frame(minWidth: Pagina.ancho, minHeight: 600).fondoVentana()
+            ScrollView { contenido }.frame(minWidth: Pagina.ancho, minHeight: 600)
         } else {
-            contenido.fondoVentana()
+            contenido.background(Paleta.ventana)
         }
     }
 
     private var contenido: some View {
         VStack(alignment: .leading, spacing: Espacio.seccion) {
             Portada()
-            SeccionGuia(1, "Color", "Superficies grafito y niebla, bordes de un píxel y los colores de estado del sistema. Los valores se resuelven en esta apariencia.") {
+            SeccionGuia(1, "Color", "Fondo de ventana del sistema, superficies de las muestras, bordes de un píxel y los colores de estado del sistema. Los valores se resuelven en esta apariencia.") {
                 PaletaGuia()
             }
             SeccionGuia(2, "Texto y contraste", "Sobre vidrio, los estilos jerárquicos del sistema conservan la vibración. Sobre superficies opacas, tonos con el contraste medido aquí mismo.") {
@@ -65,10 +65,10 @@ struct GuiaEstiloView: View {
             SeccionGuia(5, "Profundidad", "Cuatro planos, cada uno con su superficie, borde y sombra. En claro eleva la sombra; en oscuro, la luminosidad y una línea de luz.") {
                 ProfundidadGuia()
             }
-            SeccionGuia(6, "Liquid Glass", "Para lo que navega o flota sobre el contenido: la ventana del panel, la barra lateral, las barras de acciones, los menús y los botones. El contenido nunca es de vidrio.") {
+            SeccionGuia(6, "Liquid Glass", "Para lo que navega o flota sobre el contenido: la ventana del panel, la barra lateral, las barras de acciones y los menús. El contenido y sus botones nunca son de vidrio.") {
                 VidrioGuia()
             }
-            SeccionGuia(7, "Botones", "Cápsulas del sistema. Una sola acción con tinte por vista; lo destructivo, en rojo legible y con confirmación.") {
+            SeccionGuia(7, "Botones", "Botones estándar del sistema, sin vidrio propio. Una sola acción con tinte por vista; lo destructivo, en rojo legible y con confirmación.") {
                 BotonesGuia()
             }
             SeccionGuia(8, "Campos y controles", "Controles del sistema en formularios. El campo destacado, solo para un dato protagonista.") {
@@ -226,8 +226,7 @@ private struct PaletaGuia: View {
     private let grupos: [(String, [(String, Color, Muestra)])] = [
         // De abajo arriba; el plano flotante, al final, para que su sombra
         // amplia no caiga sobre otra muestra.
-        ("Superficies", [("fondo", Paleta.fondo, .plano(.base)),
-                         ("fondoFormulario", Paleta.fondoFormulario, .relleno),
+        ("Superficies", [("ventana", Paleta.ventana, .plano(.base)),
                          ("campo", Paleta.campo, .relleno),
                          ("superficie", Paleta.superficie, .plano(.contenido)),
                          ("superficieElevada", Paleta.superficieElevada, .plano(.elevado)),
@@ -326,10 +325,10 @@ private struct ContrasteGuia: View {
     @Environment(\.self) private var entorno
 
     private let pares: [(String, Color, String, Color)] = [
-        ("textoSecundario", Paleta.textoSecundario, "fondo", Paleta.fondo),
+        ("textoSecundario", Paleta.textoSecundario, "ventana", Paleta.ventana),
         ("textoSecundario", Paleta.textoSecundario, "superficie", Paleta.superficie),
         ("textoSecundario", Paleta.textoSecundario, "superficieFlotante", Paleta.superficieFlotante),
-        ("textoTerciario", Paleta.textoTerciario, "fondo", Paleta.fondo),
+        ("textoTerciario", Paleta.textoTerciario, "ventana", Paleta.ventana),
         ("exitoTexto", Paleta.exitoTexto, "superficie", Paleta.superficie),
         ("avisoTexto", Paleta.avisoTexto, "superficie", Paleta.superficie),
         ("errorTexto", Paleta.errorTexto, "superficie", Paleta.superficie),

@@ -94,6 +94,36 @@ atención, una insignia rellena con la exclamación recortada. Antes, conectada
 y conectando eran verdes y atención usaba una insignia naranja, que no se
 adaptaban a una barra tintada ni a «Aumentar contraste».
 
+## Fase 4: alta
+
+Al pulsar **Conectar**, el formulario sigue a la vista y desactivado, así que
+la persona ve qué datos se están usando. La barra inferior muestra el paso en
+curso y su resultado: «Guardando la conexión…», «Autoriza la conexión en
+macOS», «Conectando con <servidor>…», el código, un error, una cancelación o
+una conexión guardada sin conectar, con sus acciones (Cancelar, Introducir
+código, Revisar datos, Reintentar, Conectar, Editar datos o Cerrar). Solo una
+conexión confirmada, con el estado comprobado y sin autorización pendiente,
+conserva la pantalla de confirmación. Antes, una pantalla centrada sustituía
+el formulario desde el primer momento y un error obligaba a volver a él para
+ver los datos. La ventana del código no cambia en esta fase.
+
+La prueba de interacción abre el alta con un intento de muestra. Comprueba que
+el servidor sigue visible y desactivado mientras conecta, con el indicador de
+progreso, que un error mantiene los datos y que Retorno («Revisar datos») los
+vuelve editables. También comprueba que una conexión confirmada muestra su
+pantalla y Retorno la cierra. Espera cada condición con un plazo máximo en
+lugar de pausas fijas. Con la versión anterior, la prueba falla. No pulsa
+Cancelar: sin un intento real, cancelar pediría al ayudante detener un túnel.
+SwiftUI dibuja los textos de la barra sin vistas de AppKit, así que su
+redacción se revisa en las capturas. El foco al volver a los datos tampoco se
+comprueba, porque la ventana de prueba no llega a ser la activa.
+
+La revisión de Codex detectó que, mientras conectaba, «Conectando con…» tapaba
+un estado sin comprobar. Ahora la autorización pendiente y el estado sin
+comprobar tienen prioridad, como en la pantalla de resultado. Quedan para
+revisión manual VoiceOver, que no anuncia los cambios de la barra (tampoco lo
+hacía antes), el foco tras «Revisar datos» y textos muy largos a 520 pt.
+
 ## Revisión de octubre de 2026
 
 Revisión y refinamiento del 28–29 de octubre de 2026. No se instaló, publicó ni

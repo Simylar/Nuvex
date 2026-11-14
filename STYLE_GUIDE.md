@@ -242,7 +242,7 @@ Retícula de 2 pt (`Espacio`):
 
 - **Panel:** el margen exterior `s` más el margen de fila `m` suman 14 pt. El título, los círculos, los símbolos de los avisos y los elementos de menú comparten ese borde izquierdo. El texto de los avisos se alinea con los nombres: `m + circuloEstado + l`.
 - **Ajustes:** la cabecera de la conexión es la primera sección del formulario, así que su icono se alinea con el texto de las secciones. Los extremos de la barra de acciones coinciden con los bordes de las secciones. Esto se cumple hasta los 704 pt de `columnaFormulario` (con margen `xxl`) y también cuando el formulario se centra en ventanas anchas.
-- **Primer uso:** cabecera, campos y opciones pertenecen al mismo `Form`. La acción principal permanece en la barra inferior y el contenido se desplaza al abrir opciones avanzadas.
+- **Primer uso:** cabecera, campos y opciones pertenecen al mismo `Form`. La acción principal permanece en la barra inferior y el contenido se desplaza al abrir opciones avanzadas. Al conectar, el formulario sigue a la vista y desactivado; el progreso, el resultado y sus acciones ocupan la barra inferior. Solo una conexión confirmada muestra la pantalla de confirmación.
 
 ### Tamaños de componentes (`Tamano`)
 
@@ -554,7 +554,7 @@ Cuando está desconectada, toda la fila es un botón con `EstiloFila` y el texto
 - **VoiceOver:**
   - los botones de solo icono tienen `.accessibilityLabel`, y los iconos decorativos se ocultan;
   - cada fila de VPN expone su nombre y su estado;
-  - los resultados del primer uso tienen un encabezado semántico; la etiqueta de la barra distingue un estado sin comprobar de una conexión confirmada.
+  - la confirmación del primer uso tiene un encabezado semántico; la etiqueta de la barra distingue un estado sin comprobar de una conexión confirmada.
 - **Reducir movimiento:** `.animacion`, `Movimiento.aparicion` y `EstiloPresion` cambian a fundidos.
 - **Reducir transparencia:** el vidrio del sistema se vuelve más opaco; el de respaldo usa `superficieElevada` o `superficieFlotante` según su nivel. El contenido ya es opaco, así que la jerarquía no cambia.
 
@@ -608,7 +608,7 @@ cd Nuvex && swift build --build-system native --disable-sandbox
 
 ## 16. Flujos y complejidad progresiva
 
-- **Añadir conexión:** formulario directo con servidor, usuario y contraseña. Nombre opcional derivado del servidor válido. Importar es una alternativa en la barra de acciones. **Conectar** guarda, prepara e inicia en una sola acción. El resultado y los errores permanecen en la misma ventana. No hay portada o tutorial obligatorio.
+- **Añadir conexión:** formulario directo con servidor, usuario y contraseña. Nombre opcional derivado del servidor válido. Importar es una alternativa en la barra de acciones. **Conectar** guarda, prepara e inicia en una sola acción. El progreso, el resultado y los errores aparecen en la barra inferior, con los datos a la vista. No hay portada o tutorial obligatorio.
 - **Opciones del servidor:** el mismo componente `OpcionesServidor` en el alta y Ajustes. Certificado automático por defecto; huella, certificado incluido, grupo de acceso, rutas y DNS disponibles en un desplegable. Una configuración ya personalizada se presenta abierta. No se cambia un certificado o una ruta por inferencia.
 - **Guardar y conectar:** resultado de la operación concreta. Un error de Llavero conserva la contraseña y detiene la preparación del ayudante. Cancelar el permiso no provoca otro diálogo automático. Tras guardar, se muestra Conectando, código pendiente, cancelación, error o conexión confirmada. Un rechazo de credenciales ofrece Revisar datos; no un reintento automático. No usar «Todo listo» ni «Conectada» como sinónimos de guardado.
 - **Uso cotidiano:** acciones explícitas en la fila; progreso y cancelación durante conexión y reconexión. Mientras se desconecta, el control permanece bloqueado. Un error al consultar el estado se comunica como «Estado sin comprobar» y ofrece reintento.

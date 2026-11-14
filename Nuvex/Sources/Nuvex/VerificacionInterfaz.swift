@@ -55,6 +55,7 @@ enum VerificacionInterfaz {
         _ = ventana.performKeyEquivalent(with: escape)
         precondition(cierres == 1, "Escape debe ofrecer salir del formulario")
         ventana.orderOut(nil)
+        comprobarAltaEnCurso()
         var origenComprobado = false
         Task {
             await comprobarOrigenCodigo()
@@ -296,6 +297,78 @@ enum VerificacionInterfaz {
         precondition(modelo.estado(id: id) == .desconectada && !modelo.conexionEnCurso(id))
         precondition(modelo.desconexiones[id] == nil,
                      "una detención confirmada no debe conservar una caída recuperable")
+    }
+
+    /// El alta conserva el formulario a la vista mientras conecta; el progreso,
+    /// el resultado y sus acciones ocupan la barra inferior. No pulsa Cancelar:
+    /// sin un intento real, cancelar pediría al ayudante detener el túnel.
+    /// SwiftUI dibuja los textos y botones de la barra sin vistas de AppKit,
+    /// así que se comprueban los campos, el indicador y las acciones de teclado.
+    private static func comprobarAltaEnCurso() {
+        let modelo = VPNModel(muestra: ())
+        let borrador = BorradorBienvenida()
+        borrador.perfil.server = "alta.example.invalid"
+        borrador.perfil.username = "usuario.muestra"
+        borrador.perfil.name = "Alta de muestra"
+        borrador.paso = .guardada
+        let id = borrador.perfil.id
+        modelo.estados[id] = .conectando
+        var cierres = 0
+        let host = NSHostingView(rootView: BienvenidaView(modelo: modelo, borrador: borrador, cerrar: { cierres += 1 }))
+        let ventana = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 620),
+                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        ventana.isReleasedWhenClosed = false
+        ventana.contentView = host
+        ventana.makeKeyAndOrderFront(nil)
+        defer { ventana.orderOut(nil) }
+        /// Espera a que la vista cumpla la condición, con un plazo máximo.
+        func esperar(_ condicion: () -> Bool) -> Bool {
+            let limite = Date().addingTimeInterval(3)
+            while Date() < limite {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                if condicion() { return true }
+            }
+            return false
+        }
+        /// El campo del servidor, solo si se ve dentro de la ventana.
+        func servidor() -> NSTextField? {
+            descendientes(host).compactMap { $0 as? NSTextField }.first {
+                $0.stringValue == "alta.example.invalid" && !$0.isHiddenOrHasHiddenAncestor
+                    && host.visibleRect.intersects($0.convert($0.bounds, to: host))
+            }
+        }
+        func progreso() -> Bool {
+            descendientes(host).contains { $0 is NSProgressIndicator && !$0.isHiddenOrHasHiddenAncestor }
+        }
+        func pulsar(_ caracter: String, codigo: UInt16) {
+            let evento = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: ventana.windowNumber, context: nil, characters: caracter,
+                charactersIgnoringModifiers: caracter, isARepeat: false, keyCode: codigo)!
+            _ = ventana.performKeyEquivalent(with: evento)
+        }
+
+        precondition(esperar { servidor()?.isEnabled == false && progreso() },
+                     "el formulario debe seguir a la vista, desactivado, con el progreso en la barra")
+
+        modelo.estados[id] = .error(Fallo(titulo: "Revisa el servidor", detalle: "El servidor no respondió.",
+                                          accion: .ajustes("Revisar datos")))
+        precondition(esperar { servidor()?.isEnabled == false && !progreso() },
+                     "un error mantiene los datos a la vista y retira el progreso")
+        pulsar("\r", codigo: 36)
+        // El foco no se comprueba: esta ventana de prueba no llega a ser la activa.
+        precondition(esperar { borrador.paso == .formulario && servidor()?.isEnabled == true },
+                     "Retorno debe volver a los datos, ya editables")
+
+        borrador.paso = .guardada
+        modelo.estados[id] = .conectada
+        precondition(esperar { servidor() == nil }, "una conexión confirmada conserva su pantalla de confirmación")
+        pulsar("\r", codigo: 36)
+        precondition(esperar { cierres == 1 }, "Retorno debe cerrar la confirmación")
+        print("Alta: formulario visible al conectar, error con Revisar datos y confirmación comprobados con eventos locales")
+    }
+
+    private static func descendientes(_ vista: NSView) -> [NSView] {
+        [vista] + vista.subviews.flatMap(descendientes)
     }
 }
 #endif

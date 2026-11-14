@@ -67,8 +67,11 @@ struct BienvenidaView: View {
         Group {
             switch borrador.paso {
             case .formulario: formulario
-            case .preparando: preparando
-            case .guardada: guardada
+            // El formulario sigue a la vista mientras se guarda y conecta; el
+            // progreso, el resultado y sus acciones ocupan la barra inferior.
+            case .preparando: formularioEnCurso
+            case .guardada:
+                if estadoConexion == .conectada && !sinComprobar && !modelo.instalandoAyudante { guardada } else { formularioEnCurso }
             }
         }
         .frame(minWidth: 520, idealWidth: 520, minHeight: 520, idealHeight: 620)
@@ -79,6 +82,54 @@ struct BienvenidaView: View {
     }
 
     private var formulario: some View {
+        campos
+        .disabled(busy)
+        .barraAcciones { barraFormulario }
+    }
+
+    private var formularioEnCurso: some View {
+        campos
+            .disabled(true)
+            .barraAcciones { barraEnCurso }
+    }
+
+    private var tituloEnCurso: String {
+        if borrador.paso == .preparando {
+            return modelo.instalandoAyudante ? "Autoriza la conexión en macOS" : "Guardando la conexión…"
+        }
+        // La autorización pendiente y un estado sin comprobar tienen prioridad,
+        // como en la pantalla de resultado.
+        if estadoConexion == .conectando && !esperandoCodigo && !sinComprobar && !modelo.instalandoAyudante {
+            return "Conectando con \(borrador.perfil.server)…"
+        }
+        return tituloResultado
+    }
+
+    private var detalleEnCurso: String {
+        if borrador.paso == .preparando {
+            return modelo.instalandoAyudante ? "Usa Touch ID o tu contraseña de administrador. Nuvex no la recibe." : "Comprobando qué hace falta para conectar."
+        }
+        return explicacionResultado
+    }
+
+    private var barraEnCurso: some View {
+        HStack(alignment: .center, spacing: Espacio.m) {
+            if borrador.paso == .preparando || estadoConexion == .conectando || modelo.instalandoAyudante {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: simboloResultado).symbolRenderingMode(.hierarchical).foregroundStyle(colorResultado)
+            }
+            VStack(alignment: .leading, spacing: Espacio.xxs) {
+                Text(tituloEnCurso).font(Tipo.cuerpoEnfasis)
+                Text(detalleEnCurso).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if borrador.paso == .guardada || modelo.instalandoAyudante { accionesResultado }
+        }
+    }
+
+    private var campos: some View {
         Form {
             Section {
                 HStack(spacing: Espacio.l) {
@@ -124,8 +175,9 @@ struct BienvenidaView: View {
             OpcionesServidor(perfil: $borrador.perfil)
         }
         .formularioNuvex()
-        .disabled(busy)
-        .barraAcciones {
+    }
+
+    private var barraFormulario: some View {
             VStack(alignment: .leading, spacing: Espacio.s) {
                 if let mensaje = mensajeFormulario {
                     Label(mensaje, systemImage: "exclamationmark.triangle.fill")
@@ -147,7 +199,6 @@ struct BienvenidaView: View {
                         .disabled(busy || !modelo.configuracionCargada || modelo.errorCargaConfiguracion != nil)
                 }
             }
-        }
     }
 
     private var mensajeFormulario: String? {
@@ -177,21 +228,6 @@ struct BienvenidaView: View {
                 modelo.conectarTrasGuardar(id: borrador.perfil.id, resultado: resultado)
             }
         }
-    }
-
-    private var preparando: some View {
-        VStack(spacing: Espacio.l) {
-            ProgressView().controlSize(.large)
-            Text(modelo.instalandoAyudante ? "Autoriza la conexión en macOS" : "Guardando la conexión…")
-                .font(Tipo.encabezado)
-            Text(modelo.instalandoAyudante
-                 ? "El ayudante permite crear la conexión de red. Usa Touch ID o tu contraseña de administrador si macOS lo ofrece. Nuvex no recibe esa contraseña."
-                 : "Estamos guardando tus datos y comprobando qué hace falta para conectar.")
-                .foregroundStyle(Paleta.textoSecundario).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(Espacio.pantalla)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var estadoConexion: EstadoUI { modelo.estado(id: borrador.perfil.id) }
@@ -255,7 +291,7 @@ struct BienvenidaView: View {
                         .accessibilityAddTraits(.isHeader)
                     Text(explicacionResultado).foregroundStyle(Paleta.textoSecundario)
                         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                    accionesResultado
+                    accionesResultado.controlSize(.large)
                 }
                 .padding(Espacio.pantalla)
                 .frame(maxWidth: .infinity, minHeight: geometria.size.height)
@@ -303,6 +339,5 @@ struct BienvenidaView: View {
                     .disabled(busy || !modelo.vpns.contains { $0.id == borrador.perfil.id })
             }
         }
-        .controlSize(.large)
     }
 }

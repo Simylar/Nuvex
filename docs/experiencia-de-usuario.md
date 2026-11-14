@@ -49,6 +49,47 @@ ser la ventana activa, y sin ella SwiftUI no entrega el foco. No se pudo
 comprobar si un cambio funcionaba, así que no se añadió. Hay que revisarlo a mano
 en el panel real, con «Navegación con teclado» activada y desactivada.
 
+## Fase 3: Ajustes
+
+La barra lateral empieza por las conexiones, que son la tarea diaria; General,
+Actualización, Ayudante de red, Automatización y Cuenta de Google pasan a una
+sección «Nuvex» debajo. Todas las conexiones usan el mismo tono
+(`Paleta.conexion`, azul del sistema). Antes, uno de diez tonos elegido por el
+identificador podía coincidir con el verde de «conectada» o el naranja de
+aviso; ahora el color queda para el estado.
+
+Los pies de sección dicen lo indispensable. La contraseña guardada se lee
+«En el Llavero» y desaparece el pie que lo repetía. El pie de recuperación
+pasa a «Un solo intento cuando vuelva la red. Si falla, conecta desde la barra
+de menús.» y el de permisos, a «Tu decisión se conserva al reiniciar y
+actualizar. Los permisos de macOS y de Google se retiran en su propio
+servicio.». En Automatización, el subtítulo dice lo primero que falta y cómo
+resolverlo: instalar el comando, un comando ajeno o de otra copia, una
+compilación sin comando, permitir Nuvex en los ítems de inicio, abrirlo con la
+sesión o preparar un asistente concreto (o revisar su configuración ajena).
+Cuando está lista nombra solo los asistentes detectados, por ejemplo «Codex y
+Claude Code pueden usar el comando oficial.». «Actualizar» deja de ser la
+acción con tinte cuando ya no falta nada. La muestra de depuración simula el
+inicio de sesión para no depender del registro real de macOS.
+
+La revisión de Codex detectó que el primer texto pedía instalar el comando
+aunque no se pudiera (compilación sin comando o comando ajeno) y que el estado
+listo nombraba asistentes no instalados. Ambos casos se corrigieron. El orden
+de la barra lateral, la selección guardada y el icono no tuvieron hallazgos.
+Quedan para revisión manual el foco con teclado en la barra lateral, VoiceOver
+y «Aumentar contraste». En las capturas fuera de pantalla, el título de sección
+de la barra lateral sale muy oscuro en modo oscuro, como ya pasaba antes. Hay
+que comprobarlo en la ventana real.
+
+## Fase 5: icono de la barra de menús
+
+Todos los estados son imágenes de plantilla y macOS las tiñe según la barra,
+como los iconos del sistema. Conectada es el hexágono relleno con la marca
+recortada; conectando, el contorno tenue con un tramo opaco que avanza; y
+atención, una insignia rellena con la exclamación recortada. Antes, conectada
+y conectando eran verdes y atención usaba una insignia naranja, que no se
+adaptaban a una barra tintada ni a «Aumentar contraste».
+
 ## Revisión de octubre de 2026
 
 Revisión y refinamiento del 28–29 de octubre de 2026. No se instaló, publicó ni

@@ -110,7 +110,7 @@ Estas referencias orientan las decisiones de producto. Las API y los respaldos d
 
 - Fondos, materiales y forma de los controles del sistema: Nuvex no fija un fondo propio.
 - Círculos de estado al estilo del Centro de control, con el acento al conectar.
-- Iconos de Ajustes en cuadrados de color con reflejo superior; cada conexión conserva su tono.
+- Iconos de Ajustes en cuadrados de color con reflejo superior; todas las conexiones comparten un tono.
 - El logotipo hexagonal en degradado cian–índigo, reservado para los momentos de marca: bienvenida, novedades, actualización y estado vacío.
 
 ## 2. Paleta de colores
@@ -127,7 +127,7 @@ Solo para la marca. Nunca para indicar estados.
 | --- | --- | --- |
 | `Paleta.marcaCian` | `#35C5FA` | Inicio del degradado del logotipo |
 | `Paleta.marcaAzul` | `#5278F7` | Centro del degradado |
-| `Paleta.marcaIndigo` | `#7650EC` | Final del degradado; décimo tono de conexión |
+| `Paleta.marcaIndigo` | `#7650EC` | Final del degradado |
 
 ### Superficies
 
@@ -190,7 +190,7 @@ Sobre **vidrio** (panel de la barra de menús, barra lateral), el texto usa los 
 | `Paleta.grafito` | `#3A3B40` | `#4A4B50` | Automatización |
 | `Paleta.iconoAyudante` | índigo del sistema | índigo del sistema | Ayudante de red |
 | `Paleta.iconoCorreo` | rojo del sistema | rojo del sistema | Cuenta de Google |
-| `Paleta.conexiones` | azul, verde azulado, índigo, morado, rosa, naranja, verde, cian, menta y `marcaIndigo` | | Tono estable por conexión (`ColorConexion.para(id)`) |
+| `Paleta.conexion` | azul del sistema | azul del sistema | Todas las conexiones (`ColorConexion.para(id)`); el color queda para el estado |
 
 ## 3. Tipografía
 
@@ -475,7 +475,7 @@ Cuando está desconectada, toda la fila es un botón con `EstiloFila` y el texto
 
 ### Navegación
 
-- **Barra lateral:** `List` con `.listStyle(.sidebar)`, iconos cuadrados de 22 pt y, al pie, «+ −» y «⋯» como botones sin borde.
+- **Barra lateral:** `List` con `.listStyle(.sidebar)`: primero la sección «Conexiones» y debajo «Nuvex» (General, Actualización, Ayudante de red, Automatización y Cuenta de Google); iconos cuadrados de 22 pt y, al pie, «+ −» y «⋯» como botones sin borde.
 - **Elementos de menú del panel:** `ElementoMenu`, con resaltado de acento en `Radio.s` y atajo alineado a la derecha.
 
 ### Diálogos, menús, popovers y tooltips

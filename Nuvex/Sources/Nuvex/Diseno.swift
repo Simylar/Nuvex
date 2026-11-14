@@ -118,9 +118,8 @@ enum Paleta {
     static let iconoAyudante = Color.indigo
     static let iconoCorreo = Color.red
 
-    /// Tonos que identifican cada conexión. Se eligen por su id, así que una
-    /// conexión conserva su color.
-    static let conexiones: [Color] = [.blue, .teal, .indigo, .purple, .pink, .orange, .green, .cyan, .mint, marcaIndigo]
+    /// Un solo tono para todas las conexiones: el color queda para el estado.
+    static let conexion = Color(nsColor: .systemBlue)
 }
 
 // MARK: - Tipografía
@@ -618,8 +617,9 @@ struct IconoCuadrado: View {
 }
 
 enum ColorConexion {
+    /// Un solo tono para todas las conexiones: el color queda para el estado.
     static func para(_ id: String) -> Color {
-        Paleta.conexiones[id.unicodeScalars.reduce(0) { $0 + Int($1.value) } % Paleta.conexiones.count]
+        Paleta.conexion
     }
 }
 

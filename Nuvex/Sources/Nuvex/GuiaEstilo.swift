@@ -616,7 +616,7 @@ private struct VidrioGuia: View {
             VStack(alignment: .leading, spacing: Espacio.l) {
                 ForEach(0..<7, id: \.self) { i in
                     HStack(spacing: Espacio.l) {
-                        Circle().fill(Paleta.conexiones[i].opacity(0.85)).frame(width: 20, height: 20)
+                        Circle().fill([Paleta.marcaCian, Paleta.marcaAzul, Paleta.marcaIndigo][i % 3].opacity(0.85)).frame(width: 20, height: 20)
                         Capsule().fill(.primary.opacity(0.22)).frame(width: CGFloat(140 + (i * 53) % 200), height: 7)
                         Spacer()
                         Capsule().fill(.primary.opacity(0.12)).frame(width: 60, height: 7)
@@ -1001,7 +1001,7 @@ private struct IconografiaGuia: View {
                         }
                     }
                     tamano("Cabecera · 40", Tamano.iconoCabecera) {
-                        IconoCuadrado(simbolo: "lock.fill", color: Paleta.conexiones[9], lado: Tamano.iconoCabecera)
+                        IconoCuadrado(simbolo: "lock.fill", color: Paleta.conexion, lado: Tamano.iconoCabecera)
                     }
                     tamano("Destacado · 52", Tamano.iconoDestacado) {
                         IconoCuadrado(simbolo: "ellipsis.message.fill", color: Paleta.acento, lado: Tamano.iconoDestacado)
@@ -1009,13 +1009,9 @@ private struct IconografiaGuia: View {
                 }
             }
             VStack(alignment: .leading, spacing: Espacio.l) {
-                Rotulo("Tonos de conexión")
-                HStack(spacing: Espacio.s) {
-                    ForEach(Paleta.conexiones.indices, id: \.self) { i in
-                        IconoCuadrado(simbolo: "lock.fill", color: Paleta.conexiones[i])
-                    }
-                }
-                Text("Cada conexión conserva su tono, elegido a partir de su identificador.")
+                Rotulo("Tono de conexión")
+                IconoCuadrado(simbolo: "lock.fill", color: Paleta.conexion)
+                Text("Todas las conexiones usan el mismo tono: el color queda para el estado.")
                     .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
             }
             VStack(alignment: .leading, spacing: Espacio.l) {

@@ -171,27 +171,29 @@ struct ConfigurationView: View {
 
     private var barraLateral: some View {
         List(selection: $borradores.seleccion) {
-            Label { Text("General") } icon: { IconoCuadrado(simbolo: "gearshape.fill", color: Paleta.neutro) }
-                .foregroundStyle(colorTextoLateral(.general))
-                .tag(PaginaAjustes.general)
-            FilaActualizacionLateral(actualizaciones: modelo.actualizaciones,
-                                     seleccionada: borradores.seleccion == .actualizacion)
-                .tag(PaginaAjustes.actualizacion)
-            Label { Text("Ayudante de red") } icon: { IconoCuadrado(simbolo: "shield.lefthalf.filled", color: Paleta.iconoAyudante) }
-                .foregroundStyle(colorTextoLateral(.ayudante))
-                .tag(PaginaAjustes.ayudante)
-            Label { Text("Automatización") } icon: { IconoCuadrado(simbolo: "terminal.fill", color: Paleta.grafito) }
-                .foregroundStyle(colorTextoLateral(.automatizacion))
-                .tag(PaginaAjustes.automatizacion)
-            Label { Text("Cuenta de Google") } icon: { IconoCuadrado(simbolo: "envelope.fill", color: Paleta.iconoCorreo) }
-                .foregroundStyle(colorTextoLateral(.cuentaGoogle))
-                .tag(PaginaAjustes.cuentaGoogle)
             Section("Conexiones") {
                 ForEach(borradores.drafts) { perfil in
                     filaLateral(perfil)
                         .tag(PaginaAjustes.conexion(perfil.id))
                         .contextMenu { menuContextual(perfil) }
                 }
+            }
+            Section("Nuvex") {
+                Label { Text("General") } icon: { IconoCuadrado(simbolo: "gearshape.fill", color: Paleta.neutro) }
+                    .foregroundStyle(colorTextoLateral(.general))
+                    .tag(PaginaAjustes.general)
+                FilaActualizacionLateral(actualizaciones: modelo.actualizaciones,
+                                         seleccionada: borradores.seleccion == .actualizacion)
+                    .tag(PaginaAjustes.actualizacion)
+                Label { Text("Ayudante de red") } icon: { IconoCuadrado(simbolo: "shield.lefthalf.filled", color: Paleta.iconoAyudante) }
+                    .foregroundStyle(colorTextoLateral(.ayudante))
+                    .tag(PaginaAjustes.ayudante)
+                Label { Text("Automatización") } icon: { IconoCuadrado(simbolo: "terminal.fill", color: Paleta.grafito) }
+                    .foregroundStyle(colorTextoLateral(.automatizacion))
+                    .tag(PaginaAjustes.automatizacion)
+                Label { Text("Cuenta de Google") } icon: { IconoCuadrado(simbolo: "envelope.fill", color: Paleta.iconoCorreo) }
+                    .foregroundStyle(colorTextoLateral(.cuentaGoogle))
+                    .tag(PaginaAjustes.cuentaGoogle)
             }
         }
         .listStyle(.sidebar)
@@ -417,7 +419,7 @@ private struct AjustesGenerales: View {
             } header: {
                 Text("Recuperación")
             } footer: {
-                Text("Nuvex hará un solo intento cuando haya red, usando los permisos existentes. Puede pedir el código de verificación. Si falla o falta un permiso, podrás volver a conectar manualmente.")
+                Text("Un solo intento cuando vuelva la red. Si falla, conecta desde la barra de menús.")
                     .foregroundStyle(Paleta.textoSecundario)
             }
             SeccionCopias(modelo: modelo)
@@ -896,9 +898,6 @@ private struct DetalleConexion: View {
                     filaContrasena
                 } header: {
                     Text("Cuenta")
-                } footer: {
-                    Text("La contraseña se guarda en el Llavero de macOS.")
-                        .foregroundStyle(Paleta.textoSecundario)
                 }
                 SeccionCodigoCorreo(perfilID: id, perfilGuardado: !esNueva)
                 OpcionesServidor(perfil: $perfil)
@@ -958,7 +957,7 @@ private struct DetalleConexion: View {
         } else if !esNueva {
             switch modelo.passwordStatuses[id] {
             case .saved:
-                Label("Guardada en el Llavero", systemImage: "checkmark.circle.fill")
+                Label("En el Llavero", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(Paleta.textoSecundario)
                     .symbolRenderingMode(.multicolor)
             case .missing:

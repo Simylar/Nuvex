@@ -1,10 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// Icono de la barra de menús. Sin conexión es una imagen de plantilla que
-/// macOS tiñe según la barra; los demás estados llevan color: un trazo verde
-/// que recorre el hexágono mientras conecta, el hexágono verde con una marca
-/// al estar conectada y una insignia naranja cuando algo requiere atención.
+/// Icono de la barra de menús. Todos los estados son imágenes de plantilla
+/// que macOS tiñe según la barra: un tramo que recorre el hexágono mientras
+/// conecta, el hexágono relleno con una marca recortada al estar conectada y
+/// una insignia con una exclamación recortada cuando algo requiere atención.
 @MainActor
 enum IconoBarra {
     enum Estado: Hashable {
@@ -14,7 +14,8 @@ enum IconoBarra {
         case conectado
         case atencion
 
-        var tieneColor: Bool { self != .desconectado }
+        /// Todos los estados son plantilla: macOS los tiñe según la barra.
+        var tieneColor: Bool { false }
     }
 
     static let fotogramas = 6
@@ -44,10 +45,10 @@ enum IconoBarra {
         NSBezierPath(ovalIn: NSRect(x: centro.x - radio, y: centro.y - radio, width: radio * 2, height: radio * 2))
     }
 
-    /// Contorno tenue, un tramo verde que avanza por él y los tres puntos del
-    /// logotipo en verde.
+    /// Contorno tenue, un tramo opaco que avanza por él y los tres puntos del
+    /// logotipo.
     private static func dibujarConectando(fotograma: Int, hexagono: NSBezierPath) {
-        NSColor.labelColor.withAlphaComponent(0.35).set()
+        NSColor.black.withAlphaComponent(0.35).set()
         hexagono.stroke()
         let inicio = fotograma % fotogramas
         let tramo = NSBezierPath()
@@ -57,7 +58,7 @@ enum IconoBarra {
         tramo.lineWidth = 1.7
         tramo.lineCapStyle = .round
         tramo.lineJoinStyle = .round
-        NSColor.systemGreen.set()
+        NSColor.black.set()
         tramo.stroke()
         for indice in [0, 2, 4] { punto(vertices[indice], radio: 1.5).fill() }
     }
@@ -71,11 +72,11 @@ enum IconoBarra {
             hexagono.lineJoinStyle = .round
             hexagono.lineWidth = 1.5
 
-            (estado == .atencion ? NSColor.labelColor : NSColor.black).set()
+            NSColor.black.set()
             switch estado {
             case .conectado:
-                // Verde con una marca blanca: conectada se reconoce de un vistazo.
-                NSColor.systemGreen.set()
+                // Relleno con la marca recortada: conectada se reconoce de un vistazo.
+                NSColor.black.set()
                 hexagono.fill()
                 hexagono.stroke()
                 let centro = NSPoint(x: (vertices[1].x + vertices[4].x) / 2, y: (vertices[0].y + vertices[3].y) / 2)
@@ -86,8 +87,9 @@ enum IconoBarra {
                 marca.lineWidth = 1.6
                 marca.lineCapStyle = .round
                 marca.lineJoinStyle = .round
-                NSColor.white.set()
+                NSGraphicsContext.current?.compositingOperation = .clear
                 marca.stroke()
+                NSGraphicsContext.current?.compositingOperation = .sourceOver
             case .conectando(let fotograma):
                 dibujarConectando(fotograma: fotograma, hexagono: hexagono)
             case .desconectado, .atencion:
@@ -101,15 +103,15 @@ enum IconoBarra {
                 NSGraphicsContext.current?.compositingOperation = .clear
                 NSBezierPath(ovalIn: insignia.insetBy(dx: -1, dy: -1)).fill()
                 NSGraphicsContext.current?.compositingOperation = .sourceOver
-                NSColor.systemOrange.set()
+                NSColor.black.set()
                 NSBezierPath(ovalIn: insignia).fill()
-                NSColor.white.set()
+                NSGraphicsContext.current?.compositingOperation = .clear
                 NSBezierPath(roundedRect: NSRect(x: 13.7, y: 11.9, width: 1.1, height: 2.9), xRadius: 0.55, yRadius: 0.55).fill()
                 NSBezierPath(ovalIn: NSRect(x: 13.65, y: 15.25, width: 1.2, height: 1.2)).fill()
+                NSGraphicsContext.current?.compositingOperation = .sourceOver
             }
             return true
         }
-        // Conectada y aviso llevan color propio; las demás se tiñen como plantilla.
         imagen.isTemplate = !estado.tieneColor
         return imagen
     }

@@ -178,7 +178,7 @@ struct SeccionPermisosNuvex: View {
         } header: {
             Text("Permisos y capacidades")
         } footer: {
-            Text("La decisión se conserva al volver a abrir, reiniciar y actualizar. Las capacidades nuevas requieren otra decisión. macOS administra el Llavero, el ayudante, los avisos y el inicio de sesión; Google administra Gmail. Revocar aquí bloquea la automatización y restablece la confirmación inicial; los permisos externos se revocan en su servicio.")
+            Text("Tu decisión se conserva al reiniciar y actualizar. Los permisos de macOS y de Google se retiran en su propio servicio.")
                 .foregroundStyle(Paleta.textoSecundario)
         }
         .confirmationDialog("¿Autorizar las capacidades actuales de Nuvex?", isPresented: $confirmarAutorizacion) {

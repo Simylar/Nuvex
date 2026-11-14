@@ -289,16 +289,46 @@ struct AjustesAutomatizacion: View {
     @State private var errorPreferencias: String?
     @State private var comprobando = false
 
-    private var automatizacionLista: Bool {
-        estadoComando == .instalado
-            && InicioDeSesion.activo
-            && IntegracionAsistentes.destinos.allSatisfy { destino in
-                let habilidad = estados[destino.id] ?? .sinHerramienta
-                let acceso = autorizaciones[destino.id] ?? .noDisponible
-                return habilidad == .sinHerramienta
-                    || (habilidad == .instalada && acceso == .instalada)
-            }
+    /// La muestra de depuración no depende del registro real de inicio de sesión.
+    private var inicioActivo: Bool { ModoDemostracion.activo || InicioDeSesion.activo }
+
+    private func asistentePreparado(_ destino: IntegracionAsistentes.Destino) -> Bool {
+        let habilidad = estados[destino.id] ?? .sinHerramienta
+        let acceso = autorizaciones[destino.id] ?? .noDisponible
+        return habilidad == .sinHerramienta || (habilidad == .instalada && acceso == .instalada)
     }
+
+    /// Lo primero que falta, con la acción que lo resuelve; nil si está lista.
+    private var pendienteAutomatizacion: String? {
+        switch estadoComando {
+        case .instalado: break
+        case .ausente: return "Falta instalar el comando nuvex."
+        case .otraCopia: return "El comando nuvex apunta a otra copia de Nuvex."
+        case .noIncluido: return "Esta compilación no incluye el comando nuvex."
+        case .ajeno: return "Ya existe otro comando nuvex. Revisa el diagnóstico."
+        }
+        if !inicioActivo {
+            return InicioDeSesion.requiereAprobacion
+                ? "Falta permitir Nuvex en los ítems de inicio." : "Falta abrir Nuvex al iniciar sesión."
+        }
+        guard let destino = IntegracionAsistentes.destinos.first(where: { !asistentePreparado($0) }) else { return nil }
+        if estados[destino.id] == .ajena || autorizaciones[destino.id] == .ajena {
+            return "\(destino.nombre) tiene una configuración que Nuvex no modifica."
+        }
+        return "Falta preparar \(destino.nombre)."
+    }
+
+    /// Nombra solo los asistentes detectados en esta Mac.
+    private var resumenLista: String {
+        let detectados = IntegracionAsistentes.destinos.filter { (estados[$0.id] ?? .sinHerramienta) != .sinHerramienta }
+        switch detectados.count {
+        case 0: return "El comando nuvex está listo. No se detectó ningún asistente."
+        case 1: return "\(detectados[0].nombre) puede usar el comando oficial."
+        default: return "Codex y Claude Code pueden usar el comando oficial."
+        }
+    }
+
+    private var automatizacionLista: Bool { pendienteAutomatizacion == nil }
 
     private var politica: Binding<PoliticaAsistentes> {
         Binding(get: { preferencias.ajustes.politicaAsistentes },
@@ -379,7 +409,8 @@ struct AjustesAutomatizacion: View {
                     VStack(alignment: .leading, spacing: Espacio.xxs) {
                         Text(automatizacionLista ? "Automatización lista" : "Configura la automatización")
                             .font(Tipo.encabezado)
-                        Text("Nuvex prepara Codex y Claude Code, limita su acceso al comando oficial y se abre con tu sesión.")
+                        // Dice qué falta en lugar de describir todo el proceso.
+                        Text(pendienteAutomatizacion ?? resumenLista)
                             .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -387,7 +418,8 @@ struct AjustesAutomatizacion: View {
                     Button(automatizacionLista ? "Actualizar" : "Configurar") {
                         configurarAutomaticamente()
                     }
-                        .estiloBoton(.principal)
+                        // Con tinte solo si falta algo; si ya está lista, una acción secundaria.
+                        .estiloBoton(automatizacionLista ? .secundario : .principal)
                         .disabled(comprobando || estadoComando == .noIncluido || estadoComando == .ajeno)
                 }
                 .padding(.vertical, Espacio.xs)
@@ -400,7 +432,7 @@ struct AjustesAutomatizacion: View {
                     }
                 }
             } footer: {
-                Text("Instala las integraciones de los asistentes detectados y abre Nuvex con tu sesión. Solo les permite usar el comando oficial. Puedes retirar ese acceso cuando quieras.")
+                Text("Los asistentes solo pueden usar el comando oficial. Puedes retirar su acceso cuando quieras.")
                     .foregroundStyle(Paleta.textoSecundario)
             }
             Section {
@@ -419,7 +451,7 @@ struct AjustesAutomatizacion: View {
             } header: {
                 Text("Permisos")
             } footer: {
-                Text("Con «Conectar sin preguntar», Claude Code o Codex pueden conectar tus VPN aunque no estés frente a la Mac. Consultar el estado siempre está permitido y no muestra servidores, usuarios ni contraseñas.")
+                Text("Con «Conectar sin preguntar», un asistente puede conectar tus VPN aunque no estés frente a la Mac.")
                     .foregroundStyle(Paleta.textoSecundario)
             }
             .disabled(preferencias.soloLectura != nil)

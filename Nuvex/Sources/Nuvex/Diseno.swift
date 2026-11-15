@@ -63,8 +63,6 @@ enum Paleta {
     static let superficieElevada = Color(claro: 0xFFFFFF, oscuro: 0x28292D)
     /// Respaldo opaco de lo que flota (popovers, «Reducir transparencia»).
     static let superficieFlotante = Color(claro: 0xFFFFFF, oscuro: 0x313236)
-    /// Fondo del campo destacado: blanco en claro, como los campos de macOS.
-    static let campo = Color(claro: 0xFFFFFF, oscuro: 0xFFFFFF, alfaClaro: 1, alfaOscuro: 0.06)
     /// Relleno de controles, filas al pasar el puntero y fichas.
     static let relleno = Color(claro: 0x000000, oscuro: 0xFFFFFF, alfaClaro: 0.05, alfaOscuro: 0.07, refuerzo: 1.8)
     /// Relleno al pulsar o seleccionar.
@@ -147,8 +145,6 @@ enum Tipo {
     static let etiqueta = Font.caption2.weight(.semibold)
     static let mono = Font.body.monospaced()
     static let monoNota = Font.caption.monospaced()
-    /// Códigos de verificación: grandes, monoespaciados y con cifras tabulares.
-    static let codigo = Font.system(.title2, design: .monospaced).weight(.semibold)
     /// Símbolo de un estado vacío, que escala con el texto.
     static let simboloVacio = Font.title2
 }
@@ -179,8 +175,6 @@ enum Tamano {
     static let codigoAnchoIdeal: CGFloat = 360
     static let codigoAnchoMinimo: CGFloat = 300
     static let codigoAltoIdeal: CGFloat = 340
-    static let codigoAltoMinimo: CGFloat = 280
-    static let codigoAltoMaximo: CGFloat = 560
     /// Ancho máximo de las secciones de un `Form` agrupado en macOS 27
     /// (medido): a partir de ahí se centran. Lo que acompaña al formulario,
     /// como la barra de acciones, usa la misma columna.
@@ -188,7 +182,6 @@ enum Tamano {
     static let circuloEstado: CGFloat = 28
     static let iconoLista: CGFloat = 22
     static let iconoCabecera: CGFloat = 40
-    static let iconoDestacado: CGFloat = 52
     static let logoTarjeta: CGFloat = 56
     static let logoPantalla: CGFloat = 72
     static let indicador: CGFloat = 7
@@ -232,7 +225,6 @@ enum Borde {
     /// Un píxel en pantallas Retina.
     static let fino: CGFloat = 0.5
     static let regular: CGFloat = 1
-    static let foco: CGFloat = 3
 }
 
 // MARK: - Sombras
@@ -505,47 +497,6 @@ extension View {
         case .secundario: buttonStyle(.bordered)
         case .destructivo: buttonStyle(.bordered).foregroundStyle(Paleta.errorTexto)
         }
-    }
-}
-
-// MARK: - Campos
-
-private struct CampoDestacado: ViewModifier {
-    let enfocado: Bool
-    let error: Bool
-
-    private var colorBorde: Color {
-        if error { return Paleta.error }
-        return enfocado ? Paleta.acento : Paleta.bordeFuerte
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .textFieldStyle(.plain)
-            .focusEffectDisabled()
-            .padding(.vertical, Espacio.m)
-            .padding(.horizontal, Espacio.l)
-            .background(RoundedRectangle.nuvex(Radio.m).fill(Paleta.campo))
-            .overlay {
-                RoundedRectangle.nuvex(Radio.m)
-                    .strokeBorder(colorBorde, lineWidth: enfocado || error ? Borde.regular : Borde.fino)
-            }
-            .background {
-                // Halo de foco por fuera del borde, como el anillo del sistema.
-                RoundedRectangle.nuvex(Radio.m + Borde.foco)
-                    .stroke(colorBorde.opacity(0.28), lineWidth: Borde.foco)
-                    .padding(-Borde.foco / 2)
-                    .opacity(enfocado || error ? 1 : 0)
-            }
-            .animacion(Movimiento.rapida, value: enfocado)
-    }
-}
-
-extension View {
-    /// Campo de texto protagonista (por ejemplo, el código de verificación).
-    /// Los campos de formularios usan el estilo del sistema.
-    func campoDestacado(enfocado: Bool, error: Bool = false) -> some View {
-        modifier(CampoDestacado(enfocado: enfocado, error: error))
     }
 }
 

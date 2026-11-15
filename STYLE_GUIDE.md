@@ -1,7 +1,9 @@
 # Guía de estilo de Nuvex
 
-Esta guía documenta el lenguaje visual de Nuvex tal como está implementado. Es la referencia para cualquier pantalla nueva: si un valor no aparece aquí, no debería aparecer en el código.
+Esta guía documenta la interfaz de Nuvex. Para una pantalla nueva, parte del control estándar de SwiftUI o AppKit y conserva sus estados y dimensiones. Usa los tokens de Nuvex para la composición y para la semántica propia de una conexión.
 
+- **Referencia principal:** [Diseñar para macOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos) y los [recursos oficiales de Apple](https://developer.apple.com/design/resources/).
+- **Exploración anterior:** [Calm Security](docs/calm-security.md) conserva la auditoría y la evidencia de aquella iteración aislada.
 - **Tokens y componentes:** [`Nuvex/Sources/Nuvex/Diseno.swift`](Nuvex/Sources/Nuvex/Diseno.swift). Es la única fuente de colores, tipografía, espaciado, radios, materiales, sombras y movimiento.
 - **Referencia visual interactiva:** [`Nuvex/Sources/Nuvex/GuiaEstilo.swift`](Nuvex/Sources/Nuvex/GuiaEstilo.swift), solo en compilaciones de depuración (ver [Cómo verla](#cómo-ver-la-referencia-visual)).
 - **Capturas de referencia:** [`docs/guia-estilo/`](docs/guia-estilo/).
@@ -60,7 +62,8 @@ Estas referencias orientan las decisiones de producto. Las API y los respaldos d
 | --- | --- | --- | --- |
 | Panel de la barra de menús | Menú transitorio con lista de VPN | La ventana `MenuBarExtra` (del sistema) | Filas, avisos y elementos de menú, planos |
 | Ajustes | `NavigationSplitView`: barra lateral + detalle | Barra lateral y barra de acciones (sistema) | `Form` agrupado del sistema |
-| Bienvenida, código, novedades, exportar, importar | Ventanas auxiliares | Ninguno propio | Texto y controles sobre el fondo de ventana del sistema |
+| Bienvenida, novedades, exportar, importar | Ventanas auxiliares | Ninguno propio | Texto y controles sobre el fondo de ventana del sistema |
+| Código de verificación | `NSPanel` flotante con altura según el contenido | Apariencia estándar del sistema | Cabecera centrada, campo redondeado y botones estándar junto a la tarea |
 
 **Auditoría de contenedores**
 
@@ -100,7 +103,7 @@ Estas referencias orientan las decisiones de producto. Las API y los respaldos d
 
 **Principios**
 
-1. **Nativo primero.** Controles, formularios, menús, diálogos, la barra lateral y las barras son los del sistema. Solo se dibuja a medida lo que el sistema no ofrece: la fila de una VPN, el campo del código y los iconos de Ajustes.
+1. **Nativo primero.** Usa los controles, formularios, menús, diálogos, barras y materiales del sistema. Compón lo específico de una VPN a partir de esos elementos y deja a macOS el foco y los estados de interacción.
 2. **Composición antes que efectos.** La jerarquía la dan la alineación, el espacio, la tipografía y el peso; no los bordes ni las sombras.
 3. **Vidrio para el cromo; opaco para el contenido.**
 4. **El estado es lo primero.** En cada pantalla se entiende de un vistazo qué está conectado, qué falla y qué hacer.
@@ -137,7 +140,6 @@ Solo para la marca. Nunca para indicar estados.
 | `Paleta.superficie` | `#FFFFFF` | `#1F2023` | Plano 1 · contenido (`.superficie(.contenido)`) |
 | `Paleta.superficieElevada` | `#FFFFFF` | `#28292D` | Plano 2 · elevado; vidrio regular con «Reducir transparencia» |
 | `Paleta.superficieFlotante` | `#FFFFFF` | `#313236` | Plano 3 · flotante sin vidrio; vidrio flotante con «Reducir transparencia» |
-| `Paleta.campo` | `#FFFFFF` | `#FFFFFF` 6 % | Fondo del campo destacado (blanco en claro, como los campos de macOS) |
 | `Paleta.relleno` | `#000000` 5 % | `#FFFFFF` 7 % | Fila bajo el puntero, fichas |
 | `Paleta.rellenoIntenso` | `#000000` 9 % | `#FFFFFF` 12 % | Fila pulsada, círculo neutro, pista de progreso |
 
@@ -210,7 +212,6 @@ SF Pro, mediante los estilos de texto del sistema (`Tipo`). Respetan el tamaño 
 | `Tipo.nota` | `.caption` | 10 pt | 13 pt | Regular | Detalles del túnel, avisos del panel, subtítulos |
 | `Tipo.etiqueta` | `.caption2` | 10 pt | 13 pt | Semibold | Pastillas, rótulos en mayúsculas |
 | `Tipo.mono` / `Tipo.monoNota` | `.body` / `.caption` monoespaciada | 13 / 10 pt | 16 / 13 pt | Regular | Servidores, comandos, huellas |
-| `Tipo.codigo` | `.title2` monoespaciada | 17 pt | 22 pt | Semibold | Código de verificación |
 | `Tipo.simboloVacio` | `.title2` | 17 pt | — | — | Símbolo de un estado vacío |
 
 **Jerarquía.**
@@ -250,20 +251,19 @@ Retícula de 2 pt (`Espacio`):
 | --- | --- | --- |
 | `Tamano.panel` | 340 | Ancho del panel: estado legible y acciones explícitas («Desconectar», «Reconectar») en una línea |
 | `Tamano.codigoAnchoIdeal` / `codigoAnchoMinimo` | 360 / 300 | Ventana del código: ancho normal y mínimo en pantallas estrechas |
-| `Tamano.codigoAltoIdeal` / `codigoAltoMinimo` / `codigoAltoMaximo` | 340 / 280 / 560 | Inicia a 340 pt, solo se reduce si la pantalla no permite los márgenes y admite redimensionarse hasta 560 pt; el contenido se desplaza si hace falta |
+| `Tamano.codigoAltoIdeal` | 340 | Tamaño provisional antes de medir el contenido real. El panel se ajusta al mensaje y al área visible |
 | `Tamano.columnaFormulario` | 704 | Ancho máximo de las secciones de un `Form` agrupado en macOS 27 (medido). La barra de acciones usa la misma columna |
 | `Tamano.filaPanel` | 40 | Alto mínimo de una fila del panel |
 | `Tamano.circuloEstado` | 28 | Círculo de cada VPN; columna de símbolos de los avisos |
 | `Tamano.iconoLista` | 22 | Icono de la barra lateral y de listas |
 | `Tamano.iconoCabecera` | 40 | Icono de la cabecera de un detalle |
-| `Tamano.iconoDestacado` | 52 | Icono de un diálogo (código) |
 | `Tamano.logoTarjeta` / `logoPantalla` | 56 / 72 | Logotipo en la actualización / en pantallas completas |
 | `Tamano.indicador` | 7 | Punto de estado |
 | `Tamano.pastilla` / `puntoPastilla` | 18 / 6 | Alto mínimo de una pastilla y su punto |
 | `Tamano.botonIcono` | 18 | Área de un botón de solo icono sin borde (copiar) |
 | `Tamano.simboloPequeno` / `simboloCirculo` / `simboloDestacado` | 10 / 12 / 44 | Chevron, símbolo del círculo, símbolo de resultado |
 
-Ventanas: añadir conexión, 520 × 620 ideal y mínimo 520 × 520, redimensionable; código, 360 × 340 ideal con rango 300 × 280–560 y límites del `visibleFrame`; novedades, 480 × 540; exportar, 520 × 600; importar, 540 × 560; Ajustes, mínimo 780 × 580. La ventana del código usa nivel flotante, por debajo de menús y alertas, se centra en la pantalla activa, escalona solicitudes simultáneas y vuelve a ajustarse al cambiar de monitor.
+Ventanas: añadir conexión, 520 × 620 ideal y mínimo 520 × 520, redimensionable; código, 360 pt de ancho inicial y altura según el contenido; novedades, 480 × 540; exportar, 520 × 600; importar, 540 × 560; Ajustes, mínimo 780 × 580. La ventana del código usa nivel flotante, por debajo de menús y alertas. Al abrir se centra en el área visible, escalona solicitudes simultáneas y ajusta la altura sin mover el borde superior cuando hay espacio.
 
 ## 5. Bordes y geometría
 
@@ -273,7 +273,7 @@ Todas las esquinas son continuas (`RoundedRectangle.nuvex(_:)`).
 | --- | --- | --- |
 | `Radio.xs` | 4 | Barras pequeñas |
 | `Radio.s` | 6 | Elementos de menú (alto ≤ 24 pt) |
-| `Radio.m` | 10 | Filas del panel, campo destacado (alto 28–44 pt) |
+| `Radio.m` | 10 | Filas del panel |
 | `Radio.l` | 14 | Superficies (`.superficie`) y muestras |
 | `Radio.xl` | 20 | Contenedores grandes (reservado) |
 | `Radio.xxl` | 26 | Hojas propias (reservado) |
@@ -281,7 +281,7 @@ Todas las esquinas son continuas (`RoundedRectangle.nuvex(_:)`).
 | `Capsule()` | — | Botones y pastillas |
 
 - **Concentricidad:** radio interior = radio exterior − margen. Si unas esquinas anidadas se ven pellizcadas o abiertas, la interior no es concéntrica.
-- **Grosores (`Borde`):** `fino` 0,5 pt (un píxel en Retina), `regular` 1 pt (campo con foco o error), `foco` 3 pt (halo del campo destacado).
+- **Grosores (`Borde`):** `fino` 0,5 pt (un píxel en Retina) y `regular` 1 pt.
 - **Trazo de las superficies:** centrado (`stroke`), no `strokeBorder`. Con radios grandes, la forma interior continua deja muescas de un píxel en los lados.
 
 ## 6. Materiales Liquid Glass
@@ -386,10 +386,7 @@ En macOS 26 o posterior es `safeAreaBar(edge: .bottom)`: el formulario se desvan
 ### Campos
 
 - En formularios: `TextField`/`SecureField` del sistema, con `prompt:` de ejemplo.
-- Campo destacado (un solo dato protagonista): `.campoDestacado(enfocado:error:)`.
-  - En reposo: fondo `campo` y borde `bordeFuerte`.
-  - Con foco: borde de acento de 1 pt y halo de 3 pt al 28 %.
-  - Con error: lo mismo en `error`.
+- En un panel auxiliar, el código de verificación usa `TextField` con `.roundedBorder` y el anillo de foco del sistema. `@FocusState` indica qué campo recibe el foco inicial.
 - La validación va debajo del campo, con un `Label` en `Paleta.avisoTexto`, y solo después de escribir o de intentar guardar.
 
 ### Selects, interruptores y segmentos
@@ -541,7 +538,7 @@ Cuando está desconectada, toda la fila es un botón con `EstiloFila` y el texto
 - **Panel:** 340 pt de ancho; la cabecera resume el conjunto («1 conectada · 1 conectando») sin ocultar las VPN activas; con más de 8 conexiones, la lista se desplaza dentro de 8 filas de alto.
 - **Ajustes:** barra lateral de 210–300 pt y detalle flexible; mínimo 780 × 580. Revisado a 780 × 580, 820 × 640 y 1180 × 820. Las secciones crecen hasta 704 pt y después se centran; la barra de acciones sigue la misma columna.
 - **Permisos en General:** resumen de acciones para funciones utilizadas; hasta tres filas con función, motivo y acción concreta. El despliegue nativo muestra las restantes y la autorización conjunta. Una función opcional sin configurar no se marca como permiso faltante; un estado desconocido conserva esa incertidumbre.
-- **Diálogos:** ancho fijo y alto según el contenido. La ventana del código inicia compacta a 360 × 340 pt y permanece en el nivel flotante estándar mientras la operación esté activa; los textos largos envuelven (`.fixedSize(horizontal: false, vertical: true)`).
+- **Diálogos:** altura según el contenido. La ventana del código permanece en el nivel flotante estándar mientras la operación esté activa. Los textos largos envuelven y el contenido se desplaza cuando no cabe en la pantalla. Los botones quedan junto al campo y al mensaje vigente.
 - **Truncado:** nombres y servidores en una línea; valores técnicos largos con truncado central.
 - **Versiones:** macOS 14 o posterior. Las API de macOS 26 (vidrio y `safeAreaBar`) se comprueban solo en `Diseno.swift`, con respaldo en 14 y 15. La app se compila con el SDK de las herramientas seleccionadas (macOS 27.2 en la Mac de desarrollo); `SDKROOT` lo sustituye.
 

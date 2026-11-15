@@ -227,7 +227,6 @@ private struct PaletaGuia: View {
         // De abajo arriba; el plano flotante, al final, para que su sombra
         // amplia no caiga sobre otra muestra.
         ("Superficies", [("ventana", Paleta.ventana, .plano(.base)),
-                         ("campo", Paleta.campo, .relleno),
                          ("superficie", Paleta.superficie, .plano(.contenido)),
                          ("superficieElevada", Paleta.superficieElevada, .plano(.elevado)),
                          ("superficieFlotante", Paleta.superficieFlotante, .plano(.flotante))]),
@@ -404,7 +403,6 @@ private struct TipografiaGuia: View {
         ("nota", Tipo.nota, .caption1, "IP 10.0.0.12 · 3 rutas", "Detalles, avisos y subtítulos"),
         ("etiqueta", Tipo.etiqueta, .caption2, "Sin guardar", "Pastillas"),
         ("mono", Tipo.mono, .body, "vpn.empresa.com:443", "Servidores, rutas, IP"),
-        ("codigo", Tipo.codigo, .title2, "482 913", "Códigos de verificación"),
     ]
 
     var body: some View {
@@ -685,6 +683,7 @@ private struct BotonesGuia: View {
 }
 
 private struct ControlesGuia: View {
+    @State private var codigo = ""
     @State private var texto = "vpn.empresa.com:443"
     @State private var interruptor = true
     @State private var opcion = "system"
@@ -693,12 +692,9 @@ private struct ControlesGuia: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Espacio.bloque) {
             VStack(alignment: .leading, spacing: Espacio.l) {
-                Rotulo("Campo destacado")
-                HStack(spacing: Espacio.xl) {
-                    campo("Reposo", enfocado: false, error: false)
-                    campo("Foco", enfocado: true, error: false)
-                    campo("Error", enfocado: false, error: true)
-                }
+                Rotulo("Campo de verificación del sistema")
+                TextField("Código", text: $codigo, prompt: Text("Escribe o pega el código"))
+                    .textFieldStyle(.roundedBorder)
             }
             VStack(alignment: .leading, spacing: Espacio.l) {
                 Rotulo("Formulario del sistema con barra de acciones")
@@ -736,16 +732,6 @@ private struct ControlesGuia: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-        }
-    }
-
-    private func campo(_ nombre: String, enfocado: Bool, error: Bool) -> some View {
-        VStack(alignment: .leading, spacing: Espacio.s) {
-            Text("482913")
-                .font(Tipo.codigo)
-                .frame(maxWidth: .infinity)
-                .campoDestacado(enfocado: enfocado, error: error)
-            Text(nombre).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
         }
     }
 }
@@ -1002,9 +988,6 @@ private struct IconografiaGuia: View {
                     }
                     tamano("Cabecera · 40", Tamano.iconoCabecera) {
                         IconoCuadrado(simbolo: "lock.fill", color: Paleta.conexion, lado: Tamano.iconoCabecera)
-                    }
-                    tamano("Destacado · 52", Tamano.iconoDestacado) {
-                        IconoCuadrado(simbolo: "ellipsis.message.fill", color: Paleta.acento, lado: Tamano.iconoDestacado)
                     }
                 }
             }

@@ -66,7 +66,70 @@ enum VerificacionInterfaz {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
         precondition(origenComprobado, "la comprobación del origen del código debe terminar")
+        comprobarTecladoCodigo()
         print("Componentes de interfaz: foco editable, navegación, Retorno y Escape comprobados con eventos locales; sin VPN ni Llavero reales")
+    }
+
+    private static func comprobarTecladoCodigo() {
+        let id = "verificacion-teclado"
+        let nombre = "Conexión de muestra"
+        let lectorOriginal = SolicitudCodigo.lector
+        defer { SolicitudCodigo.lector = lectorOriginal }
+        for cancelar in [false, true] {
+            var mostrarAviso: (@MainActor (ProblemaGmail?) -> Void)?
+            if cancelar {
+                SolicitudCodigo.lector = { _, _, alCambiar in
+                    mostrarAviso = alCambiar
+                    return .disponible(cuenta: "muestra@example.invalid", tarea: Task {
+                        try? await Task.sleep(for: .seconds(10))
+                        return .sinCorreo
+                    })
+                }
+            }
+            var completado = false
+            var entrega: EntregaCodigo?
+            Task {
+                entrega = await SolicitudCodigo.obtener(perfilID: id, nombre: nombre, inicio: Date(), limite: .seconds(5))
+                completado = true
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            guard let ventana = NSApp.windows.first(where: { $0.isVisible && $0.title == "Código para «\(nombre)»" }) as? NSPanel,
+                  let editor = ventana.firstResponder as? NSTextView else {
+                preconditionFailure("El campo del panel de código debe recibir el foco")
+            }
+            if let mostrarAviso, let pantalla = ventana.screen {
+                let marco = ventana.frame
+                mostrarAviso(.sinRed)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                precondition(ventana.frame.height > marco.height && pantalla.visibleFrame.contains(ventana.frame),
+                             "el aviso debe ampliar el panel dentro de la pantalla")
+                precondition(ventana.firstResponder === editor, "redimensionar debe conservar el foco")
+                mostrarAviso(nil)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                precondition(ventana.frame == marco, "al quitar el aviso, el panel debe recuperar su tamaño")
+                print("Panel de código: ajuste dinámico y foco comprobados en la sesión gráfica")
+            }
+            func pulsar(_ caracter: String, codigo: UInt16) {
+                let evento = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: 0, windowNumber: ventana.windowNumber, context: nil,
+                    characters: caracter, charactersIgnoringModifiers: caracter, isARepeat: false, keyCode: codigo)!
+                _ = ventana.performKeyEquivalent(with: evento)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            }
+            pulsar("\r", codigo: 36)
+            precondition(!completado && SolicitudCodigo.abiertas[id] != nil, "Retorno vacío debe conservar la solicitud")
+            let muestra = "AB12-CD"
+            editor.insertText(muestra, replacementRange: editor.selectedRange())
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            precondition(SolicitudCodigo.abiertas[id]?.codigo == muestra)
+            if cancelar {
+                pulsar("\u{1b}", codigo: 53)
+            } else {
+                pulsar("\r", codigo: 36)
+            }
+            precondition(completado && entrega?.codigo == (cancelar ? nil : muestra))
+            precondition(SolicitudCodigo.abiertas[id] == nil && !ventana.isVisible)
+        }
     }
 
     private static func comprobarOrigenCodigo() async {

@@ -22,18 +22,23 @@ struct InterfazChecks {
                 && interior.minY >= exterior.minY && interior.maxY <= exterior.maxY
         }
         let principal = NSRect(x: 0, y: 40, width: 1_280, height: 680)
-        precondition(GeometriaVentanaCodigo.altoInicial(areaVisible: principal) == 340)
         let marcoPrincipal = GeometriaVentanaCodigo.marco(
             areaVisible: principal, tamanoIdeal: NSSize(width: 360, height: 340), indice: 0)
         precondition(contiene(principal, marcoPrincipal))
+        let esquina = NSPoint(x: marcoPrincipal.minX, y: marcoPrincipal.maxY)
+        let marcoCompacto = GeometriaVentanaCodigo.marco(
+            areaVisible: principal, tamanoIdeal: NSSize(width: 360, height: 180), indice: 0,
+            esquinaSuperior: esquina)
+        precondition(marcoCompacto.height == 180 && marcoCompacto.minX == esquina.x && marcoCompacto.maxY == esquina.y,
+                     "un mensaje más corto debe reducir el panel sin mover su borde superior")
         let secundaria = NSRect(x: -1_024, y: 23, width: 1_024, height: 745)
         let marcoSecundario = GeometriaVentanaCodigo.marco(
             areaVisible: secundaria, tamanoIdeal: NSSize(width: 360, height: 560), indice: 3)
         precondition(contiene(secundaria, marcoSecundario))
         let pequena = NSRect(x: 100, y: 100, width: 320, height: 240)
-        precondition(GeometriaVentanaCodigo.altoInicial(areaVisible: pequena) == 160)
         let marcoPequeno = GeometriaVentanaCodigo.marco(
-            areaVisible: pequena, tamanoIdeal: NSSize(width: 360, height: 340), indice: 1)
+            areaVisible: pequena, tamanoIdeal: NSSize(width: 360, height: 340), indice: 1,
+            esquinaSuperior: esquina)
         precondition(contiene(pequena, marcoPequeno))
 
         let activa = #"[{"id":"vpn-a","name":"Oficina","connected":true,"pid":123,"ip":"","iface":"","networks":[],"enabled":true,"configured":true,"helperReady":true}]"#
@@ -237,7 +242,6 @@ struct InterfazChecks {
         precondition(RA.lista(asistentes: [ausente, codex]) == "Codex puede usar el comando oficial.",
                      "no se nombra un asistente que no está instalado")
         precondition(RA.lista(asistentes: [ausente]) == "El comando nuvex está listo. No se detectó ningún asistente.")
-
 
         print("Interfaz: comprobaciones superadas")
     }

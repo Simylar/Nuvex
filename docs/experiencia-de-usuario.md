@@ -1,6 +1,47 @@
 # Experiencia de usuario: revisión e implementación
 
-## Fases 0 y 1: SDK de macOS 27 y controles del sistema
+La [auditoría Calm Security](calm-security.md) documenta la exploración anterior
+del panel, la verificación y Ajustes.
+
+## Revisión nativa de macOS 27
+
+La primera versión configurable (`21822ce`) ya usaba `MenuBarExtra`, una lista
+lateral con `Label`, formularios y botones estándar. El primer panel de código
+(`9069083`) usaba una composición centrada y un `TextField` redondeado.
+Se recuperó esa composición a partir del panel anterior a las exploraciones
+(`1d5f804)), con los controles estándar y las mejoras vigentes de
+solicitudes simultáneas, recuperación de foco y un
+marco limitado a la pantalla. La referencia de diseño es macOS. Enlace,
+Selector y Trayecto quedan como exploraciones cerradas.
+[Diseñar para macOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos) ·
+[Modernize your AppKit app](https://developer.apple.com/videos/play/wwdc2026/289/).
+
+| Superficie | Conservar | Sustituir o simplificar |
+| --- | --- | --- |
+| Ventanas y diálogos | `Settings`, `NSWindow`, `NSPanel` y confirmaciones del sistema. El panel flotante conserva la solicitud al cambiar de app y ofrece volver a ella por perfil. | Usar fondo y controles estándar en el panel de código, con una sola cabecera de tarea. |
+| Barra lateral y listas | `NavigationSplitView`, `List(.sidebar)`, selección y acciones de cada conexión. | Los iconos cuadrados tintados y el color manual de selección pueden delegarse a `Label`, SF Symbols y la barra lateral del sistema. |
+| Formularios | `Form`, `Section`, `DisclosureGroup`, `SecureField` y validaciones en contexto. | Usar el fondo del sistema donde el formulario lo permita. El campo de código ya delega borde, foco y tipografía a macOS. |
+| Barra de menús | `MenuBarExtra(.window)` permite mostrar a la vez acciones y estados de varias VPN. El icono identifica a Nuvex. | Evaluar botones estándar para comandos y un `ProgressView` para el anillo animado. La fila compuesta sigue teniendo sentido cuando combina estado, acción y detalles de una VPN. |
+| Botones, color y materiales | Roles de botones, atajos, color de acento del sistema, etiquetas semánticas y estilo de sistema en la navegación. | Evitar imponer una cápsula de vidrio a cada acción. En el panel de código la acción por omisión y el fondo los proporciona el sistema. |
+
+La intervención se limita a la verificación. `Enviar código` entrega el mismo
+valor al intento vigente y `Cancelar` conserva su acción. SwiftUI mide el bloque
+del campo, el mensaje y los botones. AppKit ajusta la altura y la limita a la
+pantalla. Si el bloque no cabe, puede desplazarse. Los avisos de correo describen
+el problema y permiten seguir introduciendo el código a mano. Los diagnósticos
+técnicos conservan su contexto en Ajustes.
+[TextField](https://developer.apple.com/documentation/swiftui/textfield) ·
+[NSHostingController.sizingOptions](https://developer.apple.com/documentation/swiftui/nshostingcontroller/sizingoptions).
+
+En macOS 27.2 se capturó directamente el panel compilado, en claro y oscuro.
+A 360 pt de ancho abrió con 180 pt de alto para entrada manual, 208 pt
+durante la búsqueda y 269 pt con un aviso de sesión caducada. Un nombre
+largo y un aviso se ajustaron a 300 × 301 pt. La prueba gráfica verificó
+que un aviso amplía el panel y, al desaparecer, recupera su altura y conserva
+el foco. También se probaron Retorno vacío, un código alfanumérico y Escape
+con datos ficticios. Quedan pendientes VoiceOver y la revisión en macOS 14.
+
+### Fases 0 y 1: SDK de macOS 27 y controles del sistema
 
 **Fase 0.** `build.sh`, `capturas.sh` y las pruebas compilaban con el SDK de
 macOS 26.5 aunque la Mac de desarrollo tiene macOS 27.2. Ahora usan el SDK de
@@ -27,7 +68,7 @@ Las capturas dibujan solo la vista, sin la ventana. Por eso el panel del código
 salía sin fondo en oscuro. `Captura.guardar` pinta ahora el fondo de ventana del
 sistema detrás de cada vista.
 
-## Fase 2: panel de la barra de menús
+### Fase 2: panel de la barra de menús
 
 El nombre de cada fila pasa de `cuerpoEnfasis` a `cuerpo` y el estado, de
 `apoyo` (12 pt) a `Tipo.estadoFila` (`.subheadline`, 11 pt), la densidad de los
@@ -49,7 +90,7 @@ ser la ventana activa, y sin ella SwiftUI no entrega el foco. No se pudo
 comprobar si un cambio funcionaba, así que no se añadió. Hay que revisarlo a mano
 en el panel real, con «Navegación con teclado» activada y desactivada.
 
-## Fase 3: Ajustes
+### Fase 3: Ajustes
 
 La barra lateral empieza por las conexiones, que son la tarea diaria; General,
 Actualización, Ayudante de red, Automatización y Cuenta de Google pasan a una
@@ -85,7 +126,7 @@ y «Aumentar contraste». En las capturas fuera de pantalla, el título de secci
 de la barra lateral sale muy oscuro en modo oscuro, como ya pasaba antes. Hay
 que comprobarlo en la ventana real.
 
-## Fase 5: icono de la barra de menús
+### Fase 5: icono de la barra de menús
 
 Todos los estados son imágenes de plantilla y macOS las tiñe según la barra,
 como los iconos del sistema. Conectada es el hexágono relleno con la marca
@@ -94,7 +135,7 @@ atención, una insignia rellena con la exclamación recortada. Antes, conectada
 y conectando eran verdes y atención usaba una insignia naranja, que no se
 adaptaban a una barra tintada ni a «Aumentar contraste».
 
-## Fase 4: alta
+### Fase 4: alta
 
 Al pulsar **Conectar**, el formulario sigue a la vista y desactivado, así que
 la persona ve qué datos se están usando. La barra inferior muestra el paso en

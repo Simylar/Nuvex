@@ -176,7 +176,7 @@ struct InterfazChecks {
         }
         for apariencia in [NSAppearance.Name.aqua, .darkAqua] {
             NSAppearance(named: apariencia)!.performAsCurrentDrawingAppearance {
-                for fondo in [Paleta.ventana, Color(nsColor: .underPageBackgroundColor), Paleta.superficie, Paleta.superficieElevada, Paleta.superficieFlotante] {
+                for fondo in [Paleta.ventana, Color(nsColor: .underPageBackgroundColor), Paleta.superficie] {
                     for texto in [Paleta.textoSecundario, Paleta.avisoTexto, Paleta.errorTexto, Paleta.exitoTexto] {
                         let a = luminancia(fondo), b = luminancia(texto)
                         precondition((max(a, b) + 0.05) / (min(a, b) + 0.05) >= 4.5,

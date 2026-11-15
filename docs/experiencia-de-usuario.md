@@ -165,6 +165,17 @@ comprobar tienen prioridad, como en la pantalla de resultado. Quedan para
 revisión manual VoiceOver, que no anuncia los cambios de la barra (tampoco lo
 hacía antes), el foco tras «Revisar datos» y textos muy largos a 520 pt.
 
+### Fase 6: limpieza del sistema de diseño
+
+Se retiró lo que ninguna pantalla usaba y solo aparecía en la referencia
+visual: la escala `Elevacion`, `Sombra`, el modificador `.superficie(_:)`, el
+vidrio a medida (`NivelVidrio`, `.vidrio` y `.grupoVidrio`), `EstiloPresion` y
+los colores `superficieElevada`, `superficieFlotante`, `brillo` y `bordeLuz`.
+La referencia visual pierde las secciones «Profundidad» y «Liquid Glass», y
+sus muestras usan un fondo propio. `STYLE_GUIDE.md` describe solo lo que
+existe: la profundidad y el vidrio los aportan los componentes del sistema. Las
+pantallas de la app no cambian.
+
 ## Revisión de octubre de 2026
 
 Revisión y refinamiento del 28–29 de octubre de 2026. No se instaló, publicó ni

@@ -225,8 +225,12 @@ class NuvexConfigurationTests(unittest.TestCase):
         fake_helper.parent.mkdir()
         fake_helper.write_text("#!/bin/bash\nexit 0\n")
         fake_helper.chmod(0o700)
+        ps = Path(self.tmp.name) / "ps-inactivo"
+        ps.write_text("#!/bin/bash\necho /sbin/launchd\n")
+        ps.chmod(0o700)
         control = self.write_control({
             'HELPER="${ENGINE_DIR}/helper-$(id -u)"': f'HELPER={shlex.quote(str(fake_helper))}',
+            'PS_TOOL=/bin/ps': f'PS_TOOL={shlex.quote(str(ps))}',
         })
         bin_dir = Path(self.tmp.name) / "bin"
         bin_dir.mkdir()
@@ -259,8 +263,8 @@ class NuvexConfigurationTests(unittest.TestCase):
         control = self.write_control({
             'ENGINE_DIR="/Library/PrivilegedHelperTools/Nuvex"':
                 f'ENGINE_DIR={shlex.quote(str(Path(self.tmp.name) / "engine"))}',
-            '/usr/bin/osascript "$INSTALLER_SCRIPT" "$temp/install.sh" "$installer_digest" || die "se canceló o falló la autorización de macOS"':
-                'true # Simula una autorización exitosa sin instalar nada como root.',
+            # Simula una autorización exitosa sin instalar nada como root.
+            '/usr/bin/osascript "$INSTALLER_SCRIPT" "$temp/install.sh" "$installer_digest"': 'true',
             'helper_is_current || die "el ayudante no quedó instalado correctamente"':
                 'true # La copia privilegiada se omite en esta prueba.',
         })
@@ -305,6 +309,88 @@ class NuvexConfigurationTests(unittest.TestCase):
         unchanged = subprocess.run([str(control), "config", "set-all", json.dumps(profiles)],
                                    env=env, text=True, capture_output=True)
         self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
+
+    def control_with_fake_helper(self, helper_body=None, sudo_body='[ "$1" = -n ] && shift\n"$@"\n',
+                                 extra=None):
+        """nuvexctl con un ayudante y un sudo falsos; sin helper_body no hay ayudante."""
+        engine_dir = Path(self.tmp.name) / "engine"
+        control = self.write_control({
+            'ENGINE_DIR="/Library/PrivilegedHelperTools/Nuvex"':
+                f'ENGINE_DIR={shlex.quote(str(engine_dir))}',
+            **(extra or {}),
+        })
+        engine_dir.mkdir(exist_ok=True)
+        if helper_body is not None:
+            helper = engine_dir / f"helper-{os.getuid()}"
+            helper.write_text("#!/bin/bash\n" + helper_body)
+            helper.chmod(0o700)
+        bin_dir = Path(self.tmp.name) / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        sudo = bin_dir / "sudo"
+        sudo.write_text("#!/bin/bash\n" + sudo_body)
+        sudo.chmod(0o700)
+        env = dict(self.env, PATH=f"{bin_dir}:{os.environ['PATH']}")
+        return control, env
+
+    def test_list_distinguishes_first_use_valid_and_failed_queries(self):
+        # Primer uso: sin ayudante no puede existir un túnel de Nuvex.
+        control, env = self.control_with_fake_helper()
+        first = subprocess.run([str(control), "list"], env=env, text=True, capture_output=True)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual([(p["connected"], p["helperReady"]) for p in json.loads(first.stdout)],
+                         [(False, False), (False, False)])
+
+        # Consulta válida con un túnel y otra sin túneles.
+        control, env = self.control_with_fake_helper(
+            "[ \"$1\" = __all__ ] && [ \"$2\" = list-status ] && echo 'prepa 123'\nexit 0\n")
+        valid = subprocess.run([str(control), "list"], env=env, text=True, capture_output=True)
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        by_id = {p["id"]: p for p in json.loads(valid.stdout)}
+        self.assertTrue(by_id["prepa"]["connected"])
+        self.assertEqual(by_id["prepa"]["pid"], 123)
+        self.assertFalse(by_id["sicert"]["connected"])
+
+        control, env = self.control_with_fake_helper("exit 0\n")
+        empty = subprocess.run([str(control), "list"], env=env, text=True, capture_output=True)
+        self.assertEqual(empty.returncode, 0, empty.stderr)
+        self.assertFalse(any(p["connected"] for p in json.loads(empty.stdout)))
+
+        # Consulta fallida: sudo rechaza la regla o el ayudante falla. No debe
+        # parecer una lista válida sin túneles.
+        for helper, sudo in [
+            ("echo 'prepa 123'\n", "exit 1\n"),
+            ("exit 2\n", '[ "$1" = -n ] && shift\n"$@"\n'),
+        ]:
+            control, env = self.control_with_fake_helper(helper, sudo)
+            failed = subprocess.run([str(control), "list"], env=env, text=True, capture_output=True)
+            self.assertEqual(failed.returncode, 4, failed.stderr)
+            self.assertEqual(failed.stdout, "")
+            self.assertIn("NUVEX_STATUS_UNAVAILABLE", failed.stderr)
+
+    def test_failed_helper_query_blocks_connection_changes(self):
+        control, env = self.control_with_fake_helper("echo 'prepa 123'\n", "exit 1\n")
+        profiles = json.loads(self.run_config("list"))
+        changed = [dict(profile) for profile in profiles]
+        changed[0]["name"] = "Nombre nuevo"
+        rejected = subprocess.run([str(control), "config", "set-all", json.dumps(changed)],
+                                  env=env, text=True, capture_output=True)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("NUVEX_STATUS_UNAVAILABLE", rejected.stderr)
+        self.assertIn("no se pudo comprobar si hay una VPN activa", rejected.stderr)
+        self.assertEqual(json.loads(self.run_config("list")), profiles)
+        deleted = subprocess.run([str(control), "config", "delete", "sicert"],
+                                 env=env, text=True, capture_output=True)
+        self.assertNotEqual(deleted.returncode, 0)
+        self.assertEqual(json.loads(self.run_config("list")), profiles)
+        # Guardar sin cambios no necesita consultar el ayudante.
+        unchanged = subprocess.run([str(control), "config", "set-all", json.dumps(profiles)],
+                                   env=env, text=True, capture_output=True)
+        self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
+
+    def test_install_helper_does_not_skip_a_helper_that_sudo_rejects(self):
+        source = CONTROL.read_text()
+        self.assertIn("if helper_is_current && query_tunnels >/dev/null; then", source)
+        self.assertIn('query_tunnels >/dev/null || die "el ayudante quedó instalado', source)
 
     def test_helper_requests_otp_after_password(self):
         app_engine = ROOT / "Nuvex" / "Nuvex.app" / "Contents" / "Resources" / "openfortivpn"
@@ -498,12 +584,557 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.assertIn("El ayudante rechazó el inicio.", errors.getvalue())
 
     def test_status_is_json_without_privileged_install(self):
-        result = subprocess.run([str(CONTROL), "list"], env=self.env,
+        # Ruta temporal sin ayudante: el ayudante instalado en esta Mac no influye.
+        control, env = self.control_with_fake_helper()
+        result = subprocess.run([str(control), "list"], env=env,
                                 text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         profiles = json.loads(result.stdout)
         self.assertEqual(len(profiles), 2)
         self.assertFalse(any(p["helperReady"] for p in profiles))
+
+    def test_installed_helper_that_does_not_respond_is_not_first_use(self):
+        control, env = self.control_with_fake_helper("exit 0\n", "exit 1\n")
+        result = subprocess.run([str(control), "list"], env=env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("NUVEX_STATUS_UNAVAILABLE", result.stderr)
+
+    def prepare_helper(self, helper_body, sudo_body, components_current, processes):
+        """install-helper --dry-run con sustitutos: nunca ejecuta el instalador.
+        `processes`: lista de procesos que devuelve el ps falso, o None si falla."""
+        ps = Path(self.tmp.name) / "ps-falso"
+        ps.write_text("#!/bin/bash\n" + ("exit 1\n" if processes is None
+                                          else "printf '%s\\n' " + " ".join(shlex.quote(p) for p in processes) + "\n"))
+        ps.chmod(0o700)
+        extra = {
+            "PS_TOOL=/bin/ps": f"PS_TOOL={shlex.quote(str(ps))}",
+            'helper_components_current() {\n  [ -x "$HELPER" ] || return 1':
+                'helper_components_current() {\n  [ -x "$HELPER" ] || return 1\n  '
+                + ("return 0" if components_current else "return 1"),
+        }
+        control, env = self.control_with_fake_helper(helper_body, sudo_body, extra)
+        env = dict(env, TMPDIR=self.tmp.name)
+        result = subprocess.run([str(control), "install-helper", "--dry-run"], env=env,
+                                text=True, capture_output=True)
+        installer = None
+        if result.returncode == 0:
+            installer = Path(result.stdout.strip()).read_text()
+        return result, installer
+
+    def test_helper_repair_never_replaces_engine_without_confirmed_status(self):
+        refuses = '[ "$1" = -n ] && exit 1\n'
+        # Primer uso: sin ayudante no puede haber túneles; instalación completa.
+        result, installer = self.prepare_helper(None, refuses, False, [])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("HELPER_ONLY='false'", installer)
+        # Lista válida vacía y ningún motor en marcha: instalación completa.
+        allows = '[ "$1" = -n ] && shift\n"$@"\n'
+        result, installer = self.prepare_helper("exit 0\n", allows, False, ["/sbin/launchd"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("HELPER_ONLY='false'", installer)
+        # Lista válida vacía con un intento arrancando o esperando el código:
+        # list-status aún no lo cuenta, pero el motor está en uso.
+        starting = ["/sbin/launchd", f"/Library/PrivilegedHelperTools/Nuvex/openfortivpn"]
+        result, installer = self.prepare_helper("exit 0\n", allows, False, starting)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("conectándose o esperando el código", result.stderr)
+        self.assertNotIn("NUVEX_STATUS_UNAVAILABLE", result.stderr)
+        self.assertIsNone(installer)
+        # El mismo intento con los componentes al día: solo ayudante y autorización.
+        result, installer = self.prepare_helper("exit 0\n", allows, True, starting)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("HELPER_ONLY='true'", installer)
+        # Lista válida vacía, pero los procesos no se pueden leer: se detiene.
+        result, installer = self.prepare_helper("exit 0\n", allows, False, None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no se pudo comprobar si hay una VPN activa", result.stderr)
+        self.assertIsNone(installer)
+        # Túnel activo con componentes al día: solo ayudante y autorización.
+        active = "echo 'prepa 123'\n"
+        result, installer = self.prepare_helper(active, '[ "$1" = -n ] && shift\n"$@"\n', True, [])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("HELPER_ONLY='true'", installer)
+        # Túnel activo y componentes distintos: no se reemplaza nada.
+        result, installer = self.prepare_helper(active, '[ "$1" = -n ] && shift\n"$@"\n', False, [])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("desconecta las VPN activas", result.stderr)
+        self.assertIsNone(installer)
+        # Consulta fallida con componentes al día: solo se repone la autorización.
+        result, installer = self.prepare_helper("exit 0\n", refuses, True, ["/usr/bin/openfortivpn"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("HELPER_ONLY='true'", installer)
+        helper_only = installer.split('if [ "$HELPER_ONLY" = true ]; then', 1)[1]
+        self.assertIn("write_rule", helper_only.split("exit 0", 1)[0])
+        self.assertNotIn('"$TARGET/openfortivpn"', helper_only.split("exit 0", 1)[0])
+        # Consulta fallida, componentes distintos y un motor en marcha: se detiene.
+        result, installer = self.prepare_helper("exit 0\n", refuses, False,
+                                                ["/sbin/launchd", "/Library/PrivilegedHelperTools/Nuvex/openfortivpn"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("NUVEX_STATUS_UNAVAILABLE", result.stderr)
+        self.assertIn("desconéctala o reinicia la Mac", result.stderr)
+        self.assertIsNone(installer)
+        # Lista larga con el motor al principio: grep termina antes de leerla
+        # entera y aun así debe detectarse el motor.
+        largo = ["/usr/local/bin/openfortivpn"] + [f"/usr/libexec/proceso-{n}" for n in range(6000)]
+        result, installer = self.prepare_helper("exit 0\n", refuses, False, largo)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("desconéctala o reinicia la Mac", result.stderr)
+        self.assertIsNone(installer)
+        # Consulta fallida y tampoco se pueden leer los procesos: se detiene.
+        result, installer = self.prepare_helper("exit 0\n", refuses, False, None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no se pudo comprobar si hay una VPN activa", result.stderr)
+        self.assertIsNone(installer)
+        # Consulta fallida, pero sin ningún motor en marcha: la reparación completa es segura.
+        result, installer = self.prepare_helper("exit 0\n", refuses, False, ["/sbin/launchd"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("HELPER_ONLY='false'", installer)
+
+    @staticmethod
+    def rule_content(account, uid, target):
+        return f"{account} ALL=(root) NOPASSWD: {target}/helper-{uid}\n"
+
+    @staticmethod
+    def write_identities(path, extra=()):
+        """`id` ficticio: `-u cuenta` da el uid y `-un uid` la cuenta. Lo que
+        no aparece falla igual que una cuenta eliminada o un directorio que no
+        responde."""
+        accounts = [("persona", 501), ("otra", 502), ("juan.perez", 504), ("ana.luz", 505),
+                    ("reasignada.muestra", 509), *extra]
+        by_name = "".join(f"{a}) echo {u} ;;\n" for a, u in accounts)
+        by_uid = "".join(f"{u}) echo {a} ;;\n" for a, u in accounts)
+        path.write_text(
+            '#!/bin/bash\ncase "$1" in\n'
+            f'-u) case "$2" in\n{by_name}*) exit 1 ;;\nesac ;;\n'
+            f'-un) case "$2" in\n{by_uid}*) exit 1 ;;\nesac ;;\n'
+            '*) exit 1 ;;\nesac\n')
+        path.chmod(0o700)
+
+    def privileged_fixture(self):
+        base = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        sudoers, target = base / "sudoers.d", base / "engine"
+        sudoers.mkdir()
+        identities = base / "id-ficticio"
+        self.write_identities(identities)
+        for account, uid in (("persona", 501), ("otra", 502)):
+            rule = sudoers / f"nuvex-{account}"
+            rule.write_text(self.rule_content(account, uid, target))
+            rule.chmod(0o440)
+        custom = sudoers / "nuvex-personalizada"
+        custom.write_text("# Regla ajena al instalador\n")
+        custom.chmod(0o440)
+        return base
+
+    def privileged_script(self, base, installer, processes, body, *, name="check", repair_only=False):
+        """Reutiliza el bloqueo, las reglas y la comprobación de producción.
+        Simula las escrituras privilegiadas conservando su orden."""
+        sudoers, target = base / "sudoers.d", base / "engine"
+        root_stage = base / f"root-stage-{name}"
+        root_stage.mkdir()
+        ps = base / f"ps-{name}"
+        commands = None if processes is None else [
+            line.replace("/Library/PrivilegedHelperTools/Nuvex", str(target)) for line in processes
+        ]
+        ps.write_text("#!/bin/bash\n" + ("exit 1\n" if processes is None else
+                      "printf '%s\\n' " + " ".join(shlex.quote(p) for p in commands) + "\n"))
+        ps.chmod(0o700)
+
+        lock = installer.split("# --- bloqueo de instalación ---", 1)[1].split("# --- fin del bloqueo de instalación ---", 1)[0]
+        rules = installer.split("# --- reglas de Nuvex ---", 1)[1].split("# --- fin de las reglas de Nuvex ---", 1)[0]
+        check = installer.split("# --- comprobación privilegiada ---", 1)[1].split("# --- fin de la comprobación privilegiada ---", 1)[0]
+        check = check.replace('/usr/bin/install -d -o root -g wheel -m 755 "$TARGET"',
+                              '/bin/mkdir -p -m 755 "$TARGET"')
+        script = base / f"{name}.sh"
+        script.write_text(
+            "set -euo pipefail\n"
+            f"TARGET={shlex.quote(str(target))}\nSUDOERS_DIR={shlex.quote(str(sudoers))}\n"
+            f"PS_TOOL={shlex.quote(str(ps))}\nROOT_STAGE={shlex.quote(str(root_stage))}\n"
+            f"INSTALL_LOCK={shlex.quote(str(base / 'install.lock'))}\n"
+            f"ID_TOOL={shlex.quote(str(base / 'id-ficticio'))}\n"
+            + lock + rules + ("" if repair_only else check) + body)
+        return script
+
+    def run_privileged_check(self, installer, processes, new_rule=False):
+        base = self.privileged_fixture()
+        stage = base / "stage"
+        stage.mkdir()
+        script = self.privileged_script(base, installer, processes,
+            '[ ! -e "$SUDOERS_DIR/nuvex-persona" ] && [ ! -e "$SUDOERS_DIR/nuvex-otra" ] && echo REGLAS_APARTADAS\n'
+            + (self.simulate_new_rule() if new_rule else ""))
+        result = subprocess.run(["/bin/bash", str(script)], text=True, capture_output=True)
+        return result, base / "sudoers.d", stage
+
+    @staticmethod
+    def simulate_new_rule():
+        return 'USERNAME=persona\nHELPER="$TARGET/helper-501"\nwrite_rule\n'
+
+    def assert_rules(self, sudoers, migrated=False):
+        target = sudoers.parent / "engine"
+        persona = "nuvex-501" if migrated else "nuvex-persona"
+        self.assertEqual(sorted(p.name for p in sudoers.iterdir()), sorted(["nuvex-otra", persona, "nuvex-personalizada"]))
+        self.assertEqual((sudoers / persona).read_text(), self.rule_content("persona", 501, target))
+        self.assertEqual((sudoers / "nuvex-otra").read_text(), self.rule_content("otra", 502, target))
+        self.assertEqual((sudoers / "nuvex-personalizada").read_text(), "# Regla ajena al instalador\n")
+
+    def test_privileged_check_stops_attempt_started_after_first_check(self):
+        # La primera comprobación no ve motores y genera la instalación completa.
+        result, installer = self.prepare_helper("exit 0\n", '[ "$1" = -n ] && shift\n"$@"\n', False,
+                                                ["/sbin/launchd"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("HELPER_ONLY='false'", installer)
+        self.assertIn("SUDOERS_DIR=/etc/sudoers.d\nPS_TOOL=/bin/ps\n", installer)
+        syntax = subprocess.run(["/bin/bash", "-n"], input=installer, text=True, capture_output=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        busy = [
+            # Un arranque de esta cuenta, de otra cuenta (el motor es compartido)
+            # o el propio motor, iniciados después de la primera comprobación.
+            "/bin/bash /Library/PrivilegedHelperTools/Nuvex/helper-501 prepa start",
+            "sudo -n /Library/PrivilegedHelperTools/Nuvex/helper-502 oficina start",
+            "/Library/PrivilegedHelperTools/Nuvex/openfortivpn -c /var/run/nuvex/prepa.conf",
+        ]
+        for process in busy:
+            check, sudoers, stage = self.run_privileged_check(installer, ["/sbin/launchd", process])
+            self.assertNotEqual(check.returncode, 0)
+            self.assertIn("NUVEX_MOTOR_EN_USO", check.stderr)
+            self.assertNotIn("REGLAS_APARTADAS", check.stdout)
+            self.assert_rules(sudoers)
+            self.assertFalse(any(stage.iterdir()), "root no escribe en la carpeta de la cuenta")
+        # Sin procesos legibles tampoco se reemplaza.
+        check, sudoers, stage = self.run_privileged_check(installer, None)
+        self.assertNotEqual(check.returncode, 0)
+        self.assertIn("NUVEX_ESTADO_SIN_COMPROBAR", check.stderr)
+        self.assert_rules(sudoers)
+        self.assertFalse(any(stage.iterdir()))
+        # Ausencia confirmada (una consulta de estado no es un arranque): las
+        # reglas de todas las cuentas quedan apartadas durante el reemplazo y
+        # vuelven al salir si no se llegó a escribir la nueva.
+        idle = ["/sbin/launchd", "/usr/bin/openfortivpn-otro",
+                "/bin/bash /Library/PrivilegedHelperTools/Nuvex/helper-502 __all__ list-status"]
+        check, sudoers, stage = self.run_privileged_check(installer, idle)
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.assertIn("REGLAS_APARTADAS", check.stdout)
+        self.assert_rules(sudoers)
+        # Con la regla nueva escrita, se conserva esa y vuelve la de la otra cuenta.
+        check, sudoers, _ = self.run_privileged_check(installer, idle, new_rule=True)
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.assert_rules(sudoers, migrated=True)
+        # La parte que solo repone el ayudante no incluye esta comprobación.
+        helper_only = installer.split('if [ "$HELPER_ONLY" = true ]; then', 1)[1].split("exit 0", 1)[0]
+        self.assertNotIn("comprobación privilegiada", helper_only)
+
+    def test_privileged_repairs_are_exclusive_and_restore_other_accounts_after_interruption(self):
+        result, installer = self.prepare_helper("exit 0\n", '[ "$1" = -n ] && shift\n"$@"\n', False,
+                                                ["/sbin/launchd"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        base = self.privileged_fixture()
+        sudoers, target = base / "sudoers.d", base / "engine"
+        first_script = self.privileged_script(base, installer, ["/sbin/launchd"],
+            'RESTORE_ON_EXIT=false\nprintf "PAUSADO\\n"\nread -r continuar\n', name="primero")
+        with subprocess.Popen(["/bin/bash", str(first_script)], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
+            try:
+                with selectors.DefaultSelector() as ready:
+                    ready.register(first.stdout, selectors.EVENT_READ)
+                    self.assertTrue(ready.select(timeout=5), "el instalador no llegó a pausar las reglas")
+                self.assertEqual(first.stdout.readline(), "PAUSADO\n")
+                self.assertTrue((target / ".instalacion-pendiente").exists())
+                self.assertFalse((sudoers / "nuvex-otra").exists())
+                self.assertTrue((sudoers / "nuvex-personalizada").exists())
+                for limited in (False, True):
+                    second_script = self.privileged_script(base, installer, ["/sbin/launchd"],
+                        self.simulate_new_rule() + "finish_installation\n", name=f"concurrente-{limited}",
+                        repair_only=limited)
+                    second = subprocess.run(["/bin/bash", str(second_script)], text=True,
+                                            capture_output=True, timeout=5)
+                    self.assertNotEqual(second.returncode, 0)
+                    self.assertIn("NUVEX_INSTALACION_EN_CURSO", second.stderr)
+                    self.assertFalse((sudoers / "nuvex-persona").exists())
+            finally:
+                if first.poll() is None:
+                    first.kill()
+                first.wait(timeout=5)
+        self.assertTrue((sudoers / ".nuvex-otra.pausa").exists())
+        blocked_script = self.privileged_script(base, installer,
+            ["/Library/PrivilegedHelperTools/Nuvex/openfortivpn muestra"], "exit 0\n", name="aun-en-uso")
+        blocked = subprocess.run(["/bin/bash", str(blocked_script)], text=True, capture_output=True, timeout=5)
+        self.assertIn("NUVEX_MOTOR_EN_USO", blocked.stderr)
+        self.assertTrue((target / ".instalacion-pendiente").exists())
+        self.assertTrue((sudoers / ".nuvex-otra.pausa").exists())
+        # La reparación posterior conserva la regla que acaba de escribir y
+        # recupera la de la otra cuenta del registro que sobrevivió al cierre.
+        restart = self.privileged_script(base, installer, ["/sbin/launchd"],
+            self.simulate_new_rule() + "finish_installation\n", name="recuperacion", repair_only=True)
+        result = subprocess.run(["/bin/bash", str(restart)], text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_rules(sudoers, migrated=True)
+        self.assertFalse((target / ".instalacion-pendiente").exists())
+
+    def test_current_helper_still_prepares_a_pending_installation(self):
+        osascript = Path(self.tmp.name) / "osascript-finalizacion"
+        osascript.write_text("#!/bin/bash\necho NUVEX_REGLA_SIN_IDENTIDAD\n")
+        osascript.chmod(0o700)
+        control, env = self.control_with_fake_helper("exit 0\n", extra={
+            'helper_is_current() {\n  helper_components_current || return 1':
+                'helper_is_current() {\n  return 0\n  helper_components_current || return 1',
+            '/usr/bin/osascript "$INSTALLER_SCRIPT"': f'{shlex.quote(str(osascript))} "$INSTALLER_SCRIPT"',
+        })
+        env = dict(env, TMPDIR=self.tmp.name)
+        args = [str(control), "install-helper", "--dry-run"]
+        current = subprocess.run(args, env=env, text=True, capture_output=True)
+        self.assertEqual(current.returncode, 0, current.stderr)
+        self.assertIn("ya está actualizado", current.stdout)
+        (Path(self.tmp.name) / "engine" / ".instalacion-pendiente").touch()
+        recovery = subprocess.run(args, env=env, text=True, capture_output=True)
+        self.assertEqual(recovery.returncode, 0, recovery.stderr)
+        installer = Path(recovery.stdout.strip()).read_text()
+        self.assertIn("HELPER_ONLY='true'", installer)
+        completed = subprocess.run(args[:-1], env=env, text=True, capture_output=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("Ayudante instalado y listo", completed.stdout)
+        self.assertIn("Se archivaron reglas", completed.stdout)
+        self.assertTrue(completed.stdout.rstrip().endswith("de esta Mac."), completed.stdout)
+
+    def test_rules_use_uid_names_that_sudo_reads_for_accounts_with_dots(self):
+        result, installer = self.prepare_helper("exit 0\n", '[ "$1" = -n ] && shift\n"$@"\n', False,
+                                                ["/sbin/launchd"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        base = self.privileged_fixture()
+        sudoers, target = base / "sudoers.d", base / "engine"
+        # Reglas de versiones anteriores: sudo ignora las que llevan un punto.
+        for account, uid in (("juan.perez", 504), ("ana.luz", 505)):
+            rule = sudoers / f"nuvex-{account}"
+            rule.write_text(self.rule_content(account, uid, target))
+            rule.chmod(0o440)
+        # Instalación completa real (sin los componentes): aparta, escribe con
+        # write_rule la regla de la cuenta que instala y repone las demás.
+        script = self.privileged_script(base, installer, ["/sbin/launchd"],
+            'USERNAME=juan.perez\nHELPER="$TARGET/helper-504"\nwrite_rule\nfinish_installation\n', name="uid")
+        result = subprocess.run(["/bin/bash", str(script)], text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        names = sorted(p.name for p in sudoers.iterdir())
+        self.assertEqual(names, ["nuvex-504", "nuvex-505", "nuvex-otra", "nuvex-persona", "nuvex-personalizada"])
+        self.assertFalse([n for n in names if "." in n], "sudo ignoraría una regla con punto")
+        self.assertEqual((sudoers / "nuvex-504").read_text(), self.rule_content("juan.perez", 504, target))
+        self.assertEqual((sudoers / "nuvex-505").read_text(), self.rule_content("ana.luz", 505, target))
+        self.assertEqual(oct((sudoers / "nuvex-504").stat().st_mode & 0o777), "0o440")
+        self.assertEqual((sudoers / "nuvex-persona").read_text(), self.rule_content("persona", 501, target))
+        self.assertFalse((target / ".instalacion-pendiente").exists())
+        # Una regla con otro uid bajo el nombre de uid no se considera de Nuvex.
+        forged = sudoers / "nuvex-506"
+        forged.write_text(self.rule_content("persona", 501, target))
+        forged.chmod(0o440)
+        check = self.privileged_script(base, installer, ["/sbin/launchd"],
+            '[ -e "$SUDOERS_DIR/nuvex-506" ] && echo CONSERVADA\n', name="ajena")
+        result = subprocess.run(["/bin/bash", str(check)], text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("CONSERVADA", result.stdout)
+
+    def test_rule_recovery_never_publishes_missing_or_reassigned_accounts(self):
+        result, installer = self.prepare_helper("exit 0\n", '[ "$1" = -n ] && shift\n"$@"\n', False,
+                                                ["/sbin/launchd"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        base = self.privileged_fixture()
+        sudoers, target = base / "sudoers.d", base / "engine"
+        # reasignada.muestra tiene ahora otro uid; el 502 de antigua.muestra es
+        # de «otra»; ausente.muestra no se encuentra (eliminada o directorio
+        # sin respuesta: `id` no los distingue).
+        cases = (("ausente.muestra", 506), ("reasignada.muestra", 507), ("antigua.muestra", 502))
+        for account, uid in cases:
+            rule = sudoers / f"nuvex-{account}"
+            rule.write_text(self.rule_content(account, uid, target))
+            rule.chmod(0o440)
+        script = self.privileged_script(base, installer, ["/sbin/launchd"],
+            "finish_installation\n", name="identidad")
+        result = subprocess.run(["/bin/bash", str(script)], text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("NUVEX_REGLA_SIN_IDENTIDAD"), 2)
+        # Si el instalador falla, `do shell script` solo entrega la salida de errores.
+        self.assertIn("NUVEX_REGLA_SIN_IDENTIDAD", result.stderr)
+        self.assertIn("NUVEX_REGLA_EN_ESPERA", result.stderr)
+        # La limpieza de salida de esta comprobación vuelve a revisar la regla en espera.
+        self.assertIn("NUVEX_REGLA_EN_ESPERA", result.stdout)
+        for account, uid in cases[1:]:
+            self.assertFalse((sudoers / f"nuvex-{account}").exists())
+            archived, = sudoers.glob(f".nuvex-{account}.sin-identidad.*")
+            self.assertEqual(archived.read_text(), self.rule_content(account, uid, target))
+        self.assertFalse((sudoers / "nuvex-507").exists())
+        # Sin confirmación, la regla sigue inactiva y no se archiva.
+        waiting, = sudoers.glob(".nuvex.espera.*")
+        self.assertEqual(waiting.read_text(), self.rule_content("ausente.muestra", 506, target))
+        self.assertFalse((sudoers / "nuvex-ausente.muestra").exists())
+        self.assertFalse((sudoers / "nuvex-506").exists())
+        self.assertFalse(list(sudoers.glob(".nuvex-ausente.muestra.sin-identidad.*")))
+        self.assertEqual((sudoers / "nuvex-otra").read_text(), self.rule_content("otra", 502, target))
+        self.assertFalse((target / ".instalacion-pendiente").exists())
+
+        # Una regla en espera no hace pasar la siguiente preparación por una
+        # instalación a medias, y sigue en espera mientras macOS no responda.
+        again = self.privileged_script(base, installer, ["/sbin/launchd"],
+            "finish_installation\n", name="identidad-repetida")
+        result = subprocess.run(["/bin/bash", str(again)], text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("NUVEX_INSTALACION_PENDIENTE", result.stderr)
+        self.assertIn("NUVEX_REGLA_EN_ESPERA", result.stdout)
+        self.assertTrue(waiting.exists())
+
+        # Cuando macOS vuelve a confirmar la cuenta, la regla se repone con su uid.
+        self.write_identities(base / "id-ficticio", [("ausente.muestra", 506)])
+        recovered = self.privileged_script(base, installer, ["/sbin/launchd"],
+            "finish_installation\n", name="identidad-confirmada", repair_only=True)
+        result = subprocess.run(["/bin/bash", str(recovered)], text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("NUVEX_REGLA_EN_ESPERA", result.stdout)
+        self.assertFalse(waiting.exists())
+        self.assertEqual((sudoers / "nuvex-506").read_text(), self.rule_content("ausente.muestra", 506, target))
+        self.assertEqual(oct((sudoers / "nuvex-506").stat().st_mode & 0o777), "0o440")
+
+        # Si la cuenta resulta pertenecer a otro uid, la regla en espera se archiva.
+        stale = sudoers / ".nuvex.espera.muestra"
+        stale.write_text(self.rule_content("reasignada.muestra", 508, target))
+        stale.chmod(0o440)
+        result = subprocess.run(["/bin/bash", str(recovered)], text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("NUVEX_REGLA_SIN_IDENTIDAD", result.stdout)
+        self.assertFalse(stale.exists())
+        self.assertFalse((sudoers / "nuvex-508").exists())
+        self.assertTrue(list(sudoers.glob(".nuvex-508.sin-identidad.*")))
+
+    def test_waiting_rules_never_overwrite_each_other_or_lose_suffixes(self):
+        result, installer = self.prepare_helper("exit 0\n", '[ "$1" = -n ] && shift\n"$@"\n', False,
+                                                ["/sbin/launchd"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        base = self.privileged_fixture()
+        sudoers, target = base / "sudoers.d", base / "engine"
+        target.mkdir()
+        # Dos cuentas sin confirmar reclaman el mismo uid en momentos distintos.
+        first = sudoers / ".nuvex-510.pausa"
+        first.write_text(self.rule_content("primera.muestra", 510, target))
+        first.chmod(0o440)
+        script = self.privileged_script(base, installer, ["/sbin/launchd"],
+            "finish_installation\n", name="espera-1", repair_only=True)
+        result = subprocess.run(["/bin/bash", str(script)], text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        second = sudoers / ".nuvex-510.pausa"
+        second.write_text(self.rule_content("segunda.muestra", 510, target))
+        second.chmod(0o440)
+        # Una cuenta cuyo nombre termina en «.espera», ya confirmada.
+        suffixed = sudoers / ".nuvex-ana.espera.pausa"
+        suffixed.write_text(self.rule_content("ana.espera", 511, target))
+        suffixed.chmod(0o440)
+        self.write_identities(base / "id-ficticio", [("ana.espera", 511)])
+        result = subprocess.run(["/bin/bash", str(script)], text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        contents = sorted(p.read_text() for p in sudoers.glob(".nuvex.espera.*"))
+        self.assertEqual(contents, sorted([self.rule_content("primera.muestra", 510, target),
+                                           self.rule_content("segunda.muestra", 510, target)]))
+        self.assertFalse((sudoers / "nuvex-510").exists())
+        self.assertFalse(list(sudoers.glob(".nuvex-*.pausa")))
+        self.assertEqual((sudoers / "nuvex-511").read_text(), self.rule_content("ana.espera", 511, target))
+        # Repetir no duplica las reglas en espera.
+        result = subprocess.run(["/bin/bash", str(script)], text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(list(sudoers.glob(".nuvex.espera.*"))), 2)
+
+        # Si cambió la cuenta durante la autorización, tampoco se crea una regla nueva.
+        script = self.privileged_script(base, installer, ["/sbin/launchd"],
+            'USERNAME=reasignada.muestra\nHELPER="$TARGET/helper-507"\nwrite_rule\n',
+            name="inicio-identidad", repair_only=True)
+        result = subprocess.run(["/bin/bash", str(script)], text=True, capture_output=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("NUVEX_CUENTA_NO_VERIFICADA", result.stderr)
+        self.assertFalse((sudoers / "nuvex-507").exists())
+
+    def test_pending_installation_with_engine_in_use_asks_to_restart(self):
+        result, installer = self.prepare_helper("exit 0\n", '[ "$1" = -n ] && shift\n"$@"\n', False,
+                                                ["/sbin/launchd"])
+        base = self.privileged_fixture()
+        target = base / "engine"
+        target.mkdir()
+        (target / ".instalacion-pendiente").touch()
+        script = self.privileged_script(base, installer,
+            ["/Library/PrivilegedHelperTools/Nuvex/openfortivpn muestra"], "exit 0\n", name="pendiente")
+        result = subprocess.run(["/bin/bash", str(script)], text=True, capture_output=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("NUVEX_INSTALACION_PENDIENTE", result.stderr)
+        self.assertIn("NUVEX_MOTOR_EN_USO", result.stderr)
+        self.assertTrue((base / "sudoers.d" / ".nuvex-otra.pausa").exists())
+        # Sin instalación pendiente, la misma situación no pide reiniciar.
+        fresh = self.privileged_fixture()
+        script = self.privileged_script(fresh, installer,
+            ["/Library/PrivilegedHelperTools/Nuvex/openfortivpn muestra"], "exit 0\n", name="nueva")
+        result = subprocess.run(["/bin/bash", str(script)], text=True, capture_output=True, timeout=5)
+        self.assertIn("NUVEX_MOTOR_EN_USO", result.stderr)
+        self.assertNotIn("NUVEX_INSTALACION_PENDIENTE", result.stderr)
+        # nuvexctl explica que solo reiniciar lo resuelve.
+        osascript = Path(self.tmp.name) / "osascript-pendiente"
+        osascript.write_text("#!/bin/bash\nprintf 'NUVEX_INSTALACION_PENDIENTE\\nNUVEX_MOTOR_EN_USO\\n' >&2\nexit 1\n")
+        osascript.chmod(0o700)
+        ps = Path(self.tmp.name) / "ps-pendiente"
+        ps.write_text("#!/bin/bash\necho /sbin/launchd\n")
+        ps.chmod(0o700)
+        control, env = self.control_with_fake_helper("exit 0\n", extra={
+            "PS_TOOL=/bin/ps": f"PS_TOOL={shlex.quote(str(ps))}",
+            '/usr/bin/osascript "$INSTALLER_SCRIPT"': f'{shlex.quote(str(osascript))} "$INSTALLER_SCRIPT"',
+        })
+        env = dict(env, TMPDIR=self.tmp.name)
+        result = subprocess.run([str(control), "install-helper"], env=env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Reinicia la Mac", result.stderr)
+        osascript.write_text("#!/bin/bash\nprintf 'NUVEX_INSTALACION_PENDIENTE\\nNUVEX_ESTADO_SIN_COMPROBAR\\n' >&2\nexit 1\n")
+        result = subprocess.run([str(control), "install-helper"], env=env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no se pudo comprobar si hay una VPN en uso", result.stderr)
+        self.assertNotIn("hay una VPN de Nuvex en marcha", result.stderr)
+
+        # Antes de pedir autorización, el mismo estado debe tener el mismo mensaje.
+        control, env = self.control_with_fake_helper("exit 0\n", "exit 1\n", {
+            "PS_TOOL=/bin/ps": f"PS_TOOL={shlex.quote(str(ps))}",
+            '/usr/bin/osascript "$INSTALLER_SCRIPT"': 'false "$INSTALLER_SCRIPT"',
+        })
+        (Path(self.tmp.name) / "engine" / ".instalacion-pendiente").touch()
+        ps.write_text("#!/bin/bash\necho /Library/PrivilegedHelperTools/Nuvex/openfortivpn\n")
+        result = subprocess.run([str(control), "install-helper"], env=env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Reinicia la Mac", result.stderr)
+        self.assertNotIn("desconéctala o reinicia", result.stderr)
+        ps.write_text("#!/bin/bash\nexit 1\n")
+        result = subprocess.run([str(control), "install-helper"], env=env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no se pudo comprobar si hay una VPN en uso", result.stderr)
+        self.assertNotIn("hay una VPN de Nuvex en marcha", result.stderr)
+
+    def test_install_helper_explains_attempt_detected_with_privileges(self):
+        osascript = Path(self.tmp.name) / "osascript-falso"
+        # Como `do shell script`: el error de la autorización lleva la salida
+        # de errores del instalador.
+        osascript.write_text("#!/bin/bash\necho 'execution error: NUVEX_MOTOR_EN_USO (1)' >&2\nexit 1\n")
+        osascript.chmod(0o700)
+        ps = Path(self.tmp.name) / "ps-vacio"
+        ps.write_text("#!/bin/bash\necho /sbin/launchd\n")
+        ps.chmod(0o700)
+        control, env = self.control_with_fake_helper("exit 0\n", extra={
+            "PS_TOOL=/bin/ps": f"PS_TOOL={shlex.quote(str(ps))}",
+            '/usr/bin/osascript "$INSTALLER_SCRIPT"': f'{shlex.quote(str(osascript))} "$INSTALLER_SCRIPT"',
+        })
+        env = dict(env, TMPDIR=self.tmp.name)
+        result = subprocess.run([str(control), "install-helper"], env=env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("empezó a conectarse mientras se preparaba el ayudante", result.stderr)
+        self.assertNotIn("se canceló o falló la autorización", result.stderr)
+
+        # La recuperación de reglas también corre al detenerse el instalador:
+        # sus avisos acompañan al error, sin punto final (lo añade Nuvex).
+        osascript.write_text("#!/bin/bash\n{ echo NUVEX_MOTOR_EN_USO; echo NUVEX_REGLA_SIN_IDENTIDAD; "
+                             "echo NUVEX_REGLA_EN_ESPERA; } >&2\nexit 1\n")
+        result = subprocess.run([str(control), "install-helper"], env=env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        lines = result.stderr.strip().splitlines()
+        self.assertEqual(len(lines), 1, result.stderr)
+        self.assertIn("Termina o cancela ese intento y vuelve a prepararlo. Se archivaron reglas", lines[0])
+        self.assertIn("Quedaron inactivas", lines[0])
+        self.assertFalse(lines[0].endswith("."), lines[0])
+        self.assertNotIn("..", lines[0])
 
 
 if __name__ == "__main__":

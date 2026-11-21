@@ -38,6 +38,12 @@ enum Captura {
                     nombre: "ajustes-conexion-amplio-\(sufijo)", en: carpeta, oscuro: oscuro)
             guardar(BienvenidaView(modelo: modelo, borrador: BorradorBienvenida(), cerrar: {}).background(.background),
                     nombre: "bienvenida-\(sufijo)", en: carpeta, oscuro: oscuro)
+            // Conectar con datos incompletos: cada aviso junto a su campo.
+            let incompleto = BorradorBienvenida()
+            incompleto.perfil.server = "vpn empresa"
+            incompleto.intento = true
+            guardar(BienvenidaView(modelo: modelo, borrador: incompleto, cerrar: {}).background(.background),
+                    nombre: "alta-campos-\(sufijo)", en: carpeta, oscuro: oscuro)
         }
         for oscuro in [false, true] {
             let sufijo = oscuro ? "oscuro" : "claro"
@@ -87,6 +93,15 @@ enum Captura {
                     nombre: "fila-codigo-\(sufijo)", en: carpeta, oscuro: oscuro)
             guardar(AjustesCuentaGoogle().frame(width: 540, height: 640),
                     nombre: "google-primer-uso-\(sufijo)", en: carpeta, oscuro: oscuro)
+            // Configurar Gmail desde una conexión: aviso con la vuelta a ella.
+            // Sin modelo cargado, la conexión de muestra cuenta como guardada.
+            let perfilGuardado = OrigenGmail.shared.perfilGuardado
+            OrigenGmail.shared.perfilGuardado = { $0 == "oficina" }
+            OrigenGmail.shared.configurar(desde: "oficina")
+            guardar(AjustesCuentaGoogle().frame(width: 540, height: 700),
+                    nombre: "google-desde-conexion-\(sufijo)", en: carpeta, oscuro: oscuro)
+            OrigenGmail.shared.volver(activarLectura: false)
+            OrigenGmail.shared.perfilGuardado = perfilGuardado
         }
         let modeloAtencion = VPNModel(muestra: ())
         modeloAtencion.usarActualizacionesDeMuestra(Actualizaciones(
@@ -206,6 +221,11 @@ enum Captura {
                 nombre: "codigo-api-desactivada", en: carpeta, oscuro: false)
         guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.sesionCaducada))),
                 nombre: "codigo-sesion-caducada-oscuro", en: carpeta, oscuro: true)
+        for (sufijo, oscuro) in [("claro", false), ("oscuro", true)] {
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central",
+                                                        correo: .ambiguo(AtribucionCodigo.Motivo.filtroCompartido.mensaje))),
+                    nombre: "codigo-ambiguo-\(sufijo)", en: carpeta, oscuro: oscuro)
+        }
         modelo.resumenGuardado = ResumenGuardado(conexiones: .hecho, contrasenas: .hecho,
                                                  ayudante: .fallo("No se pudo instalar el ayudante: se canceló la autorización de macOS. Nuvex volverá a pedirlo al conectar."))
         guardar(ListaResumenGuardado(modelo: modelo, resumen: modelo.resumenGuardado!).padding(16).frame(width: 380).background(.background),
@@ -285,10 +305,13 @@ enum Captura {
         let cuenta = CuentaGoogle(lectorLlavero: { _ in (datos, 0) },
             escritorLlavero: { _ in false }, borradorLlavero: { false },
             pedirTokens: { _ in throw ErrorGoogle.sinSesion })
-        for caso in ["guardada", "nueva", "solo-lectura"] {
+        for caso in ["guardada", "nueva", "solo-lectura", "personalizada"] {
             let url = temporal.appendingPathComponent("\(caso)/ajustes.json")
             let preferencias = Preferencias(url: url)
             if caso != "nueva" { preferencias.modificar { $0.correo["muestra"] = .fortinet } }
+            if caso == "personalizada" {
+                preferencias.modificar { $0.correo["muestra"] = ConfigCorreo(remitente: "noreply@empresa.example", asunto: "Código de acceso") }
+            }
             if caso == "solo-lectura" {
                 guard let datos = try? Data(contentsOf: url),
                       var json = try? JSONSerialization.jsonObject(with: datos) as? [String: Any] else {

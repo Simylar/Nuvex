@@ -2,7 +2,64 @@ import Foundation
 
 @main
 struct AutorizacionAgentesChecks {
+    /// Una acción prepara todo; un fallo no detiene el resto y repetirla
+    /// reintenta solo lo pendiente.
+    static func comprobarPreparacionPorComponente() {
+        struct Fallo: Error {}
+        var listos: Set<String> = ["comando"]
+        var aplicados: [String] = []
+        var fallaAcceso = true
+        func componente(_ id: String, requiere: String? = nil, omitir: String? = nil,
+                        falla: @escaping () -> Bool = { false }) -> PreparacionAutomatizacion.Componente {
+            .init(id: id, nombre: id, requiere: requiere, omitir: { omitir }, listo: { listos.contains(id) },
+                  aplicar: {
+                      aplicados.append(id)
+                      if falla() { throw Fallo() }
+                      listos.insert(id)
+                  })
+        }
+        func componentes() -> [PreparacionAutomatizacion.Componente] {
+            [componente("comando"),
+             componente("habilidad.claude", requiere: "comando"),
+             componente("acceso.claude", requiere: "habilidad.claude", falla: { fallaAcceso }),
+             componente("habilidad.codex", requiere: "comando", omitir: "Codex no está instalado"),
+             componente("acceso.codex", requiere: "habilidad.codex"),
+             componente("inicio")]
+        }
+        var pasos = PreparacionAutomatizacion.ejecutar(componentes())
+        precondition(pasos.map(\.id) == ["comando", "habilidad.claude", "acceso.claude", "habilidad.codex", "inicio"],
+                     "lo que depende de una herramienta ausente no se lista")
+        precondition(pasos[0].estado == .listo && pasos[1].estado == .hecho)
+        if case .fallo = pasos[2].estado {} else { preconditionFailure("el fallo se informa por componente") }
+        precondition(pasos[3].estado == .omitido("Codex no está instalado"))
+        precondition(pasos[4].estado == .hecho, "un fallo no detiene los demás componentes")
+        precondition(aplicados == ["habilidad.claude", "acceso.claude", "inicio"])
+        aplicados = []
+        fallaAcceso = false
+        pasos = PreparacionAutomatizacion.ejecutar(componentes())
+        precondition(aplicados == ["acceso.claude"], "al reintentar solo se aplica lo pendiente")
+        precondition(!pasos.contains { $0.estado.pendiente })
+        // Si falla un requisito, lo que depende de él queda bloqueado, no aplicado.
+        listos = []; aplicados = []
+        let bloqueados = PreparacionAutomatizacion.ejecutar([
+            componente("comando", falla: { true }), componente("habilidad.claude", requiere: "comando")])
+        precondition(bloqueados[1].estado == .bloqueado("Pendiente de: comando") && aplicados == ["comando"])
+        precondition(bloqueados[0].descripcion.hasPrefix("comando (") && bloqueados[1].descripcion.contains("Pendiente de"),
+                     "el aviso conserva la causa del fallo")
+        // «Reintentar lo pendiente»: solo lo pendiente y sus requisitos. Un
+        // acceso revocado después de prepararlo no se vuelve a conceder.
+        listos = ["comando", "habilidad.claude", "inicio"]; aplicados = []
+        let reintento = PreparacionAutomatizacion.ejecutar(componentes(), solo: ["inicio", "acceso.codex"])
+        precondition(aplicados.isEmpty && !listos.contains("acceso.claude"), "no se concede de nuevo lo revocado")
+        precondition(!reintento.contains { $0.id == "acceso.claude" })
+        precondition(reintento.first { $0.id == "inicio" }?.estado == .listo)
+        listos = ["comando"]; aplicados = []
+        _ = PreparacionAutomatizacion.ejecutar(componentes(), solo: ["acceso.claude"])
+        precondition(aplicados == ["habilidad.claude", "acceso.claude"], "el reintento incluye los requisitos pendientes")
+    }
+
     static func main() throws {
+        comprobarPreparacionPorComponente()
         let archivos = FileManager.default
         let base = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
             .appendingPathComponent("nuvex-agentes-\(UUID().uuidString)", isDirectory: true)

@@ -158,3 +158,32 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
         return .sinRed
     }
 }
+
+/// Configurar Gmail desde la conexión que necesita el código y volver a ella.
+/// Cada inicio de sesión en Google es un intento con su identificador; el
+/// regreso y la activación de la lectura solo atienden al intento iniciado
+/// desde el recorrido vigente. El consentimiento de Google queda aparte.
+enum RetornoGmail {
+    enum Resultado: Equatable, Sendable { case autorizado, cancelado, fallido }
+    struct Desenlace: Equatable, Sendable {
+        let intento: UUID
+        let resultado: Resultado
+    }
+    enum Decision: Equatable {
+        case quedarse
+        /// `activarLectura`: la conexión pasa a leer Gmail si aún no lo hacía.
+        case volver(activarLectura: Bool)
+    }
+
+    /// Autorizar vuelve y activa la lectura; cancelar vuelve sin activarla;
+    /// un fallo se queda en la cuenta para resolverlo. El desenlace de otro
+    /// intento, o sin recorrido, no cambia nada.
+    static func decidir(_ desenlace: Desenlace, intentoDelRecorrido: UUID?) -> Decision {
+        guard let intentoDelRecorrido, desenlace.intento == intentoDelRecorrido else { return .quedarse }
+        switch desenlace.resultado {
+        case .autorizado: return .volver(activarLectura: true)
+        case .cancelado: return .volver(activarLectura: false)
+        case .fallido: return .quedarse
+        }
+    }
+}

@@ -451,7 +451,7 @@ Cuando está desconectada, toda la fila es un botón con `EstiloFila` y el texto
 | --- | --- |
 | **Hover** | Filas del panel: `relleno` en `Radio.m` (`EstiloFila`, animación `rapida`). Elementos de menú: acento con texto blanco. Botones del sistema: su propio brillo |
 | **Active / pulsado** | `EstiloFila`: `rellenoIntenso`. Botones del sistema: compresión del vidrio |
-| **Focus** | Anillo del sistema con «Acceso total con teclado». Campo destacado: borde y halo de acento |
+| **Focus** | Anillo del sistema con «Acceso total con teclado» |
 | **Seleccionado** | Selección del sistema en la barra lateral |
 | **Disabled** | Controles del sistema: atenuación nativa. `EstiloFila`: 45 %. El motivo se explica con `.help` |
 | **Loading** | `ProgressView` pequeño y un texto en gerundio; el botón que lo inició queda desactivado |

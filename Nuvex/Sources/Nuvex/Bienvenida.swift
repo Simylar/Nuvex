@@ -8,13 +8,20 @@ enum Bienvenida {
     private static var borrador = BorradorBienvenida()
     private static var observadorConexion: AnyCancellable?
 
-    static func mostrar(modelo: VPNModel) {
-        if let ventana, ventana.isVisible, !borrador.conexionCompletada {
+    /// `nueva`: la persona pidió añadir otra conexión (panel, ⌘N o Ajustes).
+    /// Sin ella se reanuda el alta pendiente, como al reabrir la app.
+    static func mostrar(modelo: VPNModel, nueva: Bool = false) {
+        let id = borrador.perfil.id
+        let cumplido = borrador.conexionCompletada || (nueva && borrador.cumplido(
+            guardado: modelo.profiles.contains { $0.id == id },
+            enCurso: modelo.estados[id] == .conectando
+                || modelo.vpns.first { $0.id == id }.map { modelo.estadoEfectivo($0).enCurso } == true))
+        if let ventana, ventana.isVisible, !cumplido {
             NSApp.activate(ignoringOtherApps: true)
             ventana.makeKeyAndOrderFront(nil)
             return
         }
-        if borrador.conexionCompletada {
+        if cumplido {
             borrador = BorradorBienvenida()
         }
         let actual = borrador
@@ -58,9 +65,26 @@ struct BienvenidaView: View {
 
     private var busy: Bool { modelo.guardandoConfiguracion || modelo.instalandoAyudante }
     private var perfilParaGuardar: VPNProfile { borrador.perfil.conNombreSugerido }
+    private var guardado: VPNProfile? { modelo.profiles.first { $0.id == borrador.perfil.id } }
+    /// La contraseña guardada solo se reutiliza para el mismo servidor y usuario.
     private var contrasenaGuardada: Bool {
-        modelo.passwordStatuses[borrador.perfil.id] == .saved &&
-            modelo.profiles.contains { $0.id == borrador.perfil.id && $0.username == perfilParaGuardar.username }
+        modelo.passwordStatuses[borrador.perfil.id] == .saved && guardado != nil && motivoContrasenaNueva == nil
+    }
+    private var motivoContrasenaNueva: String? {
+        VinculoCredencial.motivoContrasenaNueva(
+            anterior: guardado, nuevo: perfilParaGuardar, vinculo: modelo.vinculos[borrador.perfil.id],
+            contrasenaGuardada: modelo.passwordStatuses[borrador.perfil.id] == .saved)
+    }
+    private var errores: [Validacion.Campo: String] {
+        Validacion.errores(perfilParaGuardar, nombreOpcional: Validacion.vacio(borrador.perfil.name))
+    }
+    /// Aviso junto al campo: tras pulsar Conectar, o al volver con un error.
+    private func error(_ campo: Validacion.Campo) -> String? {
+        borrador.intento ? errores[campo] : nil
+    }
+    private var errorContrasena: String? {
+        guard borrador.intento, borrador.password.isEmpty, !contrasenaGuardada else { return nil }
+        return motivoContrasenaNueva ?? "Escribe la contraseña de la VPN."
     }
 
     var body: some View {
@@ -77,7 +101,7 @@ struct BienvenidaView: View {
         .frame(minWidth: 520, idealWidth: 520, minHeight: 520, idealHeight: 620)
         .onAppear { foco = .servidor }
         .onChange(of: borrador.paso) { _, paso in
-            if paso == .formulario { foco = contrasenaGuardada ? .servidor : .password }
+            if paso == .formulario { foco = primerCampoConError ?? (contrasenaGuardada ? .servidor : .password) }
         }
     }
 
@@ -135,8 +159,10 @@ struct BienvenidaView: View {
                 HStack(spacing: Espacio.l) {
                     LogoNuvex(lado: Tamano.iconoCabecera)
                     VStack(alignment: .leading, spacing: Espacio.xs) {
-                        Text("Conecta con tu trabajo o escuela").font(Tipo.titulo)
-                        Text("Añade los datos de tu VPN Fortinet. Después podrás conectarte desde la barra de menús.")
+                        Text(primerUso ? "Conecta con tu trabajo o escuela" : "Añadir conexión").font(Tipo.titulo)
+                        Text(primerUso
+                             ? "Añade los datos de tu VPN Fortinet. Después podrás conectarte desde la barra de menús."
+                             : "Escribe los datos de otra VPN Fortinet. Al conectar, quedará en la barra de menús.")
                             .foregroundStyle(Paleta.textoSecundario)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -146,9 +172,13 @@ struct BienvenidaView: View {
                 TextField("Servidor", text: $borrador.perfil.server, prompt: Text("vpn.empresa.com"))
                     .textContentType(.URL).focused($foco, equals: .servidor)
                     .onSubmit { foco = .usuario }
+                    .accessibilityHint(error(.servidor) ?? "")
+                if let aviso = error(.servidor) { AvisoCampoAlta(aviso) }
                 TextField("Usuario", text: $borrador.perfil.username)
                     .textContentType(.username).focused($foco, equals: .usuario)
                     .onSubmit { foco = .password }
+                    .accessibilityHint(error(.usuario) ?? "")
+                if let aviso = error(.usuario) { AvisoCampoAlta(aviso) }
                 if contrasenaGuardada && !cambiarContrasena && borrador.password.isEmpty {
                     LabeledContent("Contraseña") {
                         Text("Guardada en el Llavero").foregroundStyle(Paleta.textoSecundario)
@@ -160,6 +190,8 @@ struct BienvenidaView: View {
                         .textContentType(.password)
                         .focused($foco, equals: .password)
                         .onSubmit(guardar)
+                        .accessibilityHint(errorContrasena ?? "")
+                    if let aviso = errorContrasena { AvisoCampoAlta(aviso) }
                 }
             } footer: {
                 Text("Usa los datos que te dio tu organización. La contraseña se guarda en el Llavero de macOS. Si hace falta un código, te lo pediremos al conectar.")
@@ -169,10 +201,15 @@ struct BienvenidaView: View {
                 TextField("Nombre (opcional)", text: $borrador.perfil.name,
                           prompt: Text(perfilParaGuardar.name.isEmpty ? "Oficina" : perfilParaGuardar.name))
                     .focused($foco, equals: .nombre)
+                    .accessibilityHint(error(.nombre) ?? "")
+                if let aviso = error(.nombre) { AvisoCampoAlta(aviso) }
             } footer: {
                 Text("Si lo dejas vacío, usaremos la dirección del servidor para reconocer la conexión.")
             }
             OpcionesServidor(perfil: $borrador.perfil)
+            if let aviso = error(.opciones) {
+                Section { AvisoCampoAlta(aviso) }
+            }
         }
         .formularioNuvex()
     }
@@ -201,22 +238,33 @@ struct BienvenidaView: View {
             }
     }
 
+    private var primerUso: Bool { modelo.profiles.isEmpty || modelo.profiles.map(\.id) == [borrador.perfil.id] }
+
+    /// Los avisos de cada dato están junto a su campo; aquí solo queda el
+    /// resultado del guardado y un resumen cuando hay varios campos que corregir.
     private var mensajeFormulario: String? {
         if let error = borrador.error { return error }
         guard borrador.intento else { return nil }
-        if let motivo = Validacion.motivo(perfilParaGuardar) { return motivo }
-        return borrador.password.isEmpty && !contrasenaGuardada ? "Escribe la contraseña de la VPN." : nil
+        let pendientes = errores.count + (errorContrasena == nil ? 0 : 1)
+        return pendientes > 1 ? "Revisa los \(pendientes) campos señalados." : nil
+    }
+
+    private var primerCampoConError: Campo? {
+        guard borrador.intento else { return nil }
+        if errores[.servidor] != nil { return .servidor }
+        if errores[.usuario] != nil { return .usuario }
+        if errorContrasena != nil { return .password }
+        if errores[.nombre] != nil { return .nombre }
+        return nil
     }
 
     private func guardar() {
         guard !busy else { return }
         borrador.intento = true
         borrador.error = nil
-        guard Validacion.motivo(perfilParaGuardar) == nil, !borrador.password.isEmpty || contrasenaGuardada else {
-            if !Validacion.servidorValido(perfilParaGuardar.server) { foco = .servidor }
-            else if Validacion.vacio(perfilParaGuardar.username) { foco = .usuario }
-            else if borrador.password.isEmpty && !contrasenaGuardada { foco = .password }
-            else { foco = .nombre }
+        guard errores.isEmpty, !borrador.password.isEmpty || contrasenaGuardada else {
+            // El foco va al primer campo que corregir; los datos se conservan.
+            foco = primerCampoConError ?? foco
             return
         }
         borrador.perfil = perfilParaGuardar
@@ -339,5 +387,17 @@ struct BienvenidaView: View {
                     .disabled(busy || !modelo.vpns.contains { $0.id == borrador.perfil.id })
             }
         }
+    }
+}
+
+/// Aviso de un campo del alta, justo debajo de él.
+private struct AvisoCampoAlta: View {
+    let texto: String
+    init(_ texto: String) { self.texto = texto }
+    var body: some View {
+        Label(texto, systemImage: "exclamationmark.triangle.fill")
+            .font(Tipo.apoyo)
+            .foregroundStyle(Paleta.avisoTexto)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

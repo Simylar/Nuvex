@@ -200,3 +200,87 @@ struct ClienteGoogleImportado: Decodable {
         self.secreto = secreto
     }
 }
+
+/// Decide si un código hallado en Gmail pertenece sin duda al intento que lo
+/// espera. Ante cualquier duda no se envía solo: la persona lo escribe.
+enum AtribucionCodigo {
+    enum Motivo: Equatable, Sendable {
+        /// Llegaron códigos distintos durante este intento.
+        case variosCodigos
+        /// Otra conexión espera un código del mismo remitente.
+        case filtroCompartido
+        /// Un intento reciente con el mismo filtro terminó sin usar su correo,
+        /// que puede llegar tarde.
+        case intentoAnterior
+
+        var mensaje: String {
+            switch self {
+            case .variosCodigos:
+                return "Llegaron varios códigos y no se puede saber cuál es de este intento. Escribe el que corresponda."
+            case .filtroCompartido:
+                return "Otra conexión espera un código del mismo remitente. Escribe el código de esta conexión."
+            case .intentoAnterior:
+                return "El correo pudo enviarse para un intento anterior. Escribe el código de este intento."
+            }
+        }
+
+        var diagnostico: String {
+            switch self {
+            case .variosCodigos: return "varios_codigos"
+            case .filtroCompartido: return "filtro_compartido"
+            case .intentoAnterior: return "intento_anterior"
+            }
+        }
+    }
+
+    /// Tiempo durante el que un correo de un intento terminado puede llegar tarde.
+    static let ventanaTardia: TimeInterval = 120
+
+    /// Clave del filtro: el remitente. El asunto se compara por inclusión y
+    /// puede estar vacío, así que dos conexiones del mismo remitente pueden
+    /// aceptar el mismo correo aunque configuren asuntos distintos.
+    static func filtro(remitente: String) -> String {
+        remitente.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    /// Otros intentos con el mismo filtro que pueden recibir el correo: los
+    /// que buscan en Gmail y los que siguen con su solicitud de código abierta,
+    /// aunque su búsqueda ya terminara. Un mismo intento cuenta una vez.
+    static func otrosIntentos(filtro: String, intento: Date,
+                              enBusqueda: [(filtro: String, intento: Date)],
+                              abiertas: [(filtro: String, intento: Date)]) -> Int {
+        Set((enBusqueda + abiertas).filter { $0.filtro == filtro && $0.intento != intento }.map(\.intento)).count
+    }
+
+    /// nil: el código se puede usar. `codigos` son los de los correos aún no
+    /// usados que llegaron durante este intento.
+    static func ambiguedad(codigos: [String], otrosIntentosEsperando: Int,
+                           finIntentoAnterior: Date?, desde: Date) -> Motivo? {
+        guard !codigos.isEmpty else { return nil }
+        if Set(codigos).count > 1 { return .variosCodigos }
+        if otrosIntentosEsperando > 0 { return .filtroCompartido }
+        if let fin = finIntentoAnterior, fin > desde.addingTimeInterval(-ventanaTardia) { return .intentoAnterior }
+        return nil
+    }
+}
+
+/// Una edición incompleta no reemplaza un lector que funciona: solo se guarda
+/// una configuración válida; mientras tanto se explica qué falta.
+enum ValidacionCorreo {
+    enum Campo: Hashable { case remitente, patron }
+
+    static func errores(_ config: ConfigCorreo) -> [Campo: String] {
+        var errores: [Campo: String] = [:]
+        let remitente = config.remitente.trimmingCharacters(in: .whitespacesAndNewlines)
+        if remitente.isEmpty {
+            errores[.remitente] = "Indica quién envía el código; Nuvex solo busca sus correos."
+        } else if remitente.contains(" ") || remitente.split(separator: "@").count != 2
+                    || !remitente.split(separator: "@").last!.contains(".") {
+            errores[.remitente] = "Escribe la dirección completa del remitente, por ejemplo noreply@empresa.com."
+        }
+        if !ExtractorCodigo.patronValido(config.patron) {
+            errores[.patron] = "La expresión regular no es válida."
+        }
+        return errores
+    }
+}

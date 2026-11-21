@@ -16,94 +16,74 @@ struct FilaVPN: View {
     var recuperando = false
     var desconectando = false
     var estadoSinConfirmar = false
+    /// Estado ya interpretado por el modelo. Si falta (muestras y referencia
+    /// visual), se calcula con la misma regla a partir de los datos anteriores.
+    var efectivoDelModelo: EstadoEfectivo? = nil
     let atajo: Int?
     let bloqueada: Bool
     let alAlternar: () -> Void
     let alConfigurar: () -> Void
     let alDescartar: () -> Void
     var alCancelar: () -> Void = {}
+    var alComprobar: () -> Void = {}
+    var alPrepararAyudante: () -> Void = {}
+    /// El panel ya muestra una nota con Reintentar o Preparar… para todas las
+    /// filas: no se repite el mismo botón en cada una.
+    var accionGlobalVisible = false
 
     @State private var hover = false
     @State private var expandida = false
     @Environment(\.accessibilityReduceMotion) private var reducirMovimiento
 
-    private enum Situacion {
-        case conectada, conectando, caida(Date), error(Fallo)
-        case faltaConfigurar, faltaContrasena, desconectada
-    }
-
-    private var situacion: Situacion {
-        if recuperando { return .conectando }
-        switch estado {
-        case .conectada: return .conectada
-        case .conectando: return .conectando
-        case .error(let fallo): return .error(fallo)
-        case .desconectada:
-            if let caidaEn { return .caida(caidaEn) }
-            if !vpn.configured { return .faltaConfigurar }
-            if passwordStatus == .missing { return .faltaContrasena }
-            return .desconectada
-        }
+    private var efectivo: EstadoEfectivo {
+        efectivoDelModelo ?? EstadoEfectivo.calcular(.init(
+            estado: estado, configurada: vpn.configured, ayudanteListo: vpn.helperReady,
+            contrasena: passwordStatus, consulta: estadoSinConfirmar ? .consultaFallida : nil,
+            desconectando: desconectando, esperandoCodigo: esperandoCodigo, recuperando: recuperando,
+            conectandoDesde: conectandoDesde, caida: caidaEn, inicioTunel: vpn.inicio))
     }
 
     private var simbolo: String {
-        if estadoSinConfirmar { return "questionmark" }
-        switch situacion {
-        case .conectada: return "lock.fill"
-        case .conectando, .desconectada: return "lock.open.fill"
+        switch efectivo {
+        case .sinComprobar: return "questionmark"
+        case .conectada, .desconectando: return "lock.fill"
+        case .conectando, .esperandoCodigo, .recuperando, .desconectada: return "lock.open.fill"
         case .caida, .error: return "exclamationmark.triangle.fill"
-        case .faltaContrasena: return "key.fill"
+        case .faltaContrasena, .credencialDeOtroDestino: return "key.fill"
         case .faltaConfigurar: return "slider.horizontal.3"
         }
     }
 
     private var tinte: Color {
-        if estadoSinConfirmar { return .secondary }
-        switch situacion {
-        case .conectada, .conectando, .desconectada: return .primary
+        switch efectivo {
+        case .sinComprobar: return .secondary
         case .error: return Paleta.error
-        case .caida, .faltaContrasena, .faltaConfigurar: return Paleta.aviso
+        case .caida, .faltaContrasena, .faltaConfigurar, .credencialDeOtroDestino: return Paleta.aviso
+        default: return .primary
         }
     }
 
     /// El panel ya es vidrio del sistema: el círculo es un relleno opaco,
     /// como los controles del Centro de control. Acento al conectar.
     private var fondoCirculo: Color {
-        if estadoSinConfirmar { return Paleta.rellenoIntenso }
-        switch situacion {
-        case .conectada: return Paleta.acento
-        case .conectando, .desconectada: return Paleta.rellenoIntenso
+        switch efectivo {
+        case .conectada, .desconectando: return Paleta.acento
+        case .sinComprobar, .conectando, .esperandoCodigo, .recuperando, .desconectada: return Paleta.rellenoIntenso
         default: return tinte.opacity(0.16)
         }
     }
 
-    private var descripcion: String {
-        if desconectando { return "Desconectando…" }
-        if estadoSinConfirmar { return "Estado sin comprobar" }
-        if recuperando { return "Reconectando en unos segundos…" }
-        switch situacion {
-        case .conectada:
-            guard let inicio = vpn.inicio else { return "Conectada" }
-            return "Conectada · \(Formato.duracion(desde: inicio))"
-        case .conectando:
-            let base = esperandoCodigo ? "Esperando el código" : "Conectando"
-            guard let conectandoDesde else { return base + "…" }
-            let segundos = max(0, Int(Date().timeIntervalSince(conectandoDesde)))
-            return "\(base)… \(segundos / 60):\(String(format: "%02d", segundos % 60))"
-        case .caida(let fecha): return "Se desconectó a las \(fecha.formatted(date: .omitted, time: .shortened))"
-        case .error(let fallo): return fallo.titulo
-        case .faltaConfigurar: return "Falta el servidor o el usuario"
-        case .faltaContrasena: return "Falta la contraseña"
-        case .desconectada:
-            return vpn.helperReady ? "Desconectada" : "Se pedirá autorización de macOS al conectar"
+    private var circuloActivo: Bool {
+        switch efectivo {
+        case .conectada, .desconectando: return true
+        default: return false
         }
     }
 
     private var colorDescripcion: Color {
-        if estadoSinConfirmar { return .secondary }
-        switch situacion {
+        switch efectivo {
         case .error: return Paleta.errorTexto
-        case .caida, .faltaContrasena, .faltaConfigurar: return Paleta.avisoTexto
+        case .caida, .faltaContrasena, .faltaConfigurar, .credencialDeOtroDestino: return Paleta.avisoTexto
         default: return .secondary
         }
     }
@@ -126,6 +106,20 @@ struct FilaVPN: View {
         .onHover { hover = $0 }
         .animacion(Movimiento.rapida, value: hover)
         .accessibilityElement(children: .contain)
+        .contextMenu { menuContextual }
+    }
+
+    /// Las acciones secundarias quedan a un clic secundario, sin competir con
+    /// la acción principal de la fila.
+    @ViewBuilder
+    private var menuContextual: some View {
+        if efectivo.accion == .introducirCodigo {
+            Button("Cancelar la conexión", action: alCancelar)
+        }
+        if puedeExpandir {
+            Button(expandida ? "Ocultar detalles" : "Mostrar detalles", action: alternarDetalles)
+        }
+        Button("Ajustes de «\(vpn.name)»…", action: alConfigurar)
     }
 
     @ViewBuilder
@@ -137,7 +131,7 @@ struct FilaVPN: View {
             .buttonStyle(EstiloFila())
             .disabled(bloqueada)
             .accessibilityLabel("Conectar \(vpn.name)")
-            .accessibilityValue(descripcion)
+            .accessibilityValue(efectivo.descripcion())
             .modifier(AtajoNumerico(numero: atajo))
         } else {
             contenidoEncabezado
@@ -161,14 +155,19 @@ struct FilaVPN: View {
             Text(vpn.name)
                 .font(Tipo.cuerpo)
                 .lineLimit(1)
-            TimelineView(.periodic(from: .now, by: estado == .conectando ? 1 : 30)) { _ in
-                Text(descripcion)
+                .truncationMode(.middle)
+                .help(vpn.name)
+            TimelineView(.periodic(from: .now, by: efectivo.enCurso ? 1 : 30)) { contexto in
+                Text(efectivo.descripcion(ahora: contexto.date))
                     .font(Tipo.estadoFila)
                     .monospacedDigit()
                     .foregroundStyle(colorDescripcion)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // El cronómetro no se anuncia segundo a segundo.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(efectivo.descripcion())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -178,14 +177,14 @@ struct FilaVPN: View {
     }
 
     private var puedeExpandir: Bool {
-        switch situacion {
+        switch efectivo {
         case .conectada, .error: return true
         default: return false
         }
     }
 
     private var conectaDesdeFila: Bool {
-        if case .desconectada = situacion { return !estadoSinConfirmar }
+        if case .desconectada = efectivo { return true }
         return false
     }
 
@@ -197,55 +196,70 @@ struct FilaVPN: View {
         ZStack {
             Image(systemName: simbolo)
                 .font(.system(size: Tamano.simboloCirculo, weight: .semibold))
-                .foregroundStyle(estado == .conectada && !estadoSinConfirmar ? Color.white : tinte)
+                .foregroundStyle(circuloActivo ? Color.white : tinte)
                 .contentTransition(.symbolEffect(.replace))
-            if case .conectando = situacion { AnilloGiratorio() }
+            if efectivo.enCurso { AnilloGiratorio() }
         }
         .frame(width: Tamano.circuloEstado, height: Tamano.circuloEstado)
         .background(Circle().fill(fondoCirculo))
-        .animacion(Movimiento.estandar, value: estado == .conectada)
+        .animacion(Movimiento.estandar, value: circuloActivo)
         .contentShape(Circle())
     }
 
+    /// Una sola acción por fila, la que resuelve su estado (`EstadoEfectivo.accion`).
     @ViewBuilder
     private var accesorio: some View {
-        switch situacion {
-        case .caida:
-            BotonFila(titulo: "Reconectar", accion: alAlternar).disabled(bloqueada || estadoSinConfirmar)
-                .modifier(AtajoNumerico(numero: atajo))
-        case .error(let fallo):
-            switch fallo.accion {
-            case .reintentar(let titulo):
-                BotonFila(titulo: titulo, accion: alAlternar).disabled(bloqueada || estadoSinConfirmar)
-                    .modifier(AtajoNumerico(numero: atajo))
-            case .ajustes(let titulo):
-                BotonFila(titulo: titulo, accion: alConfigurar).modifier(AtajoNumerico(numero: atajo))
-            case .ninguna: BotonFila(titulo: "Descartar", accion: alDescartar)
-            }
-            chevron
-        case .faltaContrasena:
-            BotonFila(titulo: "Añadir…", accion: alConfigurar).modifier(AtajoNumerico(numero: atajo))
-        case .faltaConfigurar:
-            BotonFila(titulo: "Completar…", accion: alConfigurar).modifier(AtajoNumerico(numero: atajo))
-        case .conectada:
-            BotonFila(titulo: desconectando ? "Desconectando…" : "Desconectar", accion: alAlternar)
-                .disabled(bloqueada || desconectando)
-                .modifier(AtajoNumerico(numero: atajo))
-                .accessibilityLabel("Desconectar \(vpn.name)")
-            chevron
-        case .conectando:
-            if esperandoCodigo {
-                BotonFila(titulo: "Código…") { VentanaCodigo.traerAlFrente(vpn.id) }
-                    .accessibilityLabel("Introducir el código para \(vpn.name)")
-            }
-            BotonFila(titulo: "Cancelar", accion: alCancelar)
-                .accessibilityLabel("Cancelar la conexión de \(vpn.name)")
-                .help("Detiene este intento de conexión. Las demás VPN no se tocan.")
-        case .desconectada:
+        switch efectivo.accion {
+        case .conectar:
             Text("Conectar")
                 .font(Tipo.apoyo)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
+        case .ninguna:
+            BotonFila(titulo: "Desconectando…", accion: {}).disabled(true)
+        case .desconectar:
+            BotonFila(titulo: "Desconectar", accion: alAlternar)
+                .disabled(bloqueada)
+                .modifier(AtajoNumerico(numero: atajo))
+                .accessibilityLabel("Desconectar \(vpn.name)")
+            chevron
+        case .introducirCodigo:
+            BotonFila(titulo: "Código…") { VentanaCodigo.traerAlFrente(vpn.id) }
+                .modifier(AtajoNumerico(numero: atajo))
+                .accessibilityLabel("Introducir el código para \(vpn.name)")
+                .help("Trae al frente la ventana del código. Para cancelar, usa esa ventana o el menú contextual de la fila.")
+        case .cancelar:
+            BotonFila(titulo: "Cancelar", accion: alCancelar)
+                .modifier(AtajoNumerico(numero: atajo))
+                .accessibilityLabel("Cancelar la conexión de \(vpn.name)")
+                .help("Detiene este intento de conexión. Las demás VPN no se tocan.")
+        case .comprobar where accionGlobalVisible, .prepararAyudante where accionGlobalVisible:
+            EmptyView()
+        case .comprobar:
+            BotonFila(titulo: "Comprobar", accion: alComprobar)
+                .modifier(AtajoNumerico(numero: atajo))
+                .accessibilityLabel("Comprobar el estado de \(vpn.name)")
+                .help("Consulta de nuevo el estado del túnel antes de conectar o desconectar.")
+        case .prepararAyudante:
+            BotonFila(titulo: "Preparar…", accion: alPrepararAyudante)
+                .disabled(bloqueada)
+                .modifier(AtajoNumerico(numero: atajo))
+                .accessibilityLabel("Preparar de nuevo el ayudante de red")
+                .help("El ayudante de red no respondió. macOS pedirá autorización para prepararlo de nuevo.")
+        case .reconectar, .reintentar:
+            BotonFila(titulo: efectivo.accion.titulo, accion: alAlternar)
+                .disabled(bloqueada)
+                .modifier(AtajoNumerico(numero: atajo))
+                .accessibilityLabel("\(efectivo.accion.titulo) \(vpn.name)")
+            if case .error = efectivo { chevron }
+        case .ajustes(let titulo):
+            BotonFila(titulo: titulo, accion: alConfigurar)
+                .modifier(AtajoNumerico(numero: atajo))
+                .accessibilityLabel("\(titulo.replacingOccurrences(of: "…", with: "")) en los ajustes de \(vpn.name)")
+            if case .error = efectivo { chevron }
+        case .descartar:
+            BotonFila(titulo: "Descartar", accion: alDescartar)
+            chevron
         }
     }
 
@@ -268,7 +282,7 @@ struct FilaVPN: View {
 
     @ViewBuilder
     private var detalles: some View {
-        if case .error(let fallo) = situacion {
+        if case .error(let fallo) = efectivo {
             VStack(alignment: .leading, spacing: Espacio.s) {
                 Text(fallo.detalle)
                     .font(Tipo.nota)
@@ -409,6 +423,21 @@ struct PanelVPN: View {
         modelo.ultimoError
     }
 
+    @State private var busqueda = ""
+
+    private var conBusqueda: Bool { modelo.vpnsVisibles.count > BusquedaConexiones.umbral }
+    private var filasFiltradas: [(atajo: Int, vpn: VPNStatus)] {
+        BusquedaConexiones.filtrar(modelo.vpnsVisibles,
+                                   servidores: Dictionary(uniqueKeysWithValues: modelo.profiles.map { ($0.id, $0.server) }),
+                                   texto: conBusqueda ? busqueda : "")
+    }
+    /// Con la lista desplazable o filtrada, la fila que espera un código puede
+    /// quedar fuera de la vista: se recuerda arriba.
+    private var codigoFueraDeVista: VPNStatus? {
+        guard conBusqueda else { return nil }
+        return modelo.vpnsVisibles.first { modelo.esperandoCodigo.contains($0.id) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
@@ -420,60 +449,38 @@ struct PanelVPN: View {
             .padding(.top, Espacio.s)
             .padding(.bottom, Espacio.s)
 
+            // Primero lo que espera a la persona o bloquea las conexiones; los
+            // avisos informativos quedan debajo de la lista.
+            prioritarios
+
             if modelo.errorCargaConfiguracion != nil {
                 problemaConfiguracion
             } else if modelo.vpnsVisibles.isEmpty {
                 vacio
             } else {
-                // Hasta 8 filas caben sin desplazamiento; con más, la lista se
-                // desplaza dentro de una altura fija para no tapar la pantalla.
-                if modelo.vpnsVisibles.count <= 8 {
-                    filas
+                if conBusqueda { buscador }
+                let filas = filasFiltradas
+                if filas.isEmpty {
+                    Text("Ninguna conexión coincide con «\(busqueda)».")
+                        .font(Tipo.nota).foregroundStyle(.secondary)
+                        .padding(.horizontal, Espacio.m).padding(.vertical, Espacio.s)
+                } else if filas.count <= BusquedaConexiones.umbral {
+                    // Hasta 8 filas caben sin desplazamiento; con más, la lista
+                    // se desplaza dentro de una altura fija.
+                    lista(filas)
                 } else {
-                    ScrollView { filas }.frame(height: 8 * Tamano.filaPanel)
+                    ScrollView { lista(filas) }.frame(height: CGFloat(BusquedaConexiones.umbral) * Tamano.filaPanel)
                 }
             }
 
-            if modelo.instalandoAyudante {
-                Nota(simbolo: nil, color: .secondary,
-                     texto: "Preparando el ayudante de red. Autoriza el cambio en el diálogo de macOS.")
-            } else if modelo.errorConsulta == nil && modelo.ayudanteListo == false && !modelo.profiles.isEmpty {
-                NotaConAccion(simbolo: "shield.lefthalf.filled", color: Paleta.aviso,
-                              texto: "El ayudante de red necesita tu autorización.",
-                              accion: "Autorizar") { modelo.instalarAyudante() }
-            }
-            if let chequeo = modelo.chequeo {
-                AvisosChequeo(chequeo: chequeo, modelo: modelo)
-            }
-            if let actualizaciones = modelo.actualizaciones {
-                AvisoActualizacion(actualizaciones: actualizaciones)
-            }
-            if let aviso = modelo.avisoConvivencia {
-                Nota(simbolo: "exclamationmark.triangle.fill", color: Paleta.aviso, texto: aviso)
-            }
-            if modelo.errorConsulta != nil, !modelo.vpnsVisibles.isEmpty {
-                NotaConAccion(simbolo: "exclamationmark.circle.fill", color: Paleta.aviso,
-                              texto: "No se pudo comprobar el estado. Vuelve a intentarlo antes de conectar.",
-                              accion: "Reintentar") { modelo.refrescar() }
-            } else if errorGeneral != nil, modelo.errorCargaConfiguracion == nil {
-                VStack(alignment: .leading, spacing: Espacio.s) {
-                    NotaConAccion(simbolo: "exclamationmark.circle.fill", color: Paleta.aviso,
-                                  texto: "No se completó la operación. Revisa los permisos o vuelve a intentarlo.",
-                                  accion: "Revisar") { abrirAjustes() }
-                    DisclosureGroup("Detalles del problema") {
-                        Text(errorGeneral ?? "").font(Tipo.nota).textSelection(.enabled)
-                        Button("Mostrar registro") { Log.mostrar() }.buttonStyle(.link)
-                    }
-                    .font(Tipo.nota).padding(.horizontal, Espacio.m)
-                }
-            }
+            secundarios
 
             Divider().padding(.horizontal, Espacio.m).padding(.vertical, Espacio.s)
             if let actualizaciones = modelo.actualizaciones, actualizaciones.configuradas {
                 ElementoMenu(titulo: "Buscar actualizaciones…", atajo: "", tecla: nil) { actualizaciones.mostrar() }
             }
             if !modelo.profiles.isEmpty {
-                ElementoMenu(titulo: "Añadir conexión…", atajo: "⌘N", tecla: "n") { Bienvenida.mostrar(modelo: modelo) }
+                ElementoMenu(titulo: "Añadir conexión…", atajo: "⌘N", tecla: "n") { Bienvenida.mostrar(modelo: modelo, nueva: true) }
             }
             ElementoMenu(titulo: "Ajustes de Nuvex…", atajo: "⌘,", tecla: ",") { abrirAjustes() }
             ElementoMenu(titulo: "Salir de Nuvex", atajo: "⌘Q", tecla: "q") { NSApp.terminate(nil) }
@@ -495,9 +502,10 @@ struct PanelVPN: View {
         .padding(Espacio.xl)
     }
 
-    private var filas: some View {
+    private func lista(_ filas: [(atajo: Int, vpn: VPNStatus)]) -> some View {
         VStack(spacing: 0) {
-            ForEach(Array(modelo.vpnsVisibles.enumerated()), id: \.element.id) { indice, vpn in
+            ForEach(filas, id: \.vpn.id) { fila in
+                let vpn = fila.vpn
                 FilaVPN(vpn: vpn,
                         estado: modelo.estado(vpn),
                         passwordStatus: modelo.passwordStatuses[vpn.id],
@@ -507,13 +515,94 @@ struct PanelVPN: View {
                         recuperando: modelo.recuperando.contains(vpn.id),
                         desconectando: modelo.desconectando.contains(vpn.id),
                         estadoSinConfirmar: modelo.errorConsulta != nil,
-                        atajo: indice + 1,
+                        efectivoDelModelo: modelo.estadoEfectivo(vpn),
+                        atajo: fila.atajo,
                         bloqueada: modelo.instalandoAyudante || modelo.guardandoConfiguracion,
                         alAlternar: { modelo.alternar(vpn) },
                         alConfigurar: { abrirAjustes(vpn.id) },
                         alDescartar: { modelo.descartarAviso(vpn.id) },
-                        alCancelar: { modelo.cancelarConexion(vpn.id) })
+                        alCancelar: { modelo.cancelarConexion(vpn.id) },
+                        alComprobar: { modelo.refrescar() },
+                        alPrepararAyudante: { modelo.instalarAyudante() },
+                        accionGlobalVisible: modelo.errorConsulta != nil)
             }
+        }
+    }
+
+    private var buscador: some View {
+        HStack(spacing: Espacio.s) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Buscar conexión", text: $busqueda, prompt: Text("Buscar por nombre o servidor"))
+                .textFieldStyle(.plain)
+                .onExitCommand { busqueda = "" }
+                .accessibilityLabel("Buscar conexión")
+            if !busqueda.isEmpty {
+                Button { busqueda = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .accessibilityLabel("Borrar búsqueda")
+            }
+        }
+        .font(Tipo.nota)
+        .padding(.horizontal, Espacio.m)
+        .padding(.vertical, Espacio.xs)
+    }
+
+    /// Código pendiente, operaciones en curso y bloqueos, por ese orden.
+    @ViewBuilder
+    private var prioritarios: some View {
+        if let vpn = codigoFueraDeVista {
+            NotaConAccion(simbolo: "number.circle.fill", color: Paleta.acento,
+                          texto: "«\(vpn.name)» espera un código de verificación.",
+                          accion: "Introducir código") { VentanaCodigo.traerAlFrente(vpn.id) }
+        }
+        if modelo.instalandoAyudante {
+            Nota(simbolo: nil, color: .secondary,
+                 texto: "Preparando el ayudante de red. Autoriza el cambio en el diálogo de macOS.")
+        } else if modelo.errorConsulta == nil && modelo.ayudanteListo == false && !modelo.profiles.isEmpty {
+            NotaConAccion(simbolo: "shield.lefthalf.filled", color: Paleta.aviso,
+                          texto: "El ayudante de red necesita tu autorización.",
+                          accion: "Autorizar") { modelo.instalarAyudante() }
+        }
+        if modelo.motivoSinComprobar == .ayudanteNoResponde, !modelo.vpnsVisibles.isEmpty {
+            NotaConAccion(simbolo: "exclamationmark.circle.fill", color: Paleta.aviso,
+                          texto: "El ayudante de red no respondió y el estado de las VPN no está confirmado. Prepáralo de nuevo; macOS pedirá autorización.",
+                          accion: "Preparar…", ocupado: modelo.instalandoAyudante) { modelo.instalarAyudante() }
+        } else if modelo.errorConsulta != nil, !modelo.vpnsVisibles.isEmpty {
+            NotaConAccion(simbolo: "exclamationmark.circle.fill", color: Paleta.aviso,
+                          texto: "No se pudo comprobar el estado. Vuelve a intentarlo antes de conectar.",
+                          accion: "Reintentar") { modelo.refrescar() }
+        } else if errorGeneral != nil, modelo.errorCargaConfiguracion == nil {
+            VStack(alignment: .leading, spacing: Espacio.s) {
+                NotaConAccion(simbolo: "exclamationmark.circle.fill", color: Paleta.aviso,
+                              texto: "No se completó la operación. Revisa los permisos o vuelve a intentarlo.",
+                              accion: "Revisar") { abrirAjustes() }
+                DisclosureGroup("Detalles del problema") {
+                    // Detalle redactado: se puede copiar sin exponer direcciones ni correos.
+                    Text(Redaccion.texto(errorGeneral ?? "")).font(Tipo.nota).textSelection(.enabled)
+                    Button("Mostrar registro") { Log.mostrar() }.buttonStyle(.link)
+                }
+                .font(Tipo.nota).padding(.horizontal, Espacio.m)
+            }
+        }
+        if let chequeo = modelo.chequeo {
+            AvisosChequeo(chequeo: chequeo, modelo: modelo, parte: .llavero)
+        }
+        if let actualizaciones = modelo.actualizaciones {
+            AvisoActualizacion(actualizaciones: actualizaciones, parte: .atencion)
+        }
+    }
+
+    /// Avisos informativos: no impiden conectar y se consultan cuando convenga.
+    @ViewBuilder
+    private var secundarios: some View {
+        if let aviso = modelo.avisoConvivencia {
+            Nota(simbolo: "exclamationmark.triangle.fill", color: Paleta.aviso, texto: aviso)
+        }
+        if let actualizaciones = modelo.actualizaciones {
+            AvisoActualizacion(actualizaciones: actualizaciones, parte: .disponible)
+        }
+        if let chequeo = modelo.chequeo {
+            AvisosChequeo(chequeo: chequeo, modelo: modelo, parte: .novedades)
         }
     }
 
@@ -524,15 +613,22 @@ struct PanelVPN: View {
                 ProgressView("Cargando conexiones…")
             } else if modelo.errorConsulta != nil {
                 EstadoVacio("No se pudo comprobar el estado",
-                            detalle: "Tus conexiones se conservan. Vuelve a intentarlo para consultar su estado.", simbolo: "network.slash") {
-                    Button("Reintentar") { modelo.refrescar() }.estiloBoton(.principal)
+                            detalle: modelo.motivoSinComprobar == .ayudanteNoResponde
+                                ? "Tus conexiones se conservan. El ayudante de red no respondió; prepáralo de nuevo para consultar su estado."
+                                : "Tus conexiones se conservan. Vuelve a intentarlo para consultar su estado.", simbolo: "network.slash") {
+                    if modelo.motivoSinComprobar == .ayudanteNoResponde {
+                        Button("Preparar…") { modelo.instalarAyudante() }.estiloBoton(.principal)
+                            .disabled(modelo.instalandoAyudante)
+                    } else {
+                        Button("Reintentar") { modelo.refrescar() }.estiloBoton(.principal)
+                    }
                     Button("Mostrar registro") { Log.mostrar() }.estiloBoton(.secundario)
                 }
             } else if modelo.profiles.isEmpty {
                 EstadoVacio("Aún no hay conexiones",
                             detalle: "Añade tu servidor Fortinet para conectarte desde aquí.",
                             icono: { LogoNuvex(lado: Tamano.iconoCabecera) }) {
-                    Button("Añadir conexión…") { Bienvenida.mostrar(modelo: modelo) }.estiloBoton(.principal)
+                    Button("Añadir conexión…") { Bienvenida.mostrar(modelo: modelo, nueva: true) }.estiloBoton(.principal)
                 }
             } else {
                 EstadoVacio("No hay conexiones visibles",
@@ -607,11 +703,13 @@ private struct NotaConAccion: View {
 
 /// Avisos del primer arranque de una versión nueva.
 private struct AvisosChequeo: View {
+    enum Parte { case llavero, novedades }
     @ObservedObject var chequeo: ChequeoActualizacion
     @ObservedObject var modelo: VPNModel
+    let parte: Parte
 
     var body: some View {
-        if chequeo.llaveroPendiente {
+        if parte == .llavero && chequeo.llaveroPendiente {
             NotaConAccion(simbolo: "key.fill", color: Paleta.aviso,
                           texto: chequeo.firmaEstable
                             ? "Nuvex cambió de firma. Pruébalo ahora y elige «Permitir siempre» para que el Llavero no vuelva a preguntar."
@@ -621,7 +719,7 @@ private struct AvisosChequeo: View {
                 Nota(simbolo: "exclamationmark.circle.fill", color: Paleta.error, texto: error, seleccionable: true)
             }
         }
-        if let version = chequeo.novedades {
+        if parte == .novedades, let version = chequeo.novedades {
             NotaConAccion(simbolo: "sparkles", color: Paleta.acento,
                           texto: "Nuvex se actualizó a la versión \(version).", accion: "Novedades") {
                 VentanaNovedades.mostrar(version: version)
@@ -632,15 +730,17 @@ private struct AvisosChequeo: View {
 }
 
 private struct AvisoActualizacion: View {
+    enum Parte { case atencion, disponible }
     @ObservedObject var actualizaciones: Actualizaciones
+    let parte: Parte
 
     var body: some View {
-        if actualizaciones.requiereAtencion {
+        if parte == .atencion && actualizaciones.requiereAtencion {
             NotaConAccion(simbolo: "exclamationmark.triangle.fill", color: Paleta.aviso,
                           texto: "La última actualización necesita atención.", accion: "Revisar") {
                 actualizaciones.mostrar()
             }
-        } else if let version = actualizaciones.disponible {
+        } else if parte == .disponible, !actualizaciones.requiereAtencion, let version = actualizaciones.disponible {
             NotaConAccion(simbolo: "arrow.down.circle.fill", color: Paleta.acento,
                           texto: "Nuvex \(version) está disponible.", accion: "Ver") {
                 actualizaciones.mostrar()

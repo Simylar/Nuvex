@@ -142,7 +142,8 @@ struct EtiquetaBarra: View {
         HStack(spacing: 3) {
             Image(nsImage: IconoBarra.imagen(estado))
                 .renderingMode(estado.tieneColor ? .original : .template)
-            if modelo.conectadas > 1 {
+            // Un conteo de una consulta fallida no está confirmado.
+            if modelo.conectadas > 1 && modelo.errorConsulta == nil {
                 Text("\(modelo.conectadas)").monospacedDigit()
             }
         }

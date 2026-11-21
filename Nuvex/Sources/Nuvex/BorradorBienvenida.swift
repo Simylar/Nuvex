@@ -25,13 +25,23 @@ final class BorradorBienvenida: ObservableObject {
         }
         guard resultado.resumen.contrasenas == .hecho ||
                 (resultado.resumen.contrasenas == .noAplica && contrasenaDisponible) else {
-            error = "La conexión se guardó, pero su contraseña no. Permite el acceso al Llavero y vuelve a guardar."
+            switch resultado.resumen.contrasenas {
+            case .pendiente(let detalle), .fallo(let detalle): error = "La conexión se guardó. " + detalle
+            default: error = "La conexión se guardó, pero su contraseña no. Permite el acceso al Llavero y vuelve a guardar."
+            }
             paso = .formulario
             return false
         }
         password = ""
         paso = .guardada
         return resultado.completo
+    }
+
+    /// «Añadir conexión» empieza un borrador nuevo si este ya cumplió su
+    /// función: la conexión quedó guardada y nada está en curso. Lo escrito sin
+    /// guardar y una conexión que se está preparando se conservan.
+    func cumplido(guardado: Bool, enCurso: Bool) -> Bool {
+        conexionCompletada || (guardado && paso != .preparando && !enCurso)
     }
 
     var tieneAvance: Bool {

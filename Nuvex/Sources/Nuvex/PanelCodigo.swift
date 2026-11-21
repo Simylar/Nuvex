@@ -22,6 +22,9 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         case sinResultado(String)
         /// No se pudo leer el correo; la persona puede resolverlo y reintentar.
         case problema(ProblemaGmail)
+        /// Llegó un código que no se puede atribuir a este intento: no se
+        /// envía ni se rellena; la persona escribe el suyo.
+        case ambiguo(String)
     }
 
     /// Fuente automática de códigos (la añade la lectura de Gmail).
@@ -134,6 +137,8 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
                 self.estadoCorreo = .sinResultado("No llegó el correo con el código. Escríbelo a mano o vuelve a buscar.")
             case .problema(let problema):
                 self.estadoCorreo = .problema(problema)
+            case .ambiguo(let motivo):
+                self.estadoCorreo = .ambiguo(motivo.mensaje)
             }
         }
     }
@@ -147,7 +152,7 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
                 solicitud.empezarLectura()
             case .problema(let problema) where !problema.definitivo:
                 solicitud.empezarLectura()
-            case .noConfigurado, .encontrado, .problema:
+            case .noConfigurado, .encontrado, .problema, .ambiguo:
                 break
             }
         }
@@ -425,6 +430,10 @@ struct PanelCodigoView: View {
                     .buttonStyle(.link)
             }
             .font(Tipo.apoyo)
+        case .ambiguo(let mensaje):
+            Label(mensaje, systemImage: "questionmark.circle")
+                .font(Tipo.apoyo)
+                .fixedSize(horizontal: false, vertical: true)
         case .problema(let problema):
             VStack(spacing: Espacio.s) {
                 Label(tituloCorreo(problema), systemImage: "exclamationmark.triangle")
@@ -436,7 +445,8 @@ struct PanelCodigoView: View {
                     case .conexion:
                         Button("Revisar conexión") { AppActual.abrirAjustes(pagina: .conexion(solicitud.perfilID)) }
                     case .cuentaGoogle:
-                        Button("Abrir Cuenta de Google") { AppActual.abrirAjustes(pagina: .cuentaGoogle) }
+                        // Vuelve a la conexión al resolverlo; el código se puede seguir escribiendo aquí.
+                        Button("Abrir Cuenta de Google") { OrigenGmail.shared.configurar(desde: solicitud.perfilID) }
                     case .activarAPI:
                         Button("Revisar acceso en Google…") { NSWorkspace.shared.open(ProblemaGmail.consolaGmailAPI) }
                     case .reintentar:

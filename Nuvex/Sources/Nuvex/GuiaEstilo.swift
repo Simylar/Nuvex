@@ -65,7 +65,7 @@ struct GuiaEstiloView: View {
             SeccionGuia(5, "Botones", "Botones estándar del sistema, sin vidrio propio. Una sola acción con tinte por vista; lo destructivo, en rojo legible y con confirmación.") {
                 BotonesGuia()
             }
-            SeccionGuia(6, "Campos y controles", "Controles del sistema en formularios. El campo destacado, solo para un dato protagonista.") {
+            SeccionGuia(6, "Campos y controles", "Controles del sistema en formularios: el sistema da el borde, el foco y la tipografía de cada campo.") {
                 ControlesGuia()
             }
             SeccionGuia(7, "Interacción", "Respuesta inmediata y breve. En la ventana, pasa el puntero y pulsa: los estados son reales.") {

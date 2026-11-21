@@ -177,7 +177,7 @@ struct InterfazChecks {
         for apariencia in [NSAppearance.Name.aqua, .darkAqua] {
             NSAppearance(named: apariencia)!.performAsCurrentDrawingAppearance {
                 for fondo in [Paleta.ventana, Color(nsColor: .underPageBackgroundColor), Paleta.superficie] {
-                    for texto in [Paleta.textoSecundario, Paleta.avisoTexto, Paleta.errorTexto, Paleta.exitoTexto] {
+                    for texto in [Paleta.textoSecundario, Paleta.avisoTexto, Paleta.errorTexto, Paleta.exitoTexto, Paleta.infoTexto] {
                         let a = luminancia(fondo), b = luminancia(texto)
                         precondition((max(a, b) + 0.05) / (min(a, b) + 0.05) >= 4.5,
                                      "el texto informativo debe alcanzar contraste AA")
@@ -220,22 +220,36 @@ struct InterfazChecks {
         let ausente = RA.Asistente(nombre: "Claude Code", detectado: false, preparado: false, ajeno: false)
         let sinPreparar = RA.Asistente(nombre: "Codex", detectado: true, preparado: false, ajeno: false)
         let ajeno = RA.Asistente(nombre: "Codex", detectado: true, preparado: false, ajeno: true)
-        precondition(RA.pendiente(comando: .ausente, inicio: .inactivo, asistentes: [sinPreparar]) == "Falta instalar el comando nuvex.",
+        precondition(RA.pendiente(comando: .ausente, asistentes: [sinPreparar]) == "Falta instalar el comando nuvex.",
                      "el comando va primero")
-        precondition(RA.pendiente(comando: .noIncluido, inicio: .activo, asistentes: []) == "Esta compilación no incluye el comando nuvex.",
+        precondition(RA.pendiente(comando: .noIncluido, asistentes: []) == "Esta compilación no incluye el comando nuvex.",
                      "no se pide instalar un comando que esta compilación no trae")
-        precondition(RA.pendiente(comando: .ajeno, inicio: .activo, asistentes: []) == "Ya existe otro comando nuvex. Revisa el diagnóstico.")
-        precondition(RA.pendiente(comando: .otraCopia, inicio: .activo, asistentes: []) == "El comando nuvex apunta a otra copia de Nuvex.")
-        precondition(RA.pendiente(comando: .instalado, inicio: .inactivo, asistentes: []) == "Falta abrir Nuvex al iniciar sesión.")
-        precondition(RA.pendiente(comando: .instalado, inicio: .requiereAprobacion, asistentes: []) == "Falta permitir Nuvex en los ítems de inicio.")
-        precondition(RA.pendiente(comando: .instalado, inicio: .activo, asistentes: [claude, sinPreparar]) == "Falta preparar Codex.")
-        precondition(RA.pendiente(comando: .instalado, inicio: .activo, asistentes: [ajeno]) == "Codex tiene una configuración que Nuvex no modifica.",
+        precondition(RA.pendiente(comando: .ajeno, asistentes: []) == "Ya existe otro comando nuvex. Revisa el diagnóstico.")
+        precondition(RA.pendiente(comando: .otraCopia, asistentes: []) == "El comando nuvex apunta a otra copia de Nuvex.")
+        precondition(RA.pendiente(comando: .instalado, asistentes: []) == nil,
+                     "abrir al iniciar sesión es una elección aparte: no impide que la integración esté instalada")
+        // Disponibilidad efectiva: política, exclusiones e inicio de sesión.
+        let bloqueada = RA.disponibilidad(politica: .noPermitir, conexiones: 3, excluidas: 0, inicio: .activo)
+        precondition(bloqueada.nivel == .bloqueada && bloqueada.titulo == "Automatización bloqueada")
+        let todasExcluidas = RA.disponibilidad(politica: .permitir, conexiones: 2, excluidas: 2, inicio: .activo)
+        precondition(todasExcluidas.nivel == .bloqueada && todasExcluidas.detalle.contains("excluidas"),
+                     "si todas las conexiones están excluidas, no se anuncia como disponible")
+        let confirmacion = RA.disponibilidad(politica: .preguntar, conexiones: 3, excluidas: 1, inicio: .activo)
+        precondition(confirmacion.nivel == .confirmacion && confirmacion.detalle.contains("se confirma en esta Mac")
+                     && confirmacion.detalle.contains("Excluidas: 1 de 3"))
+        let libre = RA.disponibilidad(politica: .permitir, conexiones: 3, excluidas: 0, inicio: .activo)
+        precondition(libre.nivel == .sinIntervencion && libre.detalle.contains("después de reiniciar"))
+        let sinInicio = RA.disponibilidad(politica: .permitir, conexiones: 3, excluidas: 0, inicio: .inactivo)
+        precondition(sinInicio.nivel == .sinIntervencion && sinInicio.detalle.contains("mientras Nuvex esté abierta"),
+                     "sin abrir al iniciar sesión, no se promete disponibilidad sin presencia")
+        precondition(RA.pendiente(comando: .instalado, asistentes: [claude, sinPreparar]) == "Falta preparar Codex.")
+        precondition(RA.pendiente(comando: .instalado, asistentes: [ajeno]) == "Codex tiene una configuración que Nuvex no modifica.",
                      "una configuración ajena no se presenta como algo que Configurar resuelve")
-        precondition(RA.pendiente(comando: .instalado, inicio: .activo, asistentes: [ausente, codex]) == nil,
+        precondition(RA.pendiente(comando: .instalado, asistentes: [ausente, codex]) == nil,
                      "un asistente que no está en la Mac no impide que esté lista")
         // Los asistentes llegan en el orden de `destinos`: Claude Code y Codex.
         let claudeSinPreparar = RA.Asistente(nombre: "Claude Code", detectado: true, preparado: false, ajeno: false)
-        precondition(RA.pendiente(comando: .instalado, inicio: .activo, asistentes: [claudeSinPreparar, sinPreparar]) == "Falta preparar Claude Code.",
+        precondition(RA.pendiente(comando: .instalado, asistentes: [claudeSinPreparar, sinPreparar]) == "Falta preparar Claude Code.",
                      "con dos pendientes se nombra el primero de `destinos`")
         precondition(RA.lista(asistentes: [claude, codex]) == "Codex y Claude Code pueden usar el comando oficial.",
                      "el texto aprobado nombra primero a Codex")
@@ -243,6 +257,223 @@ struct InterfazChecks {
                      "no se nombra un asistente que no está instalado")
         precondition(RA.lista(asistentes: [ausente]) == "El comando nuvex está listo. No se detectó ningún asistente.")
 
+        comprobarEstadoEfectivo()
+        comprobarIdentidadCredencial()
+        comprobarAltaPorCampo()
+        comprobarReaperturaYBusqueda()
         print("Interfaz: comprobaciones superadas")
+    }
+
+    /// Consulta fallida, prioridad del estado efectivo, acción única y
+    /// compatibilidad del control remoto con clientes del protocolo 2.
+    static func comprobarEstadoEfectivo() {
+        typealias C = ConsultaEstadoMotor
+        let valida = #"[{"id":"a","name":"A","connected":true,"pid":7,"ip":"","iface":"","networks":[],"enabled":true,"configured":true,"helperReady":true}]"#
+        guard case .success(let lista) = C.interpretar(codigo: 0, salida: valida, error: "") else {
+            preconditionFailure("una lista válida debe interpretarse")
+        }
+        precondition(lista.first?.connected == true)
+        guard case .success(let vacia) = C.interpretar(codigo: 0, salida: "[]", error: "") else {
+            preconditionFailure("una lista vacía es un resultado válido")
+        }
+        precondition(vacia.isEmpty)
+        func fallo(_ r: Result<[VPNStatus], C.Fallo>) -> C.Fallo? {
+            if case .failure(let f) = r { return f } else { return nil }
+        }
+        precondition(fallo(C.interpretar(codigo: 4, salida: "", error: "NUVEX_STATUS_UNAVAILABLE\nnuvex: x")) ==
+                     .ayudanteNoResponde, "el marcador del ayudante tiene su propio motivo")
+        // Aunque una versión defectuosa devolviera una lista, el marcador manda.
+        precondition(fallo(C.interpretar(codigo: 0, salida: valida, error: "NUVEX_STATUS_UNAVAILABLE")) == .ayudanteNoResponde)
+        if case .failure(.respuestaNoValida(let detalle)) = C.interpretar(codigo: 1, salida: "", error: "nuvex: no se pudo leer la configuración\n") {
+            precondition(detalle == "no se pudo leer la configuración")
+        } else { preconditionFailure("un código distinto de cero no es una lista válida") }
+        if case .success = C.interpretar(codigo: 0, salida: "no json", error: "") {
+            preconditionFailure("una salida ilegible no cuenta como «sin túneles»")
+        }
+
+        typealias E = EstadoEfectivo
+        let inicio = Date(timeIntervalSince1970: 1_000)
+        func entrada(_ estado: EstadoUI = .desconectada) -> E.Entrada {
+            E.Entrada(estado: estado, configurada: true, ayudanteListo: true, contrasena: .saved)
+        }
+        var e = entrada(.conectada)
+        e.consulta = .consultaFallida
+        precondition(E.calcular(e) == .sinComprobar(.consultaFallida),
+                     "una VPN que figuraba conectada no se declara conectada sin consulta válida")
+        precondition(E.calcular(e).accion == .comprobar)
+        e.consulta = .ayudanteNoResponde
+        precondition(E.calcular(e).accion == .prepararAyudante, "un ayudante que no responde lleva a prepararlo")
+        var enCurso = entrada(.conectando)
+        enCurso.consulta = .consultaFallida
+        enCurso.conectandoDesde = inicio
+        precondition(E.calcular(enCurso) == .conectando(desde: inicio) && E.calcular(enCurso).accion == .cancelar,
+                     "un intento en curso sigue siendo cancelable aunque falle la consulta")
+        enCurso.esperandoCodigo = true
+        precondition(E.calcular(enCurso).accion == .introducirCodigo, "el código pendiente tiene prioridad")
+        enCurso.desconectando = true
+        precondition(E.calcular(enCurso) == .desconectando && E.calcular(enCurso).accion == .ninguna)
+        var recuperando = entrada()
+        recuperando.recuperando = true
+        recuperando.caida = inicio
+        precondition(E.calcular(recuperando) == .recuperando && E.calcular(recuperando).accion == .cancelar)
+        var caida = entrada()
+        caida.caida = inicio
+        precondition(E.calcular(caida) == .caida(inicio) && E.calcular(caida).accion == .reconectar)
+        let fallo = Fallo.interpretar("Could not authenticate to gateway")
+        var conError = entrada(.error(fallo))
+        conError.caida = inicio
+        precondition(E.calcular(conError) == .error(fallo) && E.calcular(conError).accion == .ajustes("Cambiar…"))
+        var sinClave = entrada()
+        sinClave.contrasena = .missing
+        precondition(E.calcular(sinClave) == .faltaContrasena && E.calcular(sinClave).accion == .ajustes("Añadir…"))
+        var otroDestino = entrada()
+        otroDestino.credencialVigente = false
+        precondition(E.calcular(otroDestino) == .credencialDeOtroDestino,
+                     "una contraseña de otro servidor no se ofrece para conectar")
+        var sinAyudante = entrada()
+        sinAyudante.ayudanteListo = false
+        precondition(E.calcular(sinAyudante) == .desconectada(requiereAyudante: true)
+                     && E.calcular(sinAyudante).accion == .conectar)
+        var conectada = entrada(.conectada)
+        conectada.inicioTunel = inicio
+        precondition(E.calcular(conectada).descripcion(ahora: inicio.addingTimeInterval(72 * 60)) == "Conectada · 1 h 12 min")
+        precondition(E.conectando(desde: inicio).descripcion(ahora: inicio.addingTimeInterval(75)) == "Conectando… 1:15")
+
+        // Protocolo 2: solo valores que los clientes anteriores ya conocen.
+        let conocidos: Set<String> = ["conectada", "desconectada", "conectando", "esperando_codigo", "error", "caida"]
+        let todos: [E] = [.desconectando, .esperandoCodigo(desde: nil), .conectando(desde: nil), .recuperando,
+                          .sinComprobar(.consultaFallida), .sinComprobar(.ayudanteNoResponde), .conectada(desde: nil),
+                          .caida(inicio), .error(fallo), .faltaConfigurar, .faltaContrasena, .credencialDeOtroDestino,
+                          .desconectada(requiereAyudante: false)]
+        for estado in todos { precondition(conocidos.contains(estado.estadoRemoto.estado)) }
+        precondition(E.sinComprobar(.consultaFallida).estadoRemoto == ("error", "Estado sin comprobar"))
+        precondition(E.conectada(desde: nil).estadoRemoto.estado == "conectada")
+
+        // El CLI no responde «ya estaba…» con un estado sin confirmar.
+        typealias D = DecisionRemota
+        precondition(D.conectar(confirmado: false, conectada: true) == .estadoNoConfirmado)
+        precondition(D.conectar(confirmado: true, conectada: true) == .yaConectada)
+        precondition(D.conectar(confirmado: true, conectada: false) == .iniciar)
+        precondition(D.desconectar(confirmado: false, conectada: false, enCurso: false) == .detener,
+                     "un túnel que figuraba detenido se detiene igualmente y se confirma después")
+        precondition(D.desconectar(confirmado: true, conectada: false, enCurso: false) == .yaDesconectada)
+        precondition(D.desconectar(confirmado: true, conectada: false, enCurso: true) == .detener)
+
+        // Anuncios: solo cambios de categoría, no cada sondeo ni cada segundo.
+        precondition(E.anuncio(de: .conectando(desde: inicio), a: .esperandoCodigo(desde: inicio), nombre: "A") != nil)
+        precondition(E.anuncio(de: .conectando(desde: inicio), a: .conectando(desde: inicio.addingTimeInterval(1)), nombre: "A") == nil)
+        precondition(E.anuncio(de: .sinComprobar(.consultaFallida), a: .sinComprobar(.consultaFallida), nombre: "A") == nil,
+                     "una consulta fallida repetida no se anuncia de nuevo")
+        precondition(E.anuncio(de: .conectando(desde: inicio), a: .conectada(desde: nil), nombre: "A") == "A conectada")
+        precondition(E.anuncio(de: .desconectada(requiereAyudante: false), a: .conectada(desde: nil), nombre: "A") == nil,
+                     "una VPN conectada fuera del intento no se anuncia como logro")
+    }
+
+    /// Avisos por campo del alta y contraseña ligada a su destino.
+    static func comprobarAltaPorCampo() {
+        var perfil = VPNProfile.nuevo()
+        perfil.server = "vpn empresa"
+        // En el alta el nombre es opcional: el aviso va al servidor, no al nombre.
+        let errores = Validacion.errores(perfil.conNombreSugerido, nombreOpcional: true)
+        precondition(errores[.servidor]?.contains("vpn.empresa.com") == true, "servidor mal escrito")
+        precondition(errores[.usuario] != nil && errores[.nombre] == nil && errores[.opciones] == nil)
+        precondition(Validacion.errores(perfil)[.nombre] != nil, "en la edición el nombre es obligatorio")
+        perfil.server = "vpn.example"; perfil.username = "persona"
+        precondition(Validacion.errores(perfil.conNombreSugerido, nombreOpcional: true).isEmpty)
+        perfil.name = "Oficina"; perfil.trust = "sha256:corta"
+        precondition(Validacion.errores(perfil)[.opciones]?.contains("SHA-256") == true)
+
+        // La contraseña guardada solo se ofrece para el mismo servidor y usuario.
+        var anterior = VPNProfile.nuevo()
+        anterior.name = "Oficina"; anterior.server = "vpn.example"; anterior.username = "persona"
+        var nuevo = anterior
+        nuevo.server = "https://VPN.example:443/"
+        precondition(VinculoCredencial.motivoContrasenaNueva(anterior: anterior, nuevo: nuevo, vinculo: nil,
+                                                              contrasenaGuardada: true) == nil, "representación equivalente")
+        nuevo.server = "otra.example"
+        precondition(VinculoCredencial.motivoContrasenaNueva(anterior: anterior, nuevo: nuevo, vinculo: nil,
+                                                              contrasenaGuardada: true)?.contains("servidor") == true)
+        nuevo = anterior; nuevo.username = "otra"
+        precondition(VinculoCredencial.motivoContrasenaNueva(anterior: anterior, nuevo: nuevo, vinculo: nil,
+                                                              contrasenaGuardada: true)?.contains("usuario") == true)
+        precondition(VinculoCredencial.motivoContrasenaNueva(anterior: anterior, nuevo: nuevo, vinculo: nil,
+                                                              contrasenaGuardada: false) == nil, "sin contraseña previa")
+        // Perfil sin cambios, pero la contraseña se guardó para otro servidor.
+        var otro = anterior; otro.server = "antigua.example"
+        precondition(VinculoCredencial.motivoContrasenaNueva(anterior: anterior, nuevo: anterior,
+            vinculo: IdentidadCredencial(otro), contrasenaGuardada: true)?.contains("servidor") == true)
+    }
+
+    /// Criterio de reapertura y búsqueda con atajos estables.
+    static func comprobarReaperturaYBusqueda() {
+        func perfil(_ nombre: String, activo: Bool = true) -> VPNProfile {
+            var p = VPNProfile.nuevo(); p.name = nombre; p.server = nombre.lowercased() + ".example"
+            p.username = "persona"; p.enabled = activo; return p
+        }
+        let a = perfil("Oficina"), b = perfil("Escuela"), c = perfil("Cliente"), oculta = perfil("Oculta", activo: false)
+        let todos = [oculta, a, b, c]
+        let ahora = Date()
+        precondition(ReaperturaNuvex.conexion(perfiles: todos, efectivos: [
+            a.id: .conectada(desde: ahora), b.id: .conectando(desde: ahora), c.id: .caida(ahora),
+            oculta.id: .error(Fallo.interpretar("Operation timed out"))]) == c.id, "caída antes que en curso y conectada")
+        precondition(ReaperturaNuvex.conexion(perfiles: todos, efectivos: [
+            a.id: .conectada(desde: ahora), b.id: .conectando(desde: ahora)]) == b.id)
+        precondition(ReaperturaNuvex.conexion(perfiles: todos, efectivos: [
+            a.id: .desconectada(requiereAyudante: false), b.id: .conectada(desde: nil)]) == b.id)
+        precondition(ReaperturaNuvex.conexion(perfiles: todos, efectivos: [
+            b.id: .credencialDeOtroDestino]) == b.id)
+        precondition(ReaperturaNuvex.conexion(perfiles: todos, efectivos: [:]) == a.id)
+        precondition(ReaperturaNuvex.conexion(perfiles: [oculta], efectivos: [:]) == nil, "sin visibles → General")
+
+        func vpn(_ p: VPNProfile) -> VPNStatus {
+            VPNStatus(id: p.id, name: p.name, connected: false, pid: 0, ip: "", iface: "", networks: [],
+                      enabled: true, configured: true, helperReady: true)
+        }
+        let lista = [a, b, c].map(vpn)
+        let servidores = Dictionary(uniqueKeysWithValues: [a, b, c].map { ($0.id, $0.server) })
+        precondition(BusquedaConexiones.filtrar(lista, texto: "").map(\.atajo) == [1, 2, 3])
+        let filtrada = BusquedaConexiones.filtrar(lista, servidores: servidores, texto: " ESCUÉLA ")
+        precondition(filtrada.map(\.vpn.id) == [b.id] && filtrada.first?.atajo == 2, "el atajo no cambia al filtrar")
+        precondition(BusquedaConexiones.filtrar(lista, servidores: servidores, texto: "cliente.example").map(\.atajo) == [3])
+        precondition(BusquedaConexiones.filtrar(lista, servidores: servidores, texto: "nada").isEmpty)
+    }
+
+    /// Representaciones equivalentes del servidor y cambios de destino.
+    static func comprobarIdentidadCredencial() {
+        typealias I = IdentidadCredencial
+        for variante in ["vpn.Empresa.com", "https://vpn.empresa.com/", "vpn.empresa.com:443", " VPN.EMPRESA.COM:0443 ",
+                         "https://vpn.empresa.com:443//", "vpn.empresa.com."] {
+            precondition(I.servidorCanonico(variante) == "vpn.empresa.com:443", variante)
+        }
+        precondition(I.servidorCanonico("vpn.empresa.com:10443") == "vpn.empresa.com:10443")
+        precondition(I.servidorCanonico("[2001:DB8::1]") == "[2001:db8::1]:443")
+        precondition(I.servidorCanonico("[2001:db8::1]:8443") == "[2001:db8::1]:8443")
+        precondition(I(servidor: "vpn.empresa.com", usuario: " ana ") == I(servidor: "https://VPN.empresa.com:443/", usuario: "ana"))
+        precondition(I(servidor: "vpn.empresa.com", usuario: "ana") != I(servidor: "vpn.empresa.com:10443", usuario: "ana"))
+        precondition(I(servidor: "vpn.empresa.com", usuario: "ana") != I(servidor: "otra.empresa.com", usuario: "ana"))
+
+        func perfil(_ servidor: String, _ usuario: String = "ana", nombre: String = "Oficina") -> VPNProfile {
+            VPNProfile(id: "oficina", name: nombre, server: servidor, username: usuario, trust: "system", realm: "",
+                       manageRoutes: true, manageDNS: true, enabled: true)
+        }
+        typealias V = VinculoCredencial
+        let antes = perfil("vpn.empresa.com")
+        precondition(V.decidir(anterior: antes, nuevo: perfil("https://vpn.empresa.com:443/", nombre: "Otra"),
+                               vinculo: nil, contrasenaGuardada: true) == .conservar,
+                     "cambiar el nombre o la forma de escribir el servidor conserva la contraseña")
+        precondition(V.decidir(anterior: antes, nuevo: perfil("vpn.otra.com"), vinculo: nil, contrasenaGuardada: true)
+                     == .requiereContrasenaNueva)
+        precondition(V.decidir(anterior: antes, nuevo: perfil("vpn.empresa.com:10443"), vinculo: nil, contrasenaGuardada: true)
+                     == .requiereContrasenaNueva, "otro puerto es otro destino")
+        precondition(V.decidir(anterior: antes, nuevo: perfil("vpn.otra.com"), vinculo: nil, contrasenaGuardada: false)
+                     == .sinContrasenaPrevia)
+        // El vínculo guardado manda sobre el perfil anterior: si un guardado
+        // parcial dejó el perfil nuevo con la contraseña vieja, no se reutiliza.
+        let vinculoViejo = I(antes)
+        precondition(!V.vigente(perfil: perfil("vpn.otra.com"), vinculo: vinculoViejo))
+        precondition(V.vigente(perfil: perfil("VPN.empresa.com:443"), vinculo: vinculoViejo))
+        precondition(V.vigente(perfil: perfil("vpn.otra.com"), vinculo: nil), "sin vínculo (versión anterior) se conserva el uso")
+        precondition(V.decidir(anterior: perfil("vpn.otra.com"), nuevo: perfil("vpn.otra.com", nombre: "X"),
+                               vinculo: vinculoViejo, contrasenaGuardada: true) == .requiereContrasenaNueva)
     }
 }

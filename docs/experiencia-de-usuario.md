@@ -3,6 +3,211 @@
 La [auditoría Calm Security](calm-security.md) documenta la exploración anterior
 del panel, la verificación y Ajustes.
 
+## Mejora integral de estado, alta y automatización — noviembre de 2026
+
+Trabajo local en cuatro fases, cada una integrada, probada y revisada por un
+segundo agente antes de la siguiente. No se instaló, publicó ni distribuyó una
+versión, no se cambió ninguna VPN real y no se tocaron cuentas ni contraseñas
+de la persona.
+
+### Cambios por fase
+
+| Fase | Tarea de la persona | Cambio |
+| --- | --- | --- |
+| 1. Estado y credenciales | Saber si está conectada y no enviar su contraseña a otro servidor | `nuvexctl list` distingue consulta fallida (código 4), lista vacía válida y primer uso. Una sola interpretación del estado (`EstadoEfectivo`) para panel, Ajustes y Terminal; las respuestas antiguas o vencidas se presentan como «estado sin comprobar» (`estado_no_confirmado` en el protocolo 2, sin valores nuevos). Cada contraseña queda vinculada a servidor canónico y usuario (`credenciales.json`, sin secretos); si cambia el destino se pide antes de aplicar y, si falla la escritura, se conserva el acceso anterior. La recuperación optativa hace un intento y reconcilia el estado tras reanudar |
+| 2. Alta, barra de menús y Ajustes | Añadir una conexión y entender qué falla | Un solo formulario de alta desde el panel, ⌘N y Ajustes, con el error junto a cada campo y foco en el primero. El panel antepone los avisos que bloquean (código, ayudante, consulta) y relega los informativos; una acción por fila; búsqueda con más de ocho conexiones conservando los atajos. Permisos agrupados por tarea: Conectar, Recibir códigos, Terminal y asistentes. Reapertura según el criterio documentado en `ReaperturaNuvex` |
+| 3. Gmail, códigos y Automatización | Recibir el código del intento correcto y preparar asistentes en una acción | La lectura se liga al intento. Si el código puede ser de otro intento o de otra conexión del mismo remitente, no se rellena ni se envía: se explica y la entrada manual sigue disponible. Se mantienen límites, backoff y papelera. Automatización prepara cada componente por separado, muestra el resultado de cada uno y «Reintentar lo pendiente» aplica solo lo pendiente y sus requisitos, sin restaurar accesos revocados después |
+| 4. Importación, diagnóstico y actualización | Traer conexiones compartidas y pedir ayuda sin exponer datos | Vista previa por perfil: qué se aplica, qué pasa con la contraseña y qué queda pendiente, con «Añadir contraseña…» o «Abrir conexión» al terminar. La exportación compartida no lleva secretos, y la que incluye contraseñas omite las que no constan de su servidor y usuario. «Importación completa» solo si cada conexión puede conectar ya. Diagnóstico agrupado por áreas (red, conexiones, contraseñas, automatización, app) y redactado en nombres, detalles y conexiones: correos, direcciones IP, tokens largos y carpetas de usuario. Sparkle explica cuándo se instala y que un fallo de descarga o verificación no instala nada |
+
+### Métricas antes y después
+
+| Medida | Antes | Después |
+| --- | --- | --- |
+| Campos obligatorios para una conexión | 3 (servidor, usuario, contraseña) | 3, sin cambio |
+| Acciones para conectar una conexión nueva desde Ajustes | 2 (guardar y después conectar) | 1 (Conectar, en el mismo formulario del primer uso) |
+| Errores de alta visibles a la vez | Uno global en la barra inferior | Cada uno junto a su campo, y el recuento si hay más de uno |
+| Ayudante que no responde | Comprobar en cada fila y averiguar la causa | Un aviso prioritario con una acción: Preparar… |
+| Código de correo ambiguo | Podía rellenarse el código de otro intento | Ninguno enviado; entrada manual inmediata con el motivo |
+| Importación que cambia servidor o usuario | La contraseña anterior podía reutilizarse para el nuevo destino | Se aplica sin la contraseña y queda pendiente; un clic en «Añadir contraseña…» |
+| Automatización con un componente fallido | Repetir la configuración completa | «Reintentar lo pendiente», sin tocar lo ya listo ni lo revocado |
+
+### Verificación
+
+- Pruebas automáticas: todas las suites de `tests/*.sh` y 45 pruebas de Python.
+  Regresiones nuevas para el estado no confirmado, el plan y el registro de
+  credenciales (migración, huérfanas, registro dañado), la alta por campo, la
+  reapertura y la búsqueda, la atribución de códigos, la redacción, la
+  preparación por componente y el reintento acotado, y la vista previa de
+  importación. `bash tests/test_interaccion.sh` comprobó eventos locales en
+  ventanas de muestra.
+- Inspección de renderizados: `bash Nuvex/scripts/capturas.sh` antes y
+  después (95 y 99 vistas, en claro y oscuro, tamaños mínimo y amplio). Se
+  añadieron la alta con errores por campo y el código ambiguo.
+- Revisión: tras cada fase, un segundo agente hizo una revisión adversaria en
+  solo lectura. Se contrastaron y corrigieron sus hallazgos, entre ellos
+  carreras entre la comprobación de ambigüedad y la reserva del correo, filtros
+  de Gmail que se solapaban por asunto, un reintento que podía restaurar un
+  acceso revocado, una exportación que podía trasladar una contraseña a otro
+  destino y textos de Sparkle que prometían una reversión no comprobada.
+
+### Límites y validación pendiente
+
+- VoiceOver, el foco con teclado en las ventanas reales, los diálogos de macOS
+  y una conexión VPN real requieren una prueba manual.
+- `nuvexctl connect` usado directamente, sin la app, no consulta los vínculos de
+  contraseña.
+- La redacción es conservadora: una versión con cuatro números (1.2.3.4) se
+  muestra como dirección IP y una huella SHA-256 como dato oculto.
+- La atribución de códigos agrupa por remitente: dos conexiones del mismo
+  remitente que esperan a la vez reciben ambas la entrada manual.
+
+### Segunda ronda: coherencia, estado y reparación del ayudante
+
+Una revisión integral detectó seis problemas. Cada uno se confirmó en el código
+antes de corregirlo.
+
+| Hallazgo | Corrección | Evidencia |
+| --- | --- | --- |
+| 1. Exportación con contraseñas | La contraseña exportada y la identidad de su perfil se leen de una misma instantánea. Si un guardado está en curso o algo cambia durante la lectura, no se escribe ningún archivo, se conserva la selección y el botón pasa a «Reintentar». Se mantienen la confirmación única, el cifrado y la exportación sin contraseñas | Lector falso que se detiene a mitad de la lectura, junto con el caso normal (`test_configuracion.sh`) |
+| 2. Consultas de estado antiguas | Cada consulta lleva su revisión y su generación de red. Un cambio de red o una reanudación invalidan las anteriores y muestran «Comprobando el estado…» hasta que llega una respuesta vigente. Una respuesta antigua no cambia filas, avisos, caídas, confirmación del túnel ni uso del correo, y tampoco responde a Terminal. Los disparadores duplicados se agrupan en una consulta. Cancelar e Introducir código siguen disponibles | `--verificar-interfaz`: respuesta retrasada, cambio de red o reanudación, consulta posterior en ambos órdenes, consulta nueva fallida y recuperación ya cancelada |
+| 3. Reparación del ayudante | `install-helper` establece primero el estado. Si la consulta de túneles responde, se reinstala o, con túneles activos, solo se repara la autorización. Si falla y los componentes están al día, también se repara solo la autorización. Si no se puede comprobar y hay un motor activo o indeterminado, se detiene y lo explica sin reemplazar motor, bibliotecas ni configuración protegida | Ocho casos con sustitutos y rutas temporales (`--dry-run`, sin el instalador real): ayudante ausente, consulta fallida, lista vacía válida y túnel activo |
+| 4. Vínculo pendiente | Si falla la escritura final de `credenciales.json`, el resultado del guardado lo indica, la memoria y el disco aplican la misma política y el vínculo se completa al recargar o guardar, sin volver a pedir la contraseña mientras siga en el Llavero | Por separado: fallo de preparación, fallo de la escritura final y recarga posterior |
+| 5. Automatización | La cabecera muestra el permiso efectivo (bloqueada, con confirmación o sin intervención) y cuántas conexiones están excluidas. «Abrir Nuvex al iniciar sesión» es una opción independiente y cada asistente se puede preparar por separado. Se conservan «Reintentar lo pendiente», las revocaciones y la configuración ajena | Política bloqueada, confirmación, conexiones excluidas, inicio desactivado y reintento tras revocar |
+| 6. Gmail por conexión | Desde la conexión o el panel de código se abre Cuenta de Google con «Volver a «X»». Al autorizar vuelve con la lectura activada; al cancelar o resolver el error, vuelve sin cambios. FortiToken sigue siendo la opción sencilla y el remitente y el formato quedan en «Personalizar remitente y formato…». Una edición no válida no se guarda. La prueba usa la configuración guardada de esa conexión | OAuth simulado y validación de campos (`test_correo.sh`) |
+
+En la misma ronda también se corrigió lo siguiente:
+
+- La alta desde «+» ya no da por cumplido el formulario con una conexión
+  anterior.
+- La lectura de Gmail considera las solicitudes abiertas de otras conexiones.
+- Terminal no informa «desconectando» como conectada.
+- `ControlRemoto` tiene ahora una prueba con motor y reloj controlables:
+  consulta vencida, respuesta antigua, estado conectado previo y confirmación
+  válida posterior.
+- La prueba Python del estado JSON usa una ruta temporal, con un caso aparte
+  para un ayudante instalado que no responde.
+
+Una revisión adversaria posterior encontró siete puntos y se corrigieron seis:
+
+- `engine_processes` ya no usa una tubería. Con `pipefail`, una lista de
+  procesos larga podía leerse como «sin motor». La regresión con 6000
+  procesos falla con la versión anterior.
+- Una contraseña nueva que no se pudo confirmar en el Llavero queda con su
+  vínculo desconocido y no recupera el destino anterior.
+- Terminal no da por vigente una respuesta si la red cambió antes de
+  consumirla. Se espera a la consulta nueva y, si no llega, el estado queda sin
+  confirmar.
+- Si al volver de Google no se puede activar la lectura, Nuvex sigue en la
+  cuenta con el motivo y «Reintentar».
+- Cancelar en Google vuelve a la conexión en lugar de presentarse como un
+  problema.
+- La cabecera de Automatización solo cuenta las conexiones activadas, como
+  Terminal.
+
+No se cambió un punto: las consultas que siguen a detener o cancelar. Esas
+consultas confirman una detención pedida por la persona, y un cambio de red no
+reactiva un túnel detenido, porque la recuperación solo actúa sobre caídas
+observadas.
+
+Verificación de esta ronda:
+
+- Pruebas automáticas: compilación, las 47 pruebas de Python, las suites de
+  `tests/*.sh`, `bash tests/test_interaccion.sh` y `git diff --check`.
+- Inspección de renderizados: 103 vistas en claro y oscuro, comparadas con las
+  anteriores. Se añadieron la cabecera de Automatización con su permiso, el
+  editor con remitente personalizado y Cuenta de Google abierta desde una
+  conexión.
+- Sin validación real: no se probaron VoiceOver, el foco en las ventanas
+  reales, los diálogos de macOS, una autorización real en Google ni una
+  reparación del ayudante sobre la instalación de la persona.
+
+### Tercera ronda: intentos en curso, éxito remoto y regreso de Google
+
+Una revisión independiente dejó tres casos abiertos. Se confirmaron en el
+código vigente y se corrigieron.
+
+| Caso | Corrección | Evidencia |
+| --- | --- | --- |
+| Reparar el ayudante con una VPN arrancando | `list-status` solo cuenta túneles establecidos, así que una lista vacía ya no basta. La instalación completa exige también que no haya ningún `openfortivpn` en marcha. Con un intento en curso solo se repara el ayudante si los componentes están al día; si no, se detiene y explica cómo continuar. Ya con la autorización de macOS, el instalador aparta las reglas de sudo de Nuvex de todas las cuentas, porque el motor es compartido. Después comprueba de nuevo el motor y cualquier arranque de un ayudante, y repone las reglas si hay algo en marcha o no se puede comprobar. Root avisa a `nuvexctl` mediante el error de la autorización, sin escribir en la carpeta temporal de la cuenta | `tests/test_nuvexconfig.py` con rutas y procesos ficticios: lista vacía con motor arrancando, ausencia confirmada, procesos ilegibles y un intento que empieza entre la comprobación inicial y el reemplazo. La comprobación privilegiada se ejecuta con un `sudoers.d` de dos cuentas y un `ps` temporales, e incluye el arranque de otra cuenta; nunca corre el instalador real |
+| `nuvex conectar` con un estado invalidado | La espera de `conectar` solo informa éxito y solo avisa con una observación vigente: sin fallo de consulta y sin un cambio de red o reanudación pendiente. Al vencer, distingue un intento que sigue en curso (`tiempo_agotado`) de un túnel que quedó sin confirmar (`estado_no_confirmado`). Conserva el plazo, la cancelación y la entrada del código, y no añade valores al protocolo 2 | `--verificar-interfaz` con motor y reloj controlados: éxito normal, cambio de red antes de responder con consulta nueva válida, fallida o pendiente. Con la condición anterior, la prueba falla |
+| Regreso de Google a otra VPN | Cada inicio de sesión tiene su intento. `CuentaGoogle` publica cómo terminó (autorizado, cancelado o fallido) y `OrigenGmail` solo atiende al intento lanzado desde su recorrido. Abrir la configuración desde otra conexión, volver sin activar o eliminar la conexión deja sin efecto el resultado tardío. Solo se activa la lectura en una conexión que sigue guardada. El consentimiento de Google se conserva aparte | OAuth simulado con la redirección local real de Nuvex y Llavero y tokens ficticios: éxito normal, A → B durante la espera, eliminación de A, cancelación en Google y en Nuvex, abandono del recorrido y reintento cuando no se puede guardar. Si no se desvincula el intento al cambiar de conexión, la prueba falla |
+
+Verificación de esta ronda:
+
+- Pruebas automáticas: compilación de depuración, las 49 pruebas de Python,
+  las suites de `tests/*.sh`, `bash tests/test_interaccion.sh` y
+  `git diff --check`.
+- Inspección de renderizados: Cuenta de Google abierta desde una conexión, en
+  claro y oscuro. No cambió ninguna otra pantalla.
+- Revisión adversaria: la de esta ronda encontró dos puntos en la comprobación
+  privilegiada, y ambos se corrigieron: los arranques de otras cuentas y el aviso de root a través
+  de la carpeta temporal. No encontró fallos en `conectar` ni en el regreso de
+  Google.
+- Validación simulada, no real: no se reparó el ayudante instalado, no se
+  conectó una VPN real ni se autorizó una cuenta de Google real.
+
+### Cierre de la reparación concurrente y la caída en Terminal
+
+- La instalación completa y la reparación limitada comparten un bloqueo de
+  la Mac, adquirido después de la autorización de macOS. Si otra operación
+  está en curso, Nuvex pide esperar. La instalación completa sigue comprobando
+  los arranques, incluidos los ayudantes anteriores. Solo aparta reglas con
+  el formato y permisos que instala Nuvex. Las reglas apartadas y la marca
+  de instalación pendiente sobreviven a una interrupción abrupta. Al volver
+  a preparar el ayudante, Nuvex completa o verifica los componentes antes de
+  restaurar esas reglas, incluso si el ayudante de la cuenta actual ya responde.
+- Cuando dos consultas vigentes confirman una caída y el intento terminó,
+  `nuvex conectar` devuelve `caida` con motivo `desconectada`, sin esperar a
+  que venza el plazo ni avisar de éxito. Si el intento sigue en curso al vencer,
+  conserva la indicación de espera. Si terminó sin un resultado concluyente,
+  devuelve `estado_no_confirmado`. El protocolo 2 conserva sus valores.
+- Las regresiones del instalador usan dos cuentas ficticias y archivos
+  temporales. Comprueban exclusión mutua, interrupción, recuperación de la
+  otra cuenta y conservación de una regla ajena. La prueba de Terminal usa
+  motor y reloj simulados. Pasaron las 51 pruebas de Python, `test_control.sh`,
+  `test_interaccion.sh`, la compilación de depuración y `git diff --check`.
+  La instalación real y macOS 14 siguen pendientes de comprobación en equipo
+  de prueba.
+- Si una preparación anterior quedó a medias y hay una VPN de Nuvex en
+  marcha, sus reglas siguen apartadas y no se puede desconectar desde Nuvex.
+  El instalador lo distingue y Nuvex pide reiniciar la Mac en lugar de
+  «termina o cancela ese intento».
+- La regla de sudo de cada cuenta se llama ahora `nuvex-<uid>`. sudo ignora
+  los archivos de `sudoers.d` con un punto, así que una cuenta como
+  `juan.perez` nunca quedaba autorizada con `nuvex-<cuenta>`. Al preparar el
+  ayudante se sustituye la regla anterior de la cuenta. Las de otras cuentas
+  conservan su nombre, salvo las que llevan un punto, que vuelven con el
+  nombre por uid. Solo cuentan como reglas de Nuvex las que autorizan el
+  ayudante del mismo uid o de la misma cuenta que indica su nombre.
+- Evidencia: pruebas con `write_rule` real, un `sudoers.d` temporal con
+  cuentas con y sin punto, una regla falsificada que se conserva y una
+  instalación pendiente con el motor en uso. `visudo -c` valida la regla sin
+  privilegios. Pasaron las 53 pruebas de Python, las suites de `tests/*.sh`,
+  `test_interaccion.sh` y `git diff --check`.
+- Antes de publicar una regla nueva o recuperada, el instalador comprueba
+  con macOS que la cuenta corresponda al UID del ayudante. Solo se archivan
+  las reglas apartadas cuya identidad macOS contradice: la cuenta tiene otro
+  UID o el UID pertenece a otra cuenta. Si la consulta falla (`id` no
+  distingue una cuenta eliminada de un directorio de red sin respuesta), la
+  regla queda inactiva en espera con un nombre único (`.nuvex.espera.*`), que
+  no sustituye a otra regla en espera ni cuenta como instalación a medias. Se
+  vuelve a comprobar en cada preparación y, una vez confirmada, se repone con
+  el nombre por UID; si macOS contradice su identidad, se archiva. Una regla
+  vigente y verificada para ese UID
+  sustituye a la apartada. Se reponen las reglas verificadas de otras cuentas
+  y el aviso distingue las reglas archivadas de las que esperan confirmación.
+  El instalador emite esos avisos también por la salida de errores, que es lo
+  único que macOS entrega si falla, y Nuvex los añade al error de la
+  preparación. Una cuenta cuya regla quedó archivada o en espera ve al abrir
+  Nuvex que el ayudante no responde y la acción «Preparar…», que repone solo
+  su regla.
+- La comprobación inicial y la privilegiada comparten el mensaje cuando
+  una instalación pendiente bloquea la reparación. Con un motor detectado
+  que Nuvex no puede detener, se pide reiniciar antes de preparar de nuevo.
+  Si el estado no se pudo comprobar, se indica esa incertidumbre y se ofrece
+  reintentar primero. Las regresiones usan identidades, procesos y rutas
+  ficticias, sin instalar el ayudante real.
+
 ## Revisión nativa de macOS 27
 
 La primera versión configurable (`21822ce`) ya usaba `MenuBarExtra`, una lista

@@ -60,6 +60,26 @@ struct ControlChecks {
         let peticionAntigua = try Linea.decodificar(Peticion.self,
             de: Data(#"{"version":2,"comando":"estado"}"#.utf8))
         precondition(peticionAntigua.operacion == nil, "clientes de protocolo 2 anteriores siguen siendo válidos")
+
+        // Un estado sin confirmar viaja con valores que un cliente del protocolo 2
+        // ya conoce: motivo `estado_no_confirmado` y la conexión como `error`.
+        let noConfirmado = Mensaje.resultado(.error, vpn: "vpn-2", motivo: .estadoNoConfirmado,
+            titulo: "No se pudo comprobar el estado de «Prepa · Sedes»",
+            conexiones: [ConexionInfo(id: "vpn-2", nombre: "Prepa · Sedes", estado: .error,
+                                      error: "Estado sin comprobar", permitida: true, codigoPorCorreo: true)])
+        let lineaNoConfirmada = try Linea.codificar(noConfirmado)
+        let textoNoConfirmado = String(decoding: lineaNoConfirmada, as: UTF8.self)
+        precondition(textoNoConfirmado.contains(#""motivo":"estado_no_confirmado""#)
+                     && textoNoConfirmado.contains(#""estado":"error""#) && !textoNoConfirmado.contains("conectada"),
+                     "una consulta fallida no informa una VPN como conectada")
+        let decodificadoNoConfirmado = try Linea.decodificar(Mensaje.self, de: lineaNoConfirmada.dropLast())
+        precondition(decodificadoNoConfirmado == noConfirmado)
+        let respuestaAntigua = try Linea.decodificar(Mensaje.self, de: Data(
+            #"{"tipo":"resultado","salida":1,"motivo":"estado_no_confirmado","conexiones":[{"id":"a","nombre":"A","estado":"error","error":"Estado sin comprobar","permitida":true,"codigoPorCorreo":false}]}"#.utf8))
+        precondition(respuestaAntigua.motivo == .estadoNoConfirmado && respuestaAntigua.salida == .error)
+        // Un valor desconocido rompería a esos clientes: por eso no se añade.
+        precondition((try? Linea.decodificar(ConexionInfo.self, de: Data(
+            #"{"id":"a","nombre":"A","estado":"sin_comprobar","permitida":true,"codigoPorCorreo":false}"#.utf8))) == nil)
         precondition(CodigoSalida.paraDiagnostico([
             Comprobacion(nombre: "A", ok: true, detalle: "Bien"),
         ]) == .ok)

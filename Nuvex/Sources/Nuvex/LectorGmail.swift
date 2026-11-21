@@ -15,6 +15,22 @@ enum LectorGmail {
 
     /// Correos ya usados en esta sesión: un código no se usa dos veces.
     @MainActor private static var usados: Set<String> = []
+    /// Esperas en curso por filtro (remitente), para detectar conexiones que
+    /// pueden recibir el mismo correo. `intento` es el inicio del intento.
+    @MainActor private static var esperando: [UUID: (filtro: String, intento: Date)] = [:]
+    /// Intentos recientes por filtro que terminaron sin usar un correo, con su
+    /// fin: su código puede llegar tarde y no debe atribuirse a otro intento.
+    @MainActor private static var finSinCorreo: [String: [Date: Date]] = [:]
+    /// Solicitudes de código abiertas (filtro e inicio del intento), aunque su
+    /// búsqueda en Gmail ya terminara: mientras el panel espera, un correo
+    /// tardío puede ser suyo. La aporta el modelo a partir de `SolicitudCodigo`.
+    @MainActor static var solicitudesAbiertas: () -> [(filtro: String, intento: Date)] = { [] }
+
+    private enum Decision {
+        case reservado(Hallazgo)
+        case ambiguo(AtribucionCodigo.Motivo)
+        case ninguno
+    }
 
     private struct FalloPeticion: Error {
         let problema: ProblemaGmail
@@ -52,6 +68,9 @@ enum LectorGmail {
         /// No se pudo consultar Gmail. Si no es definitivo, es el último
         /// problema que hubo antes de agotarse la espera.
         case problema(ProblemaGmail)
+        /// Hay un código, pero no se puede atribuir a este intento: se
+        /// conserva la entrada manual y no se envía nada.
+        case ambiguo(AtribucionCodigo.Motivo)
     }
 
     /// Espera el correo con el código hasta el límite de la configuración.
@@ -59,6 +78,27 @@ enum LectorGmail {
     /// los definitivos terminan la espera al momento.
     static func esperar(_ config: ConfigCorreo, desde: Date,
                         alCambiar: @escaping @MainActor (ProblemaGmail?) -> Void = { _ in }) async -> Resultado {
+        let filtro = AtribucionCodigo.filtro(remitente: config.remitente)
+        let clave = UUID()
+        await MainActor.run { esperando[clave] = (filtro, desde) }
+        let resultado = await buscarCodigo(config, desde: desde, filtro: filtro, clave: clave, alCambiar: alCambiar)
+        await MainActor.run {
+            esperando[clave] = nil
+            if case .codigo = resultado { return }
+            // Se guarda por intento: reanudar uno no borra el fin de otro, y al
+            // reanudar el mismo intento su propio fin no cuenta como anterior.
+            let ahora = Date()
+            var fines = finSinCorreo[filtro, default: [:]].filter {
+                $0.value > ahora.addingTimeInterval(-AtribucionCodigo.ventanaTardia)
+            }
+            fines[desde] = ahora
+            finSinCorreo[filtro] = fines
+        }
+        return resultado
+    }
+
+    private static func buscarCodigo(_ config: ConfigCorreo, desde: Date, filtro: String, clave: UUID,
+                                     alCambiar: @escaping @MainActor (ProblemaGmail?) -> Void) async -> Resultado {
         let limite = Date().addingTimeInterval(TimeInterval(max(config.espera, 15)))
         let comienzo = Date()
         let operacion = String(UUID().uuidString.prefix(8)).lowercased()
@@ -96,15 +136,35 @@ enum LectorGmail {
                     await alCambiar(nil)
                     Log.escribir("gmail op=\(operacion) estado=recuperado")
                 }
-                for hallazgo in busqueda.hallazgos {
-                    // La selección y la reserva son una sola operación en el
-                    // actor principal: dos VPN simultáneas no pueden consumir
-                    // el mismo correo aunque lo hayan leído a la vez.
-                    let reservado = await MainActor.run {
-                        !Task.isCancelled && CuentaGoogle.shared.idSesion == sesion
-                            && usados.insert(hallazgo.id).inserted
+                // Vigencia, ambigüedad y reserva se deciden en una sola
+                // operación del actor principal: dos VPN simultáneas no pueden
+                // consumir el mismo correo ni cambiar la decisión entre medias,
+                // y una respuesta de una sesión anterior no decide nada.
+                let decision = await MainActor.run { () -> Decision in
+                    guard !Task.isCancelled, CuentaGoogle.shared.idSesion == sesion else { return .ninguno }
+                    let disponibles = busqueda.hallazgos.filter { !usados.contains($0.id) }
+                    let otros = AtribucionCodigo.otrosIntentos(
+                        filtro: filtro, intento: desde,
+                        enBusqueda: esperando.filter { $0.key != clave }.map(\.value),
+                        abiertas: solicitudesAbiertas())
+                    let anterior = finSinCorreo[filtro, default: [:]]
+                        .filter { $0.key != desde }.values.max()
+                    if let motivo = AtribucionCodigo.ambiguedad(
+                        codigos: disponibles.map(\.codigo), otrosIntentosEsperando: otros,
+                        finIntentoAnterior: anterior, desde: desde) {
+                        return .ambiguo(motivo)
                     }
-                    guard reservado else { continue }
+                    guard let hallazgo = disponibles.first else { return .ninguno }
+                    usados.insert(hallazgo.id)
+                    return .reservado(hallazgo)
+                }
+                switch decision {
+                case .ninguno:
+                    break
+                case .ambiguo(let motivo):
+                    Log.escribir("gmail op=\(operacion) estado=codigo_ambiguo motivo=\(motivo.diagnostico)")
+                    return .ambiguo(motivo)
+                case .reservado(let hallazgo):
                     Log.escribir("gmail op=\(operacion) estado=codigo_encontrado segundos=\(Int(Date().timeIntervalSince(comienzo)))")
                     let mensaje = await MainActor.run {
                         Preferencias.shared.soloLectura == nil && Preferencias.shared.ajustes.enviarCorreoPapelera

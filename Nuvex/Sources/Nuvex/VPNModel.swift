@@ -6,9 +6,17 @@ final class VPNModel: ObservableObject {
     @Published var vpns: [VPNStatus] = []
     @Published var profiles: [VPNProfile] = []
     @Published var passwordStatuses: [String: PasswordStatus] = [:]
-    @Published var estados: [String: EstadoUI] = [:]
+    @Published var estados: [String: EstadoUI] = [:] { didSet { programarAnuncios() } }
     @Published var ultimoError: String?
     @Published var errorConsulta: String?
+    /// Motivo de la última consulta fallida; distingue un ayudante que no
+    /// responde (hay que prepararlo) de un fallo transitorio (basta reintentar).
+    @Published var falloConsulta: ConsultaEstadoMotor.Fallo?
+    /// Destino para el que se escribió cada contraseña guardada.
+    @Published private(set) var vinculos: [String: IdentidadCredencial] = [:]
+    /// Consultas de estado terminadas, válidas o fallidas. Permite esperar una
+    /// respuesta nueva en lugar de usar la última conocida.
+    @Published private(set) var consultasTerminadas = 0
     /// VPN que se cayeron sin que el usuario lo pidiera, con la hora del aviso.
     @Published var desconexiones: [String: Date] = [:]
     @Published var mensajeAyudante: String?
@@ -48,14 +56,35 @@ final class VPNModel: ObservableObject {
     #endif
 
     private var timer: Timer?
-    private var refrescando = false
+    /// Guardados de perfiles iniciados en esta sesión: la exportación comprueba
+    /// que ninguno empezó mientras leía el Llavero.
+    private(set) var guardadosIniciados = 0
+    /// Contraseñas guardadas en esta sesión cuyo vínculo no se pudo registrar.
+    /// Hasta registrarlo se tratan como de destino desconocido (igual que en
+    /// disco); se reintenta al cargar o guardar sin volver a pedirlas.
+    private(set) var vinculosPorRegistrar: [String: IdentidadCredencial] = [:]
+    private(set) var refrescando = false
+    /// Tras un cambio de red o despertar, hasta recibir una respuesta válida de
+    /// la generación vigente: el estado anterior no se presenta como actual.
+    @Published private(set) var reconciliando = false
+    private var reconciliacionProgramada = false
+    private var consultasIniciadas = 0
+    /// Número de la última consulta vigente aplicada (válida o fallida).
+    private(set) var consultaAplicada = 0
+    /// Terminal espera una respuesta iniciada después de su petición.
+    var siguienteConsulta: Int { consultasIniciadas &+ 1 }
     /// Descarta una consulta iniciada antes de confirmar una desconexión.
     private var revisionEstado = 0
     /// Si se pidió otra consulta mientras había una en curso, se ejecuta en
     /// cuanto termine. Es importante al confirmar un túnel recién establecido.
     private var refrescoPendiente = false
     private var desconexionSolicitada: Set<String> = []
-    private var faltas: [String: Int] = [:]
+    /// Cambia al despertar o al cambiar la red. Una recuperación solo se programa
+    /// con una consulta válida iniciada después del último cambio.
+    private var generacionRed = 0
+    private var generacionConsultada = 0
+    private var generacionRecuperacion: [String: Int] = [:]
+    private(set) var faltas: [String: Int] = [:]
     private var conexionPendiente: String?
     private var usosCorreo: [String: UsoCorreoGmail] = [:]
     /// Reconexiones pedidas desde el aviso: si fallan, el aviso lo dice.
@@ -63,7 +92,9 @@ final class VPNModel: ObservableObject {
     /// Cuándo empezó cada intento de conexión en curso, para mostrar el avance.
     @Published var inicioConexion: [String: Date] = [:]
     /// Conexiones que esperan el código de verificación.
-    @Published private(set) var esperandoCodigo: Set<String> = []
+    @Published private(set) var esperandoCodigo: Set<String> = [] { didSet { programarAnuncios() } }
+    private var estadosAnunciados: [String: EstadoEfectivo] = [:]
+    private var anunciosProgramados = false
     /// Intentos que la persona canceló (hasta el siguiente intento).
     private(set) var canceladas: Set<String> = []
 
@@ -117,6 +148,13 @@ final class VPNModel: ObservableObject {
         }
         arrancar()
         cargarConfiguracion()
+        LectorGmail.solicitudesAbiertas = {
+            SolicitudCodigo.abiertas.values.compactMap { solicitud in
+                Preferencias.shared.ajustes.correo[solicitud.perfilID].map {
+                    (AtribucionCodigo.filtro(remitente: $0.remitente), solicitud.inicio)
+                }
+            }
+        }
         // El panel del código busca en Gmail si la conexión lo tiene configurado.
         SolicitudCodigo.lector = { perfilID, desde, alCambiar in
             guard let config = Preferencias.shared.ajustes.correo[perfilID] else { return .noConfigurado }
@@ -220,68 +258,117 @@ final class VPNModel: ObservableObject {
         return estado(vpn)
     }
 
+    /// Motivo por el que el estado no está confirmado, o nil si la última
+    /// consulta fue válida.
+    var motivoSinComprobar: EstadoEfectivo.Motivo? {
+        guard errorConsulta != nil else { return reconciliando ? .comprobando : nil }
+        return falloConsulta == .ayudanteNoResponde ? .ayudanteNoResponde : .consultaFallida
+    }
+
+    /// Estado que debe coincidir antes y después de leer contraseñas para exportar.
+    func instantaneaExportacion(_ ids: Set<String>) -> ExportacionCoherente.Instantanea {
+        .init(perfiles: profiles.filter { ids.contains($0.id) },
+              vinculos: vinculos.filter { ids.contains($0.key) },
+              guardados: guardadosIniciados, guardando: guardandoConfiguracion)
+    }
+
+    /// La contraseña guardada se escribió para el destino actual del perfil.
+    func credencialVigente(_ id: String) -> Bool {
+        guard let perfil = profiles.first(where: { $0.id == id }) else { return true }
+        return VinculoCredencial.vigente(perfil: perfil, vinculo: vinculos[id])
+    }
+
+    /// Interpretación única del estado de una conexión (ver `EstadoEfectivo`).
+    func estadoEfectivo(_ vpn: VPNStatus) -> EstadoEfectivo {
+        EstadoEfectivo.calcular(.init(
+            estado: estado(vpn), configurada: vpn.configured, ayudanteListo: vpn.helperReady,
+            contrasena: passwordStatuses[vpn.id], credencialVigente: credencialVigente(vpn.id),
+            consulta: motivoSinComprobar, desconectando: desconectando.contains(vpn.id),
+            esperandoCodigo: esperandoCodigo.contains(vpn.id), recuperando: recuperando.contains(vpn.id),
+            conectandoDesde: inicioConexion[vpn.id], caida: desconexiones[vpn.id], inicioTunel: vpn.inicio))
+    }
+
     /// La tarea que tiene sentido revisar al reabrir; no inicia una conexión.
     var conexionParaReabrir: String? {
-        ReaperturaNuvex.conexion(perfiles: profiles,
-            estados: Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, estado(id: $0.id)) }),
-            enCurso: Set(profiles.filter { conexionEnCurso($0.id) || recuperando.contains($0.id) }.map(\.id)))
+        ReaperturaNuvex.conexion(perfiles: profiles, efectivos: Dictionary(uniqueKeysWithValues:
+            vpns.map { ($0.id, estadoEfectivo($0)) }))
     }
 
     // MARK: Consulta de estado
 
+    /// Una consulta de `list` en curso y lo que había al iniciarla.
+    struct ConsultaEnCurso {
+        let numero: Int
+        let revision: Int
+        let generacion: Int
+        let consultasCorreo: [String: UUID]
+    }
+
     func refrescar() {
         #if DEBUG
-        if esMuestra { return }
+        if esMuestra { consultasTerminadas &+= 1; return }
         #endif
-        guard !refrescando else {
-            refrescoPendiente = true
-            return
-        }
-        refrescando = true
-        let revision = revisionEstado
-        let consultasCorreo = usosCorreo.compactMapValues { $0.consultaPendiente }
+        guard let consulta = comenzarConsulta() else { return }
         Task.detached(priority: .utility) {
-            let resultado: Resultado
+            let interpretada: Result<[VPNStatus], ConsultaEstadoMotor.Fallo>
             do {
-                resultado = try Self.ejecutar(args: ["list"])
+                let resultado = try Self.ejecutar(args: ["list"])
+                interpretada = ConsultaEstadoMotor.interpretar(codigo: resultado.codigo, salida: resultado.salida,
+                                                                error: resultado.error)
+                if case .failure = interpretada {
+                    Log.escribir("consulta estado=no_confirmado codigo=\(resultado.codigo) bytes_salida=\(resultado.salida.utf8.count) bytes_error=\(resultado.error.utf8.count)")
+                }
             } catch {
                 Log.escribir("fallo al ejecutar el motor: \(error)")
-                await MainActor.run {
-                    guard self.revisionEstado == revision else { self.finalizarRefresco(); return }
-                    self.errorConsulta = "No se pudo consultar el estado de las conexiones."
-                    self.finalizarRefresco()
-                }
-                return
+                interpretada = .failure(.respuestaNoValida("No se pudo consultar el estado de las conexiones."))
             }
-            guard resultado.codigo == 0, let datos = resultado.salida.data(using: .utf8),
-                  let decodificada = try? JSONDecoder().decode([VPNStatus].self, from: datos)
-            else {
-                Log.escribir("salida no interpretable: código=\(resultado.codigo), bytes de salida=\(resultado.salida.utf8.count), bytes de error=\(resultado.error.utf8.count)")
-                await MainActor.run {
-                    guard self.revisionEstado == revision else { self.finalizarRefresco(); return }
-                    self.errorConsulta = resultado.error.isEmpty
-                        ? "El motor devolvió una respuesta vacía (código \(resultado.codigo))."
-                        : resultado.error.trimmingCharacters(in: .whitespacesAndNewlines)
-                    self.finalizarRefresco()
-                }
-                return
-            }
-            let lista = DetallesTunel.completar(decodificada)
-            await MainActor.run {
-                guard self.revisionEstado == revision else { self.finalizarRefresco(); return }
-                self.errorConsulta = nil
-                self.procesarTransiciones(lista)
-                self.vpns = lista
-                self.chequeo?.revisar(self)
-                if let id = self.conexionPendiente,
-                   let vpn = lista.first(where: { $0.id == id }) {
-                    self.conexionPendiente = nil
-                    self.confirmarConexionExterna(vpn)
-                }
-                self.aplicarEstadosConsultados(lista, consultasCorreo: consultasCorreo)
-                self.finalizarRefresco()
-            }
+            let completada = interpretada.map { DetallesTunel.completar($0) }
+            await MainActor.run { self.aplicarRespuesta(consulta, completada) }
         }
+    }
+
+    /// nil si ya hay una consulta en curso: se encadena otra al terminar.
+    func comenzarConsulta() -> ConsultaEnCurso? {
+        guard !refrescando else {
+            refrescoPendiente = true
+            return nil
+        }
+        refrescando = true
+        consultasIniciadas &+= 1
+        return ConsultaEnCurso(numero: consultasIniciadas, revision: revisionEstado, generacion: generacionRed,
+                               consultasCorreo: usosCorreo.compactMapValues { $0.consultaPendiente })
+    }
+
+    /// Aplica la respuesta solo si sigue vigente: iniciada después de la última
+    /// desconexión confirmada y del último cambio de red o despertar. Una
+    /// respuesta obsoleta, válida o fallida, no toca filas, avisos, caídas,
+    /// túneles ni correos, y no cuenta como respuesta para Terminal.
+    func aplicarRespuesta(_ consulta: ConsultaEnCurso, _ resultado: Result<[VPNStatus], ConsultaEstadoMotor.Fallo>) {
+        guard revisionEstado == consulta.revision, generacionRed == consulta.generacion else {
+            Log.escribir("consulta estado=descartada motivo=\(generacionRed == consulta.generacion ? "desconexion" : "cambio_red")")
+            finalizarRefresco()
+            return
+        }
+        consultaAplicada = max(consultaAplicada, consulta.numero)
+        switch resultado {
+        case .failure(let fallo):
+            // Se conservan los últimos datos conocidos, pero no cuentan
+            // como caída ni como éxito: la interfaz los marca sin comprobar.
+            aplicarConsultaFallida(fallo)
+        case .success(let lista):
+            errorConsulta = nil
+            falloConsulta = nil
+            reconciliando = false
+            procesarTransiciones(lista, generacion: consulta.generacion)
+            vpns = lista
+            chequeo?.revisar(self)
+            if let id = conexionPendiente, let vpn = lista.first(where: { $0.id == id }) {
+                conexionPendiente = nil
+                confirmarConexionExterna(vpn)
+            }
+            aplicarEstadosConsultados(lista, consultasCorreo: consulta.consultasCorreo)
+        }
+        finalizarRefresco()
     }
 
     /// Aplica una respuesta válida de list. Una caída cancela únicamente la
@@ -309,14 +396,57 @@ final class VPNModel: ObservableObject {
         }
     }
 
+    /// Agrupa los cambios de un mismo ciclo y anuncia solo los importantes.
+    private func programarAnuncios() {
+        guard !anunciosProgramados else { return }
+        anunciosProgramados = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.anunciosProgramados = false
+                self.anunciarCambiosImportantes()
+            }
+        }
+    }
+
+    private func anunciarCambiosImportantes() {
+        #if DEBUG
+        if esMuestra { return }
+        #endif
+        var textos: [String] = []
+        for vpn in vpnsVisibles {
+            let nuevo = estadoEfectivo(vpn)
+            let anterior = estadosAnunciados.updateValue(nuevo, forKey: vpn.id)
+            // El primer estado observado al abrir la app no es un cambio.
+            guard anterior != nil,
+                  let texto = EstadoEfectivo.anuncio(de: anterior, a: nuevo, nombre: vpn.name) else { continue }
+            textos.append(texto)
+        }
+        guard !textos.isEmpty, NSWorkspace.shared.isVoiceOverEnabled else { return }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: textos.joined(separator: ". "),
+            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
+    }
+
+    func aplicarConsultaFallida(_ fallo: ConsultaEstadoMotor.Fallo) {
+        errorConsulta = fallo.mensaje
+        falloConsulta = fallo
+    }
+
     private func finalizarRefresco() {
         refrescando = false
+        consultasTerminadas &+= 1
+        programarAnuncios()
         guard refrescoPendiente else { return }
         refrescoPendiente = false
         refrescar()
     }
 
-    func procesarTransiciones(_ lista: [VPNStatus]) {
+    /// `generacion` identifica el cambio de red anterior a la consulta; las
+    /// pruebas y llamadas directas usan la vigente.
+    func procesarTransiciones(_ lista: [VPNStatus], generacion: Int? = nil) {
+        if let generacion { generacionConsultada = generacion } else { generacionConsultada = generacionRed }
         let anteriores = Dictionary(uniqueKeysWithValues: vpns.map { ($0.id, $0) })
         for vpn in lista {
             if vpn.connected {
@@ -357,11 +487,28 @@ final class VPNModel: ObservableObject {
 
     // MARK: Acciones
 
+    /// Volver la red o despertar invalida lo que se sabía del túnel. Primero se
+    /// reconcilia con una consulta nueva; solo una respuesta válida posterior
+    /// puede programar la recuperación de una caída pendiente.
     func actualizarDisponibilidadRed(_ disponible: Bool) {
+        let cambio = disponible != redDisponible
         redDisponible = disponible
-        guard disponible else { return }
-        for vpn in vpns where desconexiones[vpn.id] != nil {
-            _ = programarRecuperacion(vpn)
+        if cambio || disponible { marcarReconciliacionPendiente() }
+    }
+
+    /// Invalida lo que se sabía y la consulta en curso. Varios avisos seguidos
+    /// (red, despertar) se agrupan en una sola consulta nueva.
+    func marcarReconciliacionPendiente() {
+        generacionRed &+= 1
+        reconciliando = true
+        guard !reconciliacionProgramada else { return }
+        reconciliacionProgramada = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.reconciliacionProgramada = false
+                self.refrescar()
+            }
         }
     }
 
@@ -370,14 +517,16 @@ final class VPNModel: ObservableObject {
     private func programarRecuperacion(_ vpn: VPNStatus) -> Bool {
         let activada = permiteRecuperacion()
         let disponible = redDisponible && errorConsulta == nil && !vpn.connected && vpn.enabled && vpn.configured && vpn.helperReady
+            && generacionConsultada == generacionRed
             && configuracionCargada && errorCargaConfiguracion == nil && !cargandoConfiguracion
-            && passwordStatuses[vpn.id] == .saved
+            && passwordStatuses[vpn.id] == .saved && credencialVigente(vpn.id)
             && !guardandoConfiguracion && !instalandoAyudante && !conexionEnCurso(vpn.id)
             && !desconectando.contains(vpn.id) && !desconexionSolicitada.contains(vpn.id)
         guard activada, disponible, recuperacion.puedeIntentar(vpn.id),
               !recuperando.contains(vpn.id) else { return false }
         guard let caida = desconexiones[vpn.id] else { return false }
         recuperando.insert(vpn.id)
+        generacionRecuperacion[vpn.id] = generacionRed
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
             self?.ejecutarRecuperacionProgramada(vpn, caida: caida)
@@ -388,7 +537,10 @@ final class VPNModel: ObservableObject {
     func ejecutarRecuperacionProgramada(_ vpn: VPNStatus, caida: Date) {
         guard recuperando.contains(vpn.id), desconexiones[vpn.id] == caida else { return }
         recuperando.remove(vpn.id)
+        let generacionProgramada = generacionRecuperacion.removeValue(forKey: vpn.id)
         guard permiteRecuperacion(), redDisponible,
+              generacionProgramada == generacionRed, generacionConsultada == generacionRed,
+              credencialVigente(vpn.id),
               errorConsulta == nil, !guardandoConfiguracion, !instalandoAyudante,
               configuracionCargada, errorCargaConfiguracion == nil, !cargandoConfiguracion,
               !conexionEnCurso(vpn.id), !desconectando.contains(vpn.id),
@@ -417,6 +569,13 @@ final class VPNModel: ObservableObject {
     }
 
     func conectar(_ vpn: VPNStatus) {
+        // Sin perfiles y vínculos cargados no se sabe para qué destino es la
+        // contraseña guardada.
+        guard configuracionCargada, errorCargaConfiguracion == nil,
+              profiles.contains(where: { $0.id == vpn.id }) else {
+            ultimoError = "Espera a que se carguen tus conexiones antes de conectar."
+            return
+        }
         guard errorConsulta == nil else {
             ultimoError = "Vuelve a comprobar el estado antes de conectar."
             refrescar()
@@ -435,6 +594,10 @@ final class VPNModel: ObservableObject {
             estados[vpn.id] = .error(Fallo(titulo: "Falta configurar la conexión",
                                            detalle: "Completa el servidor y el usuario en Ajustes.",
                                            accion: .ajustes("Ajustes…")))
+            return
+        }
+        guard credencialVigente(vpn.id) else {
+            estados[vpn.id] = .error(.credencialDeOtroDestino)
             return
         }
         guard estado(vpn) != .conectando else { return }
@@ -778,6 +941,7 @@ final class VPNModel: ObservableObject {
         cargandoConfiguracion = true
         let errorAnterior = errorCargaConfiguracion
         errorCargaConfiguracion = nil
+        let pendientesRegistro = vinculosPorRegistrar
         Task.detached(priority: .utility) {
             let result = try? Self.ejecutar(args: ["config", "list"])
             guard let result, result.codigo == 0,
@@ -799,6 +963,27 @@ final class VPNModel: ObservableObject {
             let statuses = Dictionary(uniqueKeysWithValues: profiles.map {
                 ($0.id, Self.passwordStatus(id: $0.id, username: $0.username))
             })
+            let lectura = RegistroVinculos.leerRegistro(Self.archivoVinculos)
+            if lectura == .danado {
+                // No se adivina a qué destino pertenece cada contraseña: se
+                // pedirán de nuevo antes de usarlas.
+                Log.escribir("credenciales estado=registro_danado")
+                RegistroVinculos.apartar(Self.archivoVinculos)
+            }
+            var vinculos = RegistroVinculos.inicial(lectura, perfiles: profiles, estados: statuses)
+            let completado = RegistroVinculos.completarPendientes(vinculos, pendientes: pendientesRegistro,
+                                                                  perfiles: profiles, estados: statuses)
+            var siguenPendientes = completado.vigentes
+            if lectura != .valido(vinculos) || !completado.vigentes.isEmpty {
+                do {
+                    try RegistroVinculos.escribir(completado.vinculos, en: Self.archivoVinculos)
+                    vinculos = completado.vinculos
+                    siguenPendientes = [:]
+                } catch {
+                    // Sin escribir, memoria y disco siguen tratándolas como desconocidas.
+                    Log.escribir("credenciales estado=vinculos_no_guardados")
+                }
+            }
             await MainActor.run {
                 self.cargandoConfiguracion = false
                 if self.ultimoError == errorAnterior { self.ultimoError = nil }
@@ -806,6 +991,8 @@ final class VPNModel: ObservableObject {
                 let primeraCarga = !self.configuracionCargada
                 self.profiles = profiles
                 self.passwordStatuses = statuses
+                self.vinculos = vinculos
+                self.vinculosPorRegistrar = siguenPendientes
                 self.configuracionCargada = true
                 self.datosMasNuevos = false
                 self.chequeo?.revisar(self)
@@ -827,6 +1014,17 @@ final class VPNModel: ObservableObject {
         guardarPerfiles(lista, passwords: passwords, alFinalizar: alFinalizar)
     }
 
+    nonisolated static var archivoVinculos: URL {
+        URL(fileURLWithPath: Paths.userHome + "/Library/Application Support/Nuvex/credenciales.json")
+    }
+
+    #if DEBUG
+    func usarVinculosDeMuestra(_ vinculos: [String: IdentidadCredencial]) { self.vinculos = vinculos }
+    func marcarDesconectandoDeMuestra(_ id: String, _ activo: Bool) {
+        if activo { desconectando.insert(id) } else { desconectando.remove(id) }
+    }
+    #endif
+
     func eliminarConexion(_ id: String) {
         guardarPerfiles(profiles.filter { $0.id != id }, passwords: [:])
     }
@@ -847,7 +1045,8 @@ final class VPNModel: ObservableObject {
             let preparacion = try PreparacionRestauracion.leer(en: copia.url)
             _ = try Migraciones.crearCopia(etiqueta: "antes-de-restaurar", base: Preferencias.directorio,
                                            perfiles: URL(fileURLWithPath: Paths.perfiles))
-            guardarPerfiles(preparacion.perfiles, passwords: [:], ajustes: preparacion.ajustes, alFinalizar: alFinalizar)
+            guardarPerfiles(preparacion.perfiles, passwords: [:], ajustes: preparacion.ajustes,
+                            politica: .retirarAnterior, alFinalizar: alFinalizar)
         } catch {
             rechazar("No se inició la restauración: \(error.localizedDescription)")
         }
@@ -855,6 +1054,7 @@ final class VPNModel: ObservableObject {
 
     func guardarPerfiles(_ profiles: [VPNProfile], passwords: [String: String],
                          ajustes: AjustesDelGuardado = .conservar,
+                         politica: PoliticaCredencial = .exigirNueva,
                          alFinalizar: (@MainActor @Sendable (ResultadoGuardado) -> Void)? = nil) {
         let operacion = UUID()
         func rechazar(_ detalle: String) {
@@ -879,21 +1079,39 @@ final class VPNModel: ObservableObject {
         do { try Validacion.validarColeccion(profiles) }
         catch { rechazar(error.localizedDescription); return }
         let migrations = profiles.compactMap { profile -> (old: VPNProfile, new: VPNProfile)? in
+            // Solo se corrigen los espacios del usuario: mismo servidor y una
+            // contraseña cuyo destino está confirmado.
             guard let previous = self.profiles.first(where: { $0.id == profile.id }),
                   previous.username != profile.username,
                   previous.username.trimmingCharacters(in: .whitespacesAndNewlines) == profile.username,
+                  IdentidadCredencial.servidorCanonico(previous.server) == IdentidadCredencial.servidorCanonico(profile.server),
+                  VinculoCredencial.vigente(perfil: previous, vinculo: vinculos[profile.id]),
                   passwords[profile.id, default: ""].isEmpty else { return nil }
             return (previous, profile)
         }
-        for profile in profiles {
-            if let previous = self.profiles.first(where: { $0.id == profile.id }),
-               previous.username != profile.username,
-               passwords[profile.id, default: ""].isEmpty,
-               !migrations.contains(where: { $0.new.id == profile.id }) {
-                rechazar("Al cambiar el usuario de \(profile.name), escribe la contraseña del nuevo usuario.")
-                return
+        // La contraseña guardada pertenece a un servidor y un usuario. Un cambio
+        // de destino exige una contraseña nueva (alta y edición) o retira la
+        // anterior (importación y restauración); nunca la reutiliza.
+        let plan = PlanCredenciales.calcular(anteriores: self.profiles, nuevos: profiles, contrasenas: passwords,
+                                             estados: passwordStatuses, vinculos: vinculos, politica: politica)
+        if let rechazo = plan.rechazo {
+            rechazar(rechazo)
+            return
+        }
+        if politica == .exigirNueva {
+            for profile in profiles {
+                if let previous = self.profiles.first(where: { $0.id == profile.id }),
+                   previous.username != profile.username,
+                   passwords[profile.id, default: ""].isEmpty,
+                   !migrations.contains(where: { $0.new.id == profile.id }) {
+                    rechazar("Al cambiar el usuario de \(profile.name), escribe la contraseña del nuevo usuario.")
+                    return
+                }
             }
         }
+        let vinculosPrevios = vinculos
+        // Una contraseña nueva sustituye a la que quedó sin registrar.
+        let pendientesRegistro = vinculosPorRegistrar.filter { passwords[$0.key, default: ""].isEmpty }
         if profiles != self.profiles, let active = vpns.first(where: { $0.connected }) {
             rechazar("Desconecta \(active.name) antes de cambiar las conexiones. Puedes actualizar las contraseñas sin desconectarte.")
             return
@@ -911,14 +1129,30 @@ final class VPNModel: ObservableObject {
             (profiles != previousProfiles || vpns.isEmpty || vpns.contains { !$0.helperReady })
         let canInstallNow = !hayAlgunaConectada
         guardandoConfiguracion = true
+        guardadosIniciados &+= 1
         mensajeConfiguracion = nil
         resumenGuardado = ResumenGuardado(conexiones: .enCurso)
         ultimoError = nil
+        // Antes de escribir una contraseña, su vínculo queda «desconocido» en
+        // disco. Si el guardado se interrumpe o no se confirma, esa contraseña
+        // no se usará con ningún destino hasta volver a escribirla.
+        var vinculosEnCurso = vinculosPrevios
+        for profile in profiles where !passwords[profile.id, default: ""].isEmpty
+            || migrations.contains(where: { $0.new.id == profile.id }) {
+            vinculosEnCurso[profile.id] = .desconocida
+        }
+        let preRegistro = vinculosEnCurso
         Task.detached(priority: .userInitiated) {
             var stagedMigrations: [VPNProfile] = []
             var configurationSaved = false
             var pasoAjustes: ResumenGuardado.Paso = .noAplica
             do {
+                if preRegistro != vinculosPrevios {
+                    do { try RegistroVinculos.escribir(preRegistro, en: Self.archivoVinculos) }
+                    catch {
+                        throw ErrorVPN(mensaje: "No se pudo preparar el registro de contraseñas de Nuvex. Revisa el acceso a la carpeta de datos de Nuvex y vuelve a intentarlo.")
+                    }
+                }
                 for migration in migrations {
                     guard Self.passwordStatus(id: migration.old.id, username: migration.new.username) == .missing else {
                         throw ErrorVPN(mensaje: "Ya existe una contraseña para el usuario corregido de \(migration.new.name). Escribe la contraseña en Ajustes para elegir cuál conservar.")
@@ -955,6 +1189,71 @@ final class VPNModel: ObservableObject {
                         catch { keychainErrors.append("No se guardó la contraseña de \(profile.name).") }
                     }
                 }
+                // Un cambio de destino cuya contraseña nueva no se pudo escribir
+                // no se aplica: se recupera la conexión anterior con su acceso.
+                let destinoSinContrasena = plan.identidadCambiada.filter {
+                    !passwords[$0, default: ""].isEmpty && !savedPasswordIDs.contains($0)
+                }
+                if politica == .exigirNueva, !ajustes.esRestauracion, !destinoSinContrasena.isEmpty {
+                    var revertido = true
+                    do { try Self.escribirPerfiles(jsonAnterior) } catch { revertido = false }
+                    if revertido {
+                        // Una contraseña nueva escrita para un destino que no se
+                        // aplicó no debe quedar asociada al perfil anterior: su
+                        // vínculo queda desconocido aunque no se pueda borrar.
+                        // Con el mismo usuario reemplazó a la anterior, así que
+                        // esa contraseña hay que volver a escribirla.
+                        var vinculosRevertidos = vinculosPrevios
+                        var reescribir: [String] = []
+                        for id in savedPasswordIDs {
+                            guard let previo = previousProfiles.first(where: { $0.id == id }) else { continue }
+                            if plan.identidadCambiada.contains(id) {
+                                vinculosRevertidos[id] = .desconocida
+                                if let nuevo = profiles.first(where: { $0.id == id }) {
+                                    try? Self.eliminarDelLlavero(profile: nuevo)
+                                    if nuevo.username == previo.username { reescribir.append(previo.name) }
+                                }
+                            } else {
+                                vinculosRevertidos[id] = IdentidadCredencial(previo)
+                            }
+                        }
+                        do { try RegistroVinculos.escribir(vinculosRevertidos, en: Self.archivoVinculos) }
+                        catch { Log.escribir("credenciales estado=vinculos_no_guardados") }
+                        let nombres = profiles.filter { destinoSinContrasena.contains($0.id) }.map(\.name)
+                        let detalle = "No se aplicó el cambio de \(nombres.joined(separator: ", ")): no se pudo guardar la contraseña nueva en el Llavero. Se conserva la conexión anterior."
+                            + (reescribir.isEmpty ? "" : " Vuelve a escribir la contraseña de \(reescribir.joined(separator: ", ")).")
+                        let estadosPrevios = Dictionary(uniqueKeysWithValues: previousProfiles.map {
+                            ($0.id, Self.passwordStatus(id: $0.id, username: $0.username))
+                        })
+                        await MainActor.run {
+                            self.guardandoConfiguracion = false
+                            self.mensajeConfiguracion = nil
+                            self.passwordStatuses = estadosPrevios
+                            self.vinculos = vinculosRevertidos
+                            let resumen = ResumenGuardado(conexiones: .fallo(detalle))
+                            self.resumenGuardado = resumen
+                            self.ultimoError = detalle
+                            self.refrescar()
+                            alFinalizar?(ResultadoGuardado(id: operacion, resumen: resumen, idsConfirmados: []))
+                        }
+                        return
+                    }
+                    keychainErrors.append("No se pudo recuperar la conexión anterior; Nuvex no usará la contraseña guardada con el destino nuevo.")
+                }
+                var vinculosNuevos = vinculosPrevios
+                for previo in plan.retirar {
+                    do { try Self.eliminarDelLlavero(profile: previo) }
+                    catch {
+                        keychainErrors.append("No se pudo retirar la contraseña anterior de \(previo.name). Nuvex no la usará con el servidor nuevo.")
+                    }
+                }
+                // Mientras no haya contraseña nueva, el vínculo sigue en el destino
+                // anterior: si la entrada no se pudo retirar, no se usará.
+                for id in plan.identidadCambiada where !savedPasswordIDs.contains(id) {
+                    if vinculosNuevos[id] == nil, let previo = previousProfiles.first(where: { $0.id == id }) {
+                        vinculosNuevos[id] = IdentidadCredencial(previo)
+                    }
+                }
                 if !ajustes.esRestauracion {
                     do { pasoAjustes = try await ajustes.aplicar(en: Preferencias.shared, ids: Set(profiles.map(\.id))) }
                     catch { pasoAjustes = .fallo(error.localizedDescription) }
@@ -984,11 +1283,40 @@ final class VPNModel: ObservableObject {
                 })
                 for profile in profiles where savedPasswordIDs.contains(profile.id) {
                     if statuses[profile.id] != .saved {
+                        // Se escribió una contraseña nueva que no se pudo
+                        // confirmar: nunca se restaura el destino anterior.
                         keychainErrors.append("No se pudo confirmar la contraseña de \(profile.name) en el Llavero.")
+                        vinculosNuevos[profile.id] = .desconocida
+                    } else {
+                        vinculosNuevos[profile.id] = IdentidadCredencial(profile)
                     }
                 }
+                vinculosNuevos = RegistroVinculos.completar(vinculosNuevos, perfiles: profiles, estados: statuses)
+                let anteriores = RegistroVinculos.completarPendientes(vinculosNuevos, pendientes: pendientesRegistro,
+                                                                      perfiles: profiles, estados: statuses)
+                vinculosNuevos = anteriores.vinculos
+                var porRegistrar: [String: IdentidadCredencial] = [:]
+                do { try RegistroVinculos.escribir(vinculosNuevos, en: Self.archivoVinculos) }
+                catch {
+                    // En disco queda el pre-registro: las contraseñas nuevas
+                    // figuran como desconocidas. La memoria aplica lo mismo y
+                    // conserva qué destino tenían para registrarlo después.
+                    Log.escribir("credenciales estado=vinculos_no_guardados")
+                    for (id, identidad) in vinculosNuevos where identidad != .desconocida
+                        && (preRegistro[id] == .desconocida || anteriores.vigentes[id] != nil) {
+                        porRegistrar[id] = identidad
+                    }
+                    vinculosNuevos = preRegistro
+                    for id in porRegistrar.keys { vinculosNuevos[id] = .desconocida }
+                }
+                let pendientes = profiles.filter { plan.pendientes.contains($0.id) && !savedPasswordIDs.contains($0.id) }
+                let sinRegistrar = profiles.filter { porRegistrar[$0.id] != nil }.map(\.name)
                 let pasoContrasenas: ResumenGuardado.Paso = !keychainErrors.isEmpty
                     ? .fallo(keychainErrors.joined(separator: " ") + " Vuelve a pulsar Guardar para reintentarlo.")
+                    : !sinRegistrar.isEmpty
+                        ? .pendiente("La contraseña de \(sinRegistrar.joined(separator: ", ")) está en el Llavero, pero Nuvex no pudo anotar a qué servidor pertenece y no la usará hasta conseguirlo. Lo reintentará al abrir Ajustes o al guardar; si cierras Nuvex antes, vuelve a escribirla.")
+                    : !pendientes.isEmpty
+                        ? .pendiente("Añade la contraseña de \(pendientes.map(\.name).joined(separator: ", ")): cambió su servidor o usuario y Nuvex no reutiliza la anterior.")
                     : savedPasswordIDs.isEmpty ? .noAplica : .hecho
                 let prepararAhora = canInstallNow && keychainErrors.isEmpty
                 let pasoAyudante: ResumenGuardado.Paso = !shouldInstall ? .noAplica
@@ -1014,6 +1342,8 @@ final class VPNModel: ObservableObject {
                     }
                     self.profiles = profiles
                     self.passwordStatuses = statuses
+                    self.vinculos = vinculosNuevos
+                    self.vinculosPorRegistrar = porRegistrar
                     for id in savedPasswordIDs { self.estados.removeValue(forKey: id) }
                     self.refrescar()
                     if shouldInstall && prepararAhora {
@@ -1029,6 +1359,12 @@ final class VPNModel: ObservableObject {
             } catch {
                 var rollbackFailed = false
                 let recuperacionFallida = error is PersistenciaRestauracion.RecuperacionFallida
+                // Las contraseñas se escriben después de guardar las conexiones:
+                // si no se llegó ahí, los vínculos anteriores siguen siendo ciertos.
+                if !configurationSaved, preRegistro != vinculosPrevios {
+                    do { try RegistroVinculos.escribir(vinculosPrevios, en: Self.archivoVinculos) }
+                    catch { Log.escribir("credenciales estado=vinculos_no_restaurados") }
+                }
                 if !configurationSaved && !recuperacionFallida {
                     for profile in stagedMigrations.reversed() {
                         do { try Self.eliminarDelLlavero(profile: profile) }

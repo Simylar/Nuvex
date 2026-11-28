@@ -92,6 +92,13 @@ grep -qF '[ "$COMMIT_PAQUETE" = "$COMMIT_CORTO" ]' "$publicador"
 grep -qF '[ "$ARQUITECTURAS" = arm64 ]' "$publicador"
 grep -qF 'git fetch --force --tags --quiet origin' "$publicador"
 grep -qF '"$MANIFIESTO" "$SUMAS"' "$publicador"
+# Al reutilizar el motor publicado se declara el OpenSSL con el que se compiló.
+grep -qF 'OPENSSL_MOTOR="$OPENSSL_PREVIO"' "$publicador"
+grep -qF 'OPENSSL_VERSION="${OPENSSL_MOTOR:-' "$publicador"
+linea_openssl_motor="$(grep -nF 'OPENSSL_MOTOR="$OPENSSL_PREVIO"' "$publicador" | cut -d: -f1)"
+linea_openssl_version="$(grep -nF 'OPENSSL_VERSION="${OPENSSL_MOTOR:-' "$publicador" | cut -d: -f1)"
+[ "$linea_extraccion_motor" -lt "$linea_openssl_motor" ]
+[ "$linea_openssl_motor" -lt "$linea_openssl_version" ]
 
 # Herramientas fijadas: la publicación las exige antes de compilar, comprueba
 # las que declara el paquete y las registra en el manifiesto.

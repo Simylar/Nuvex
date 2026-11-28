@@ -134,6 +134,7 @@ mkdir -p "$SALIDA"
 # otra máquina o degradar OpenSSL daría otro hash y obligaría a todos a volver
 # a autorizar el ayudante. Solo una actualización real de OpenSSL justifica un
 # motor nuevo.
+OPENSSL_MOTOR=""
 if [ -n "$ANTERIOR" ] && git diff --quiet "$ANTERIOR" HEAD -- vendor/openfortivpn; then
   MOTOR_PREVIO="$(gh release download "$ANTERIOR" --repo "$REPO" --pattern motor.sha256 --output - 2>/dev/null | head -1 || true)"
   OPENSSL_ACTUAL="$(brew list --versions openssl@3 | awk '{print $2}')"
@@ -149,6 +150,10 @@ if [ -n "$ANTERIOR" ] && git diff --quiet "$ANTERIOR" HEAD -- vendor/openfortivp
     cp "$MOTOR_EXTRAIDO/Nuvex-${ANTERIOR#v}.zip" "$SALIDA/"
     ditto -x -k "$MOTOR_EXTRAIDO/Nuvex-${ANTERIOR#v}.zip" "$MOTOR_EXTRAIDO"
     export NUVEX_MOTOR_PUBLICADO="$MOTOR_EXTRAIDO/Nuvex.app/Contents/Resources"
+    # El motor reutilizado se compiló con el OpenSSL de la versión anterior, no
+    # con el de esta máquina. Registrar el local haría creer a la siguiente
+    # publicación que el motor es más viejo de lo que es.
+    OPENSSL_MOTOR="$OPENSSL_PREVIO"
     [ "$(shasum -a 256 "$NUVEX_MOTOR_PUBLICADO/openfortivpn" | cut -d' ' -f1)" = "${MOTOR_PREVIO%% *}" ] \
       || falla "el motor de Nuvex-${ANTERIOR#v}.zip no coincide con su motor.sha256"
     codesign --verify --strict "$NUVEX_MOTOR_PUBLICADO/openfortivpn" \
@@ -214,7 +219,7 @@ for clave in xcode sdk swift; do
   [ "$declarado" = "$(herramienta "$clave")" ] \
     || falla "la app declara $campo «$declarado» y se esperaba «$(herramienta "$clave")»"
 done
-OPENSSL_VERSION="$(brew list --versions openssl@3 | awk '{print $2}')"
+OPENSSL_VERSION="${OPENSSL_MOTOR:-$(brew list --versions openssl@3 | awk '{print $2}')}"
 MOTOR="$(shasum -a 256 "$APP/Contents/Resources/openfortivpn" | cut -d' ' -f1) openssl-$OPENSSL_VERSION"
 
 # Un motor distinto obliga a todos a reautorizar el ayudante: solo se acepta

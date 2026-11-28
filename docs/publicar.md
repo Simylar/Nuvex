@@ -33,7 +33,7 @@ Nuvex/.build/artifacts/sparkle/Sparkle/bin/generate_keys -f Nuvex-EdDSA-clave-pr
 
 El flujo pasa las pruebas, compila, firma, crea el GitHub Release y actualiza `appcast.xml` en la rama `gh-pages`. Una etiqueta cuyo mensaje contenga «beta» se publica en el canal beta. El artefacto incluye `release-manifest.txt`, que fija versión, build, commit, bundle, canal, motor, Xcode, SDK y Swift, y `SHA256SUMS` para verificar localmente el ZIP, los deltas, las notas y el appcast.
 
-`.github/workflows/pruebas.yml` pasa las mismas pruebas en cada pull request y en cada cambio de `main`, sin secretos y con permiso de solo lectura. Como el repositorio es público, los ejecutores estándar de GitHub Actions no tienen coste.
+`.github/workflows/pruebas.yml` pasa las mismas pruebas en cada pull request y en cada cambio de `main`, sin secretos y con permiso de solo lectura. Como el repositorio es público, los ejecutores estándar de GitHub Actions no tienen coste. En esos ejecutores nadie usa la sesión gráfica y macOS no activa la app, así que `test_interaccion.sh` avisa y omite allí solo las comprobaciones de foco y teclado; el resto de la verificación de interfaz sí se ejecuta. Por eso `publicar.sh --simular`, que pasa la suite completa en tu Mac sobre el commit exacto, sigue siendo obligatorio antes de publicar.
 
 ### Xcode y SDK fijados
 

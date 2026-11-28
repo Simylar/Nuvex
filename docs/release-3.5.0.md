@@ -70,8 +70,10 @@ Xcode, el SDK y Swift declarados por el paquete.
   código, en claro y oscuro.
 - Recorrido real del regreso desde Google a la conexión de origen.
 - VoiceOver en el alta, el panel y Ajustes.
-- La primera ejecución de `.github/workflows/pruebas.yml` y de la publicación
-  en la imagen `xcode-27` solo se comprueba al subir el cambio.
+- La publicación en la imagen `xcode-27` solo se comprueba al publicar.
+  `.github/workflows/pruebas.yml` ya pasa en esa imagen con el SDK 27.2. Allí
+  macOS no activa la app, así que el foco y el teclado de `test_interaccion.sh`
+  se comprueban solo en local, con la simulación de publicación.
 
 No registres correos, OTP, tokens ni destinos privados.
 
@@ -79,6 +81,8 @@ No registres correos, OTP, tokens ni destinos privados.
 
 Se mantienen `local.gertcode.nuvex`, el protocolo 2, los perfiles y las entradas
 del Llavero. No se cambia la identidad «Nuvex Release» ni la clave pública de
-Sparkle, y `vendor/openfortivpn` no cambia, así que la publicación reutiliza
-el motor publicado según la política de OpenSSL. El canal sigue siendo
-autofirmado y no notarizado.
+Sparkle, y `vendor/openfortivpn` no cambia, así que la publicación reutiliza el
+motor publicado según la política de OpenSSL. `motor.sha256` y
+`release-manifest.txt` declaran el OpenSSL con el que se compiló ese motor
+(3.6.5), no el de la máquina que publica. El canal sigue siendo autofirmado y no
+notarizado.

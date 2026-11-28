@@ -3,6 +3,10 @@ import Foundation
 struct PendienteCapacidad: Identifiable, Equatable {
     enum Destino: Equatable {
         case conexion(String), ayudante, cuentaGoogle, automatizacion, contrasenas(String), confirmacionInicial
+        /// Vuelve a apuntar el comando nuvex a esta copia, sin tocar permisos.
+        case repararComando
+        /// Muestra en Finder el archivo nuvex ajeno que Nuvex no modifica.
+        case mostrarComando
     }
     let id: String
     let funcion: String
@@ -42,6 +46,8 @@ struct EstadoCapacidades {
     var confirmacionPendiente = false
     var automatizacionSolicitada = false
     var comandoListo: Bool?
+    /// Estado detallado del comando; si falta, se deduce de `comandoListo`.
+    var comando: ResumenAutomatizacion.Comando?
     var agentes: [String: Bool] = [:]
     /// Conexiones cuya contraseña guardada se escribió para otro servidor o usuario.
     var credencialesDeOtroDestino: Set<String> = []
@@ -88,10 +94,27 @@ struct EstadoCapacidades {
                 detalle: problemaCuenta.titulo, accion: "Revisar cuenta…", destino: .cuentaGoogle))
         }
         if automatizacionSolicitada {
-            if comandoListo != true {
-                lista.append(.init(id: "comando", funcion: "Usar la Terminal y los asistentes",
-                    detalle: "El comando de esta copia de Nuvex no está preparado o no pudo comprobarse.",
-                    accion: "Revisar automatización…", destino: .automatizacion))
+            let estadoComando = comando ?? comandoListo.map { $0 ? .instalado : .ausente }
+            switch estadoComando {
+            case .otraCopia?:
+                lista.append(.init(id: "comando", funcion: "El comando nuvex usa otra copia de Nuvex",
+                    detalle: "Codex y Claude Code llamarían a esa copia. Repararlo no cambia sus permisos.",
+                    accion: "Reparar comando", destino: .repararComando))
+            case .ausente?:
+                lista.append(.init(id: "comando", funcion: "Falta el comando nuvex",
+                    detalle: "La Terminal, Codex y Claude Code lo usan para conectar tus VPN.",
+                    accion: "Instalar comando", destino: .repararComando))
+            case .ajeno?:
+                lista.append(.init(id: "comando", funcion: "Hay otro programa llamado nuvex",
+                    detalle: "Está en la carpeta .local/bin de tu usuario y Nuvex no lo modifica. Muévelo o cámbiale el nombre para usar el de Nuvex.",
+                    accion: "Mostrar en Finder", destino: .mostrarComando))
+            case .noIncluido?:
+                lista.append(.init(id: "comando", funcion: "Esta copia de Nuvex no incluye el comando",
+                    detalle: "Abre la Nuvex instalada en Aplicaciones para usar la Terminal y los asistentes.",
+                    accion: "Ver automatización", destino: .automatizacion))
+            case .instalado?, nil:
+                // Sin comprobar todavía: no se anuncia un problema que no se vio.
+                break
             }
             for agente in agentes.keys.sorted() where agentes[agente] == false {
                 lista.append(.init(id: "agente.\(agente)", funcion: "Usar \(agente == "codex" ? "Codex" : "Claude Code")",

@@ -115,7 +115,6 @@ enum EstadoEfectivo: Equatable {
         case prepararAyudante
         case reintentar(String)
         case ajustes(String)
-        case descartar
         case ninguna
 
         var titulo: String {
@@ -128,7 +127,6 @@ enum EstadoEfectivo: Equatable {
             case .comprobar: return "Comprobar"
             case .prepararAyudante: return "Preparar…"
             case .reintentar(let titulo), .ajustes(let titulo): return titulo
-            case .descartar: return "Descartar"
             case .ninguna: return ""
             }
         }
@@ -181,7 +179,8 @@ enum EstadoEfectivo: Equatable {
             switch fallo.accion {
             case .reintentar(let titulo): return .reintentar(titulo)
             case .ajustes(let titulo): return .ajustes(titulo)
-            case .ninguna: return .descartar
+            // Un estado en duda se resuelve consultando el túnel, no ocultándolo.
+            case .ninguna: return .comprobar
             }
         case .faltaConfigurar: return .ajustes("Completar…")
         case .faltaContrasena: return .ajustes("Añadir…")
@@ -485,6 +484,26 @@ enum PasswordStatus: Equatable {
 
 /// Fallo de conexión explicado para personas: un título corto para la fila
 /// del panel, un detalle completo y la acción que lo resuelve.
+/// Lo que resuelve un error general del panel. Cada caso es una acción
+/// concreta; nunca «Revisa los permisos» sin decir cuáles.
+enum AccionAviso: Equatable {
+    case prepararAyudante
+    case comprobarEstado
+    case buscarActualizacion
+    case desconectar(String)
+    case abrirAjustes(String?)
+
+    var titulo: String {
+        switch self {
+        case .prepararAyudante: return "Preparar ayudante…"
+        case .comprobarEstado: return "Comprobar"
+        case .buscarActualizacion: return "Buscar actualización…"
+        case .desconectar: return "Desconectar"
+        case .abrirAjustes: return "Abrir Ajustes…"
+        }
+    }
+}
+
 struct Fallo: Equatable {
     enum Codigo: String, Equatable {
         case cancelada
@@ -590,7 +609,7 @@ struct Fallo: Equatable {
 
     static let cancelacionSinConfirmar = Fallo(
         titulo: "No se pudo confirmar la cancelación",
-        detalle: "Nuvex pidió detener el intento, pero el estado del túnel no confirmó que se detuviera. Comprueba el estado antes de volver a conectar.",
+        detalle: "Nuvex pidió detener el intento, pero el túnel no confirmó que se detuviera. Nuvex vuelve a comprobarlo.",
         accion: .ninguna)
 
     /// Clasifica la salida del motor (openfortivpn y nuvexctl). La salida
@@ -650,7 +669,7 @@ struct Fallo: Equatable {
         }
         if tiene("la VPN ya esta activa") {
             return Fallo(titulo: "Ya hay un túnel activo",
-                         detalle: "Esta VPN ya tiene un túnel en marcha. Desconéctala antes de volver a conectar.",
+                         detalle: "Esta VPN ya tiene un túnel en marcha. Nuvex comprueba su estado para que puedas desconectarla.",
                          accion: .ninguna, codigo: .tunelActivo)
         }
         return Fallo(titulo: "No se pudo conectar",
@@ -879,6 +898,15 @@ enum BusquedaConexiones {
 }
 
 enum Formato {
+    /// Separa la primera frase de un mensaje del resto, que va en Detalles.
+    static func primeraFrase(_ texto: String) -> (frase: String, resto: String?) {
+        let limpio = texto.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let fin = limpio.range(of: ". ") else { return (limpio, nil) }
+        let frase = String(limpio[..<fin.lowerBound]) + "."
+        let resto = String(limpio[fin.upperBound...]).trimmingCharacters(in: .whitespaces)
+        return (frase, resto.isEmpty ? nil : resto)
+    }
+
     /// "ahora", "12 min", "1 h 12 min", "2 d 3 h".
     static func duracion(desde inicio: Date, hasta fin: Date = Date()) -> String {
         let minutos = max(0, Int(fin.timeIntervalSince(inicio) / 60))
@@ -936,9 +964,9 @@ enum ResumenAutomatizacion {
         switch comando {
         case .instalado: break
         case .ausente: return "Falta instalar el comando nuvex."
-        case .otraCopia: return "El comando nuvex apunta a otra copia de Nuvex."
-        case .noIncluido: return "Esta compilación no incluye el comando nuvex."
-        case .ajeno: return "Ya existe otro comando nuvex. Revisa el diagnóstico."
+        case .otraCopia: return "El comando nuvex usa otra copia de Nuvex. Repáralo para que la Terminal y los asistentes usen esta."
+        case .noIncluido: return "Esta copia de Nuvex no incluye el comando nuvex."
+        case .ajeno: return "Hay otro programa llamado nuvex que Nuvex no modifica."
         }
         guard let asistente = asistentes.first(where: { $0.detectado && !$0.preparado }) else { return nil }
         return asistente.ajeno

@@ -11,7 +11,7 @@ final class SaludNuvex: ObservableObject {
     @Published private(set) var requierePermiso = false
     @Published private(set) var almacenIlegible = false
     @Published private(set) var accesos: [String: AccesoLlavero] = [:]
-    @Published private(set) var comandoListo: Bool?
+    @Published private(set) var comando: ResumenAutomatizacion.Comando?
     @Published private(set) var agentes: [String: Bool] = [:]
     @Published private(set) var permitiendo = false
     /// Hay una comprobación interactiva en curso (permiso, contraseña o
@@ -60,7 +60,7 @@ final class SaludNuvex: ObservableObject {
         #if DEBUG
         if modelo.esMuestra {
             accesos = Dictionary(uniqueKeysWithValues: modelo.profiles.map { ($0.id, .disponible) })
-            comandoListo = true
+            comando = .instalado
             agentes = [:]
             return
         }
@@ -69,8 +69,10 @@ final class SaludNuvex: ObservableObject {
         revision = actual
         await refrescarAlmacen()
         let perfiles = modelo.profiles
+        let reparar = Preferencias.shared.ajustes.politicaAsistentes != .noPermitir
         let (comando, integraciones, comprobados) = await Task.detached(priority: .utility) {
-            let comando = IntegracionAsistentes.estadoComando() == .instalado
+            if reparar { IntegracionAsistentes.repararSiQuedoHuerfano() }
+            let comando = IntegracionAsistentes.estadoComando().resumen
             let integraciones = Dictionary(uniqueKeysWithValues: IntegracionAsistentes.destinos.compactMap { destino -> (String, Bool)? in
                 guard IntegracionAsistentes.estado(destino) != .sinHerramienta else { return nil }
                 return (destino.id, IntegracionAsistentes.estado(destino) == .instalada
@@ -82,7 +84,7 @@ final class SaludNuvex: ObservableObject {
             return (comando, integraciones, accesos)
         }.value
         guard revision == actual, perfiles == modelo.profiles else { return }
-        comandoListo = comando
+        self.comando = comando
         agentes = integraciones
         accesos = comprobados
         modelo.chequeo?.confirmarAccesosLlavero(perfiles: perfiles, accesos: comprobados,
@@ -98,8 +100,10 @@ final class SaludNuvex: ObservableObject {
             ayudanteListo: modelo.motivoSinComprobar == .ayudanteNoResponde ? false : modelo.ayudanteListo,
             contrasenas: modelo.passwordStatuses, accesos: accesos, correo: preferencias.ajustes.correo,
             problemaCuenta: cuenta.problemaParaLeerCorreo, confirmacionPendiente: confirmar && !autorizado,
-            automatizacionSolicitada: politica != .noPermitir && (politica == .permitir || comandoListo == true),
-            comandoListo: comandoListo, agentes: agentes,
+            // Un comando que existe (aunque use otra copia) indica automatización configurada.
+            automatizacionSolicitada: politica != .noPermitir
+                && (politica == .permitir || comando == .instalado || comando == .otraCopia),
+            comando: comando, agentes: agentes,
             credencialesDeOtroDestino: Set(modelo.profiles.map(\.id).filter { !modelo.credencialVigente($0) })).pendientes
         return EstadoSalud.calcular(almacenIlegible: almacenIlegible, requierePermiso: requierePermiso,
                                     pendientes: pendientes)

@@ -10,6 +10,8 @@ Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pa
 - **Nuevo icono Hexa**: tres nodos que se completan al conectar, con el núcleo en verde cuando hay una VPN activa y una insignia con el número cuando hay varias. El sobre indica que se espera un código y el signo de admiración, que algo necesita atención. Con «Reducir movimiento» las animaciones se sustituyen por un dibujo fijo.
 - **General con un solo estado**: arriba aparece «Todo listo» o lo primero que falta, con el botón que lo resuelve. Debajo están Actualización de software, con un globo cuando hay una versión nueva, y «Avanzado», que reúne el ayudante, las copias de seguridad y el diagnóstico. Automatización sigue en la barra lateral, debajo de Códigos por correo.
 - **Desplegables más fáciles**: el título abre y cierra cada desplegable, no solo la flecha.
+- **Un problema, un botón**: si el comando `nuvex` usa otra copia de Nuvex, **Reparar comando** lo arregla con un clic y sin tocar los permisos de los asistentes; si la copia ya no existe, Nuvex lo repara solo.
+- **Diagnóstico más claro**: primero lo que necesita atención, cada problema con su botón; las comprobaciones correctas quedan resumidas y plegadas.
 - **Permiso tras actualizar**: si macOS necesita tu permiso para usar las contraseñas, el panel y General lo explican con **Permitir…**. Mientras tanto, las conexiones indican «Esperando tu permiso» en lugar de fallar al conectar.
 
 ### Mejoras
@@ -22,6 +24,10 @@ Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pa
 - Guardar o cerrar la sesión de Google ya no bloquea la interfaz mientras macOS pide permiso para el Llavero.
 
 ### Correcciones
+- Una cancelación o un túnel sin confirmar ya no se «descartan»: Nuvex vuelve a comprobar el túnel y, si sigue activo, ofrece **Desconectar**.
+- El aviso general del panel explica el problema concreto y ofrece su solución, en lugar de «Revisa los permisos».
+- El ayudante sin comprobar ya no aparece como «Sin instalar», y el aviso de autorización tras actualizar incluye **Preparar ayudante…**.
+- Si tus conexiones las guardó una versión más nueva, el panel ofrece **Buscar actualización…**.
 - Si el servidor rechaza un código que llegó más de un minuto después de pedirlo, Nuvex lo señala como causa probable: «El correo con el código llegó tarde», con cuánto tardó, y ofrece **Reintentar**.
 - **Cancelar** solo informa de que se canceló cuando el estado del túnel lo confirma. Si el túnel sigue activo, Nuvex vuelve a detenerlo y, si no lo consigue, lo indica en lugar de darlo por cancelado.
 - Dos órdenes de conectar a la vez sobre la misma VPN (por ejemplo, desde la app y la Terminal) ya no pueden arrancar dos motores. Cancelar detiene justo ese intento, aunque aún no hubiera llegado al ayudante, y solo se anuncia como cancelado si el túnel no quedó activo.

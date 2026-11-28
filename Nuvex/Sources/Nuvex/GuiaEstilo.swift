@@ -821,7 +821,7 @@ private struct FilasGuia: View {
 
     private func fila(_ vpn: VPNStatus, _ estado: EstadoUI, desde: Date? = nil, atajo: Int? = nil) -> some View {
         FilaVPN(vpn: vpn, estado: estado, passwordStatus: .saved, caidaEn: nil, conectandoDesde: desde,
-                atajo: atajo, bloqueada: false, alAlternar: {}, alConfigurar: {}, alDescartar: {})
+                atajo: atajo, bloqueada: false, alAlternar: {}, alConfigurar: {})
     }
 }
 

@@ -371,7 +371,9 @@ struct Desplegable<Contenido: View>: View {
 
     var body: some View {
         DisclosureGroup(isExpanded: abierto) {
-            contenido
+            // Un formulario centra lo que no ocupa el ancho de la fila: el
+            // modificador de Group se aplica a cada fila del contenido.
+            Group { contenido }.frame(maxWidth: .infinity, alignment: .leading)
         } label: {
             Text(titulo)
                 .frame(maxWidth: .infinity, alignment: .leading)

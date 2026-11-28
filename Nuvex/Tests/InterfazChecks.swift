@@ -97,6 +97,12 @@ struct InterfazChecks {
         let ocupado = Fallo.interpretar("otra operación sobre esta VPN sigue en curso")
         precondition(ocupado.titulo == "Otra operación sigue en curso" && ocupado.accion == .reintentar("Reintentar"))
         precondition(Fallo.cancelacionSinConfirmar.accion == .ninguna)
+        // Un estado en duda nunca se «descarta»: se comprueba.
+        precondition(EstadoEfectivo.error(.cancelacionSinConfirmar).accion == .comprobar)
+        precondition(EstadoEfectivo.error(Fallo.interpretar("la VPN ya esta activa")).accion == .comprobar)
+        precondition(Formato.primeraFrase("No se pudo instalar el ayudante: falta. Detalle técnico.") ==
+                     ("No se pudo instalar el ayudante: falta.", "Detalle técnico."))
+        precondition(Formato.primeraFrase("Una sola frase.") == ("Una sola frase.", nil))
         let tunel = Fallo.interpretar("ERROR:  Could not authenticate to the gateway. Please make sure tunnel mode is allowed by the gateway.")
         precondition(tunel.titulo == "El servidor rechazó el túnel")
         precondition(tunel.accion == .ajustes("Revisar…"))
@@ -269,10 +275,10 @@ struct InterfazChecks {
         let ajeno = RA.Asistente(nombre: "Codex", detectado: true, preparado: false, ajeno: true)
         precondition(RA.pendiente(comando: .ausente, asistentes: [sinPreparar]) == "Falta instalar el comando nuvex.",
                      "el comando va primero")
-        precondition(RA.pendiente(comando: .noIncluido, asistentes: []) == "Esta compilación no incluye el comando nuvex.",
+        precondition(RA.pendiente(comando: .noIncluido, asistentes: []) == "Esta copia de Nuvex no incluye el comando nuvex.",
                      "no se pide instalar un comando que esta compilación no trae")
-        precondition(RA.pendiente(comando: .ajeno, asistentes: []) == "Ya existe otro comando nuvex. Revisa el diagnóstico.")
-        precondition(RA.pendiente(comando: .otraCopia, asistentes: []) == "El comando nuvex apunta a otra copia de Nuvex.")
+        precondition(RA.pendiente(comando: .ajeno, asistentes: []) == "Hay otro programa llamado nuvex que Nuvex no modifica.")
+        precondition(RA.pendiente(comando: .otraCopia, asistentes: [])?.hasPrefix("El comando nuvex usa otra copia de Nuvex.") == true)
         precondition(RA.pendiente(comando: .instalado, asistentes: []) == nil,
                      "abrir al iniciar sesión es una elección aparte: no impide que la integración esté instalada")
         // Disponibilidad efectiva: política, exclusiones e inicio de sesión.

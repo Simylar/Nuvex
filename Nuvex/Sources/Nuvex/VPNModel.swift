@@ -7,7 +7,17 @@ final class VPNModel: ObservableObject {
     @Published var profiles: [VPNProfile] = []
     @Published var passwordStatuses: [String: PasswordStatus] = [:]
     @Published var estados: [String: EstadoUI] = [:] { didSet { programarAnuncios() } }
-    @Published var ultimoError: String?
+    /// Error de la última operación que no pertenece a una fila. Cambiarlo
+    /// directamente retira la acción anterior; `avisar` fija ambos.
+    @Published var ultimoError: String? { didSet { if !fijandoAviso { accionAviso = nil } } }
+    /// Lo que resuelve `ultimoError`, si Nuvex lo sabe.
+    @Published private(set) var accionAviso: AccionAviso?
+    private var fijandoAviso = false
+    /// Conexiones cuyo estado dudoso se está volviendo a consultar.
+    private var comprobandoEstados: Set<String> = []
+    /// Intentos de conexión iniciados por conexión: una consulta de un fallo
+    /// anterior no puede resolver el de un intento posterior.
+    private var intentosIniciados: [String: Int] = [:]
     @Published var errorConsulta: String?
     /// Motivo de la última consulta fallida; distingue un ayudante que no
     /// responde (hay que prepararlo) de un fallo transitorio (basta reintentar).
@@ -140,6 +150,9 @@ final class VPNModel: ObservableObject {
         } catch {
             Log.escribir("automatizacion estado=actualizacion_fallida")
         }
+        if Preferencias.shared.ajustes.politicaAsistentes != .noPermitir {
+            IntegracionAsistentes.repararSiQuedoHuerfano()
+        }
         VPNNotifications.shared.reconnect = { [weak self] id in
             Task { @MainActor in self?.reconectarDesdeAviso(id) }
         }
@@ -151,6 +164,12 @@ final class VPNModel: ObservableObject {
                 guard let self else { return }
                 AperturaAjustes.abrir(self, conexion: id)
             }
+        }
+        VPNNotifications.shared.prepararAyudante = { [weak self] in
+            Task { @MainActor in self?.instalarAyudante() }
+        }
+        VPNNotifications.shared.abrirAyudante = { [weak self] in
+            Task { @MainActor in if let self { AperturaAjustes.abrir(self, pagina: .ayudante) } }
         }
         VPNNotifications.shared.abrirActualizacion = { [weak self] in
             Task { @MainActor in self?.actualizaciones?.mostrar() }
@@ -593,7 +612,7 @@ final class VPNModel: ObservableObject {
             return
         }
         guard errorConsulta == nil else {
-            ultimoError = "Vuelve a comprobar el estado antes de conectar."
+            avisar("Vuelve a comprobar el estado antes de conectar.", accion: .comprobarEstado)
             refrescar()
             return
         }
@@ -637,6 +656,7 @@ final class VPNModel: ObservableObject {
 
     private func iniciarConexion(_ vpn: VPNStatus, automaticamente: Bool = false) {
         guard estado(vpn) != .conectando else { return }
+        intentosIniciados[vpn.id, default: 0] &+= 1
         let inicioIntento = Date()
         caidas.nuevoIntento(vpn.id)
         let usoCorreo = prepararUsoCorreo(para: vpn.id) { mensaje in
@@ -733,6 +753,7 @@ final class VPNModel: ObservableObject {
             usoCorreo.cancelar()
             inicioConexion.removeValue(forKey: id)
             estados[id] = .error(e.falloParaFila)
+            if e.falloParaFila.accion == .ninguna { programarComprobacion(id) }
             let avisarAutomaticamente = automaticamente &&
                 (EntornoNuvex.defaults.object(forKey: "avisarDesconexion") as? Bool ?? true)
             if reconexionesDesdeAviso.remove(id) != nil || avisarAutomaticamente {
@@ -758,6 +779,7 @@ final class VPNModel: ObservableObject {
                 detalle: "El ayudante informó que el túnel inició, pero Nuvex no pudo confirmarlo al consultar su estado.",
                 accion: .ninguna))
             self.refrescar()
+            self.programarComprobacion(vpn.id)
         }
     }
 
@@ -825,6 +847,70 @@ final class VPNModel: ObservableObject {
         cancelacionesSinConfirmar.insert(id)
         estados[id] = .error(fallo)
         ultimoError = "\(fallo.titulo). \(fallo.detalle)"
+        programarComprobacion(id)
+    }
+
+    func avisar(_ texto: String?, accion: AccionAviso?) {
+        fijandoAviso = true
+        ultimoError = texto
+        accionAviso = texto == nil ? nil : accion
+        fijandoAviso = false
+    }
+
+    /// Botón «Comprobar» de una fila. Un fallo que dejó el túnel en duda se
+    /// resuelve consultando su estado real; en otro caso, se refresca todo.
+    func comprobarEstado(_ id: String) {
+        guard case .error(let fallo) = estados[id], fallo.accion == .ninguna else {
+            refrescar()
+            return
+        }
+        guard comprobandoEstados.insert(id).inserted else { return }
+        #if DEBUG
+        if esMuestra { comprobandoEstados.remove(id); return }
+        #endif
+        let intento = intentosIniciados[id, default: 0]
+        Task.detached(priority: .userInitiated) {
+            let consulta = try? Self.ejecutar(args: ["list"])
+            await MainActor.run {
+                self.comprobandoEstados.remove(id)
+                self.resolverEstadoDudoso(id, consulta: consulta, intento: intento)
+                self.refrescar()
+            }
+        }
+    }
+
+    /// Tras un fallo que deja el túnel en duda, una sola consulta automática:
+    /// si aclara el estado, la persona no tiene nada que descartar.
+    private func programarComprobacion(_ id: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            MainActor.assumeIsolated { self?.comprobarEstado(id) }
+        }
+    }
+
+    /// Aplica la consulta a un fallo en duda: sin túnel, la fila vuelve a
+    /// «Desconectada»; con túnel, muestra la conexión real para desconectarla.
+    /// Si la consulta no confirma nada, el fallo sigue con «Comprobar».
+    @discardableResult
+    func resolverEstadoDudoso(_ id: String, consulta: Resultado?, intento: Int? = nil) -> Bool {
+        guard case .error(let fallo) = estados[id], fallo.accion == .ninguna,
+              intento == nil || intento == intentosIniciados[id, default: 0] else { return false }
+        let deCancelacion = ultimoError?.hasPrefix(Fallo.cancelacionSinConfirmar.titulo) == true
+        let cancelacionPendiente = cancelacionesSinConfirmar.contains(id)
+        if aplicarDesconexionConfirmada(id, consulta: consulta) {
+            estados.removeValue(forKey: id)
+            // La cancelación quedó confirmada: Terminal la recibe como tal.
+            if cancelacionPendiente { canceladas.insert(id) }
+            if deCancelacion { avisar(nil, accion: nil) }
+            return true
+        }
+        guard let consulta, consulta.codigo == 0, let datos = consulta.salida.data(using: .utf8),
+              let lista = try? JSONDecoder().decode([VPNStatus].self, from: datos),
+              let estado = lista.first(where: { $0.id == id }), estado.connected else { return false }
+        revisionEstado += 1
+        if let indice = vpns.firstIndex(where: { $0.id == id }) { vpns[indice] = estado }
+        estados.removeValue(forKey: id)
+        if deCancelacion { avisar(nil, accion: nil) }
+        return true
     }
 
     func conexionEnCurso(_ id: String) -> Bool {
@@ -914,8 +1000,12 @@ final class VPNModel: ObservableObject {
                     let installError = detail.isEmpty ?
                         "No se pudo instalar el ayudante (código \(result.codigo))." :
                         "No se pudo instalar el ayudante: \(detail)."
-                    self.ultimoError = result.codigo == 0 ? errorPrevio :
-                        [errorPrevio, installError].compactMap { $0 }.joined(separator: " ")
+                    if result.codigo == 0 {
+                        self.ultimoError = errorPrevio
+                    } else {
+                        self.avisar([errorPrevio, installError].compactMap { $0 }.joined(separator: " "),
+                                    accion: .prepararAyudante)
+                    }
                     if desdeGuardado {
                         self.mensajeConfiguracion = result.codigo == 0 ? "Cambios guardados y aplicados." :
                             "La configuración se guardó; el ayudante se actualizará al conectar."
@@ -936,8 +1026,8 @@ final class VPNModel: ObservableObject {
             } catch {
                 await MainActor.run {
                     self.instalandoAyudante = false
-                    self.ultimoError = [errorPrevio, error.localizedDescription]
-                        .compactMap { $0 }.joined(separator: " ")
+                    self.avisar([errorPrevio, error.localizedDescription].compactMap { $0 }.joined(separator: " "),
+                                accion: .prepararAyudante)
                     if desdeGuardado {
                         self.mensajeConfiguracion = "La configuración se guardó; el ayudante se actualizará al conectar."
                         self.resumenGuardado?.ayudante = .fallo(error.localizedDescription)
@@ -961,7 +1051,8 @@ final class VPNModel: ObservableObject {
                 if !self.aplicarDesconexionConfirmada(vpn.id, consulta: consulta) {
                     self.caidas.retirarSolicitud(vpn.id)
                     let detail = resultado?.error.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    self.ultimoError = detail.isEmpty ? "No se pudo confirmar la desconexión. Vuelve a intentarlo." : detail
+                    self.avisar(detail.isEmpty ? "No se pudo confirmar la desconexión de «\(vpn.name)»." : detail,
+                                accion: .desconectar(vpn.id))
                 }
                 self.refrescar()
             }
@@ -1013,9 +1104,9 @@ final class VPNModel: ObservableObject {
                 await MainActor.run {
                     self.cargandoConfiguracion = false
                     self.datosMasNuevos = masNuevos
-                    self.ultimoError = masNuevos
+                    self.avisar(masNuevos
                         ? "Tus conexiones las guardó una versión más nueva de Nuvex. Actualiza Nuvex para usarlas; no se modificarán."
-                        : "No se pudo leer la configuración."
+                        : "No se pudo leer la configuración.", accion: masNuevos ? .buscarActualizacion : nil)
                     self.errorCargaConfiguracion = self.ultimoError
                 }
                 return
@@ -1243,7 +1334,7 @@ final class VPNModel: ObservableObject {
             mensajeConfiguracion = nil
             let resumen = ResumenGuardado(conexiones: recuperacionFallida ? .pendiente(failure) : .fallo(failure))
             resumenGuardado = resumen
-            ultimoError = recuperacionFallida ? failure : "No se guardaron los cambios: \(failure)"
+            avisar(recuperacionFallida ? failure : "No se guardaron los cambios: \(failure)", accion: .abrirAjustes(nil))
             if recuperacionFallida { cargarConfiguracion() }
             alFinalizar?(ResultadoGuardado(id: operacion, resumen: resumen, idsConfirmados: []))
         case .guardado(let g):
@@ -1252,7 +1343,7 @@ final class VPNModel: ObservableObject {
             resumenGuardado = resumen
             let keychainError = keychainErrors.isEmpty ? nil :
                 "Se guardaron las conexiones, pero hubo errores en el Llavero: \(keychainErrors.joined(separator: " "))"
-            ultimoError = keychainError
+            avisar(keychainError, accion: .abrirAjustes(nil))
             mensajeConfiguracion = keychainErrors.isEmpty ?
                 (shouldInstall ? (canInstallNow ? "Cambios guardados. Aplicando…" :
                     "Cambios guardados. Nuvex preparará el ayudante al volver a conectar.") :

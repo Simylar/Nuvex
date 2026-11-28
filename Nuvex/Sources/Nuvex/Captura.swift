@@ -122,7 +122,7 @@ enum Captura {
                     nombre: "panel-estado-desconocido-\(sufijo)", en: carpeta, oscuro: oscuro)
             guardar(FilaVPN(vpn: modelo.vpns[1], estado: .conectando, passwordStatus: .saved, caidaEn: nil,
                             esperandoCodigo: true, atajo: 1, bloqueada: false,
-                            alAlternar: {}, alConfigurar: {}, alDescartar: {})
+                            alAlternar: {}, alConfigurar: {})
                 .frame(width: Tamano.panel).background(.background),
                     nombre: "fila-codigo-\(sufijo)", en: carpeta, oscuro: oscuro)
             // Rechazos tras pedir el código y de autenticación, con detalles abiertos.
@@ -130,7 +130,7 @@ enum Captura {
                                          ("autenticacion", "Could not authenticate to gateway")] {
                 guardar(FilaVPN(vpn: modelo.vpns[2], estado: .error(Fallo.interpretar(salida)), passwordStatus: .saved,
                                 caidaEn: nil, atajo: 3, bloqueada: false,
-                                alAlternar: {}, alConfigurar: {}, alDescartar: {}, detallesAbiertosAlInicio: true)
+                                alAlternar: {}, alConfigurar: {}, detallesAbiertosAlInicio: true)
                     .frame(width: Tamano.panel).background(.background),
                         nombre: "fila-\(nombreFila)-\(sufijo)", en: carpeta, oscuro: oscuro)
             }
@@ -181,6 +181,18 @@ enum Captura {
         borradores.seleccion = .automatizacion
         guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 820, height: 720),
                 nombre: "ajustes-automatizacion-claro", en: carpeta, oscuro: false)
+        // Diagnóstico con un problema y su reparación; lo correcto, plegado y desplegado.
+        DiagnosticoLocal.muestraConProblema = true
+        for oscuro in [false, true] {
+            for abiertas in [false, true] {
+                DiagnosticoLocal.muestraCorrectasAbiertas = abiertas
+                guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 780, height: 1400),
+                        nombre: "ajustes-diagnostico-problema\(abiertas ? "-abierto" : "")-\(oscuro ? "oscuro" : "claro")",
+                        en: carpeta, oscuro: oscuro)
+            }
+        }
+        DiagnosticoLocal.muestraConProblema = false
+        DiagnosticoLocal.muestraCorrectasAbiertas = false
         for oscuro in [false, true] {
             guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 900, height: 1080),
                     nombre: "ajustes-automatizacion-completo-\(oscuro ? "oscuro" : "claro")",

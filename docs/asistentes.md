@@ -63,6 +63,8 @@ globalmente porque ampliaría la confianza a un comando ajeno.
 
 Tras actualizar Nuvex, las skills que ya gestionaba se sincronizan automáticamente. Las reglas continúan siendo válidas porque apuntan al enlace estable; **Volver a comprobar** informa si queda algún pendiente.
 
+Si el comando apunta a otra copia de Nuvex (por ejemplo, una compilación de desarrollo), General y Automatización ofrecen **Reparar comando**: solo vuelve a apuntar el enlace a esta copia, sin reinstalar skills ni cambiar las reglas de los agentes. Si la copia a la que apuntaba ya no existe, Nuvex lo repara sin preguntar al abrirse, salvo que la automatización esté bloqueada. Un archivo `nuvex` que no creó Nuvex nunca se reemplaza.
+
 ## Antes de salir de casa
 
 Ejecuta `nuvex diagnostico`. Para conectar a distancia hace falta:

@@ -13,6 +13,8 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
     var ignorar: ((String) -> Void)?
     var abrirAjustes: ((String?) -> Void)?
     var abrirActualizacion: (() -> Void)?
+    var prepararAyudante: (() -> Void)?
+    var abrirAyudante: (() -> Void)?
 
     private enum Categoria {
         static let desconexion = "VPN_DISCONNECTED"
@@ -27,6 +29,7 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
         static let ignorar = "IGNORAR"
         static let ajustes = "AJUSTES"
         static let ver = "VER"
+        static let preparar = "PREPARAR"
     }
 
     /// Sin paquete .app (compilaciones de depuración) el centro de avisos no existe.
@@ -42,13 +45,15 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
         let ignorar = UNNotificationAction(identifier: Accion.ignorar, title: "Ignorar", options: [])
         let ajustes = UNNotificationAction(identifier: Accion.ajustes, title: "Abrir Ajustes", options: [.foreground])
         let ver = UNNotificationAction(identifier: Accion.ver, title: "Ver novedades", options: [.foreground])
+        // macOS muestra su propio diálogo de autorización: la app pasa al frente.
+        let preparar = UNNotificationAction(identifier: Accion.preparar, title: "Preparar ayudante…", options: [.foreground])
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.setNotificationCategories([
             UNNotificationCategory(identifier: Categoria.desconexion, actions: [reconectar, ignorar], intentIdentifiers: []),
             UNNotificationCategory(identifier: Categoria.reconexionFallida, actions: [reintentar, ajustes], intentIdentifiers: []),
             UNNotificationCategory(identifier: Categoria.actualizacion, actions: [ver], intentIdentifiers: []),
-            UNNotificationCategory(identifier: Categoria.ayudante, actions: [], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Categoria.ayudante, actions: [preparar], intentIdentifiers: []),
             UNNotificationCategory(identifier: Categoria.asistente, actions: [], intentIdentifiers: []),
         ])
         // La autorización se pide desde Ajustes, en contexto. Solicitarla al
@@ -88,7 +93,7 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
     func avisoAyudante() {
         let content = UNMutableNotificationContent()
         content.title = "Nuvex necesita tu autorización"
-        content.body = "Esta versión actualiza el ayudante de red. Ábrelo desde el menú de Nuvex y pulsa Autorizar."
+        content.body = "Esta versión actualiza el ayudante de red. Pulsa Preparar ayudante; macOS pedirá tu autorización."
         content.categoryIdentifier = Categoria.ayudante
         content.sound = .default
         publicar(content, id: "ayudante-pendiente")
@@ -119,7 +124,7 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
         let content = UNMutableNotificationContent()
         content.title = "«Oficina» se desconectó"
         content.body = "Así se verá el aviso cuando una VPN pierda la conexión. Este es solo un ejemplo."
-        content.categoryIdentifier = Categoria.ayudante
+        content.categoryIdentifier = Categoria.asistente
         content.sound = .default
         publicar(content, id: "prueba")
     }
@@ -184,6 +189,10 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
         switch (contenido.categoryIdentifier, response.actionIdentifier) {
         case (Categoria.actualizacion, _):
             abrirActualizacion?()
+        case (Categoria.ayudante, Accion.preparar):
+            prepararAyudante?()
+        case (Categoria.ayudante, _):
+            abrirAyudante?()
         case (_, Accion.ignorar):
             if let id { ignorar?(id) }
         case (_, Accion.ajustes):

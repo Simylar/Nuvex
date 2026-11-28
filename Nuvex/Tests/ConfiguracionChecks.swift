@@ -322,6 +322,19 @@ struct ConfiguracionChecks {
         estado.comandoListo = false
         estado.agentes = ["codex": false]
         precondition(Set(estado.pendientes.map(\.id)) == ["comando", "agente.codex"])
+        // El comando se repara con un clic; lo ajeno solo se muestra.
+        estado.agentes = [:]
+        func comando(_ estado: EstadoCapacidades) -> PendienteCapacidad? { estado.pendientes.first { $0.id == "comando" } }
+        estado.comando = .otraCopia
+        precondition(comando(estado)?.destino == .repararComando && comando(estado)?.accion == "Reparar comando")
+        estado.comando = .ausente
+        precondition(comando(estado)?.destino == .repararComando && comando(estado)?.accion == "Instalar comando")
+        estado.comando = .ajeno
+        precondition(comando(estado)?.destino == .mostrarComando, "un archivo ajeno nunca se reemplaza")
+        estado.comando = .instalado
+        precondition(comando(estado) == nil)
+        estado.comando = nil; estado.comandoListo = nil
+        precondition(comando(estado) == nil, "sin comprobar no se anuncia un problema")
         try comprobarPlanCredenciales(base: base)
         print("Configuración: restauración, recuperación, permisos conservados, resultados de importación, acciones pendientes y credenciales por destino comprobados")
     }

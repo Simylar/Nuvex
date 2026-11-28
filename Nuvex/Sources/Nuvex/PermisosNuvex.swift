@@ -34,6 +34,7 @@ struct SeccionPermisosNuvex: View {
     @State private var accesos: [String: AccesoLlavero] = [:]
     @State private var agentes: [String: Bool] = [:]
     @State private var comandoListo = false
+    @State private var comando: ResumenAutomatizacion.Comando?
     @State private var integracionesComprobadas = false
     @State private var detalleExpandido: Bool
     @State private var revisionComprobacion = UUID()
@@ -59,8 +60,8 @@ struct SeccionPermisosNuvex: View {
             contrasenas: modelo.passwordStatuses, accesos: accesos, correo: preferencias.ajustes.correo,
             problemaCuenta: cuenta.problemaParaLeerCorreo, confirmacionPendiente: confirmar && !usoAutorizado,
             automatizacionSolicitada: preferencias.ajustes.politicaAsistentes != .noPermitir
-                && (preferencias.ajustes.politicaAsistentes == .permitir || comandoListo),
-            comandoListo: integracionesComprobadas ? comandoListo : nil, agentes: agentes,
+                && (preferencias.ajustes.politicaAsistentes == .permitir || comandoListo || comando == .otraCopia),
+            comando: integracionesComprobadas ? comando : nil, agentes: agentes,
             credencialesDeOtroDestino: Set(modelo.profiles.map(\.id).filter { !modelo.credencialVigente($0) })).pendientes
     }
 
@@ -139,9 +140,12 @@ struct SeccionPermisosNuvex: View {
                     HStack { accionesComprobacion }.fixedSize()
                     VStack(alignment: .leading, spacing: Espacio.s) { accionesComprobacion }
                 }
+                // Dentro de un desplegable, lo que no ocupa el ancho se centra.
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(trabajando)
                 Text("El acceso al Llavero se comprueba por contraseña y puede cambiar al bloquearlo. «Comprobar acceso» puede mostrar diálogos de macOS. Si ofrece «Permitir siempre», elige esa opción para conservar el acceso de esta copia firmada de Nuvex.")
                     .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 LabeledContent("Confirmación inicial", value: confirmar ? (usoAutorizado ? "Sin confirmación pendiente" : "Pendiente") : "Desactivada por ti")
                 Toggle("Confirmar con Touch ID la primera vez", isOn: $confirmar)
                 TituloGrupoPermisos("Recibir códigos")
@@ -187,6 +191,7 @@ struct SeccionPermisosNuvex: View {
                         Text(resultado).foregroundStyle(Paleta.avisoTexto).textSelection(.enabled)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         } header: {
             Text("Permisos y capacidades")
@@ -276,6 +281,7 @@ struct SeccionPermisosNuvex: View {
         if modelo.esMuestra {
             accesos = Dictionary(uniqueKeysWithValues: modelo.profiles.map { ($0.id, .disponible) })
             comandoListo = true
+            comando = .instalado
             agentes = ["codex": true, "claude": true]
             integracionesComprobadas = true
             comprobandoEstado = false
@@ -285,7 +291,8 @@ struct SeccionPermisosNuvex: View {
         let revision = UUID()
         revisionComprobacion = revision
         comprobandoEstado = true
-        comandoListo = IntegracionAsistentes.estadoComando() == .instalado
+        comando = IntegracionAsistentes.estadoComando().resumen
+        comandoListo = comando == .instalado
         agentes = Dictionary(uniqueKeysWithValues: IntegracionAsistentes.destinos.compactMap { destino in
             guard IntegracionAsistentes.estado(destino) != .sinHerramienta else { return nil }
             return (destino.id, IntegracionAsistentes.estado(destino) == .instalada
@@ -348,6 +355,13 @@ struct SeccionPermisosNuvex: View {
         case .cuentaGoogle: abrir(.cuentaGoogle)
         case .automatizacion: abrir(.automatizacion)
         case .contrasenas(let id): comprobarContrasenas(id: id)
+        case .repararComando:
+            mensaje = nil
+            do { try IntegracionAsistentes.instalarComando() }
+            catch { mensaje = "No se pudo reparar el comando: \(error.localizedDescription)" }
+            Task { await refrescar() }
+        case .mostrarComando:
+            NSWorkspace.shared.activateFileViewerSelecting([IntegracionAsistentes.enlace])
         case .confirmacionInicial:
             comprobandoContrasenas = true
             mensaje = nil

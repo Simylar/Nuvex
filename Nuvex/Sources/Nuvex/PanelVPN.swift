@@ -23,7 +23,6 @@ struct FilaVPN: View {
     let bloqueada: Bool
     let alAlternar: () -> Void
     let alConfigurar: () -> Void
-    let alDescartar: () -> Void
     var alCancelar: () -> Void = {}
     var alComprobar: () -> Void = {}
     var alPrepararAyudante: () -> Void = {}
@@ -33,6 +32,8 @@ struct FilaVPN: View {
     /// macOS debe autorizar antes el uso de las contraseñas: la fila espera
     /// al aviso «Permitir…» del panel en lugar de ofrecer Conectar.
     var esperandoPermiso = false
+    /// Sustituye la descripción cuando el modelo sabe algo más del túnel.
+    var avisoEstado: String? = nil
 
     @State private var hover = false
     /// Solo para muestras de depuración: dibuja la fila con los detalles abiertos.
@@ -209,7 +210,7 @@ struct FilaVPN: View {
     }
 
     private var descripcion: (Date) -> String {
-        { ahora in pidePermiso ? "Esperando tu permiso" : efectivo.descripcion(ahora: ahora) }
+        { ahora in pidePermiso ? "Esperando tu permiso" : avisoEstado ?? efectivo.descripcion(ahora: ahora) }
     }
 
     private var circulo: some View {
@@ -242,7 +243,7 @@ struct FilaVPN: View {
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
         case .ninguna:
-            BotonFila(titulo: "Desconectando…", accion: {}).disabled(true)
+            BotonFila(titulo: efectivo == .desconectando ? "Desconectando…" : "Comprobando…", accion: {}).disabled(true)
         case .desconectar:
             BotonFila(titulo: "Desconectar", accion: alAlternar)
                 .disabled(bloqueada)
@@ -283,9 +284,6 @@ struct FilaVPN: View {
                 .modifier(AtajoNumerico(numero: atajo))
                 .accessibilityLabel("\(titulo.replacingOccurrences(of: "…", with: "")) en los ajustes de \(vpn.name)")
             if case .error = efectivo { chevron }
-        case .descartar:
-            BotonFila(titulo: "Descartar", accion: alDescartar)
-            chevron
         }
     }
 
@@ -452,6 +450,18 @@ struct PanelVPN: View {
         openSettings()
     }
 
+    private func resolverAviso(_ accion: AccionAviso?) {
+        switch accion {
+        case .prepararAyudante?: modelo.instalarAyudante()
+        case .comprobarEstado?: modelo.refrescar()
+        case .buscarActualizacion?: modelo.actualizaciones?.mostrar()
+        case .desconectar(let id)?:
+            if let vpn = modelo.vpns.first(where: { $0.id == id }) { modelo.desconectar(vpn) }
+        case .abrirAjustes(let id)?: abrirAjustes(id)
+        case nil: Log.mostrar()
+        }
+    }
+
     /// Un error que no corresponde a ninguna fila (por ejemplo, del ayudante).
     private var errorGeneral: String? {
         modelo.ultimoError
@@ -531,8 +541,13 @@ struct PanelVPN: View {
                         ? "Actualiza Nuvex para usar estos datos."
                         : "Tus datos guardados se conservan. Vuelve a cargarlos para continuar.",
                     simbolo: "exclamationmark.triangle") {
-            Button("Volver a cargar") { modelo.cargarConfiguracion(); modelo.refrescar() }
-                .estiloBoton(.principal).disabled(modelo.cargandoConfiguracion)
+            if modelo.datosMasNuevos, let actualizaciones = modelo.actualizaciones {
+                // Volver a cargar no puede resolverlo: hace falta la versión nueva.
+                Button("Buscar actualización…") { actualizaciones.mostrar() }.estiloBoton(.principal)
+            } else {
+                Button("Volver a cargar") { modelo.cargarConfiguracion(); modelo.refrescar() }
+                    .estiloBoton(.principal).disabled(modelo.cargandoConfiguracion)
+            }
             Button("Mostrar registro") { Log.mostrar() }.estiloBoton(.secundario)
         }
         .padding(Espacio.xl)
@@ -556,12 +571,13 @@ struct PanelVPN: View {
                         bloqueada: modelo.instalandoAyudante || modelo.guardandoConfiguracion,
                         alAlternar: { modelo.alternar(vpn) },
                         alConfigurar: { abrirAjustes(vpn.id) },
-                        alDescartar: { modelo.descartarAviso(vpn.id) },
                         alCancelar: { modelo.cancelarConexion(vpn.id) },
-                        alComprobar: { modelo.refrescar() },
+                        alComprobar: { modelo.comprobarEstado(vpn.id) },
                         alPrepararAyudante: { modelo.instalarAyudante() },
                         accionGlobalVisible: modelo.errorConsulta != nil,
-                        esperandoPermiso: salud.requierePermiso)
+                        esperandoPermiso: salud.requierePermiso,
+                        avisoEstado: vpn.connected && modelo.cancelacionesSinConfirmar.contains(vpn.id)
+                            ? "El túnel sigue activo" : nil)
             }
         }
     }
@@ -608,17 +624,26 @@ struct PanelVPN: View {
             NotaConAccion(simbolo: "exclamationmark.circle.fill", color: Paleta.aviso,
                           texto: "No se pudo comprobar el estado. Vuelve a intentarlo antes de conectar.",
                           accion: "Reintentar") { modelo.refrescar() }
-        } else if errorGeneral != nil, modelo.errorCargaConfiguracion == nil {
+        } else if let errorGeneral, modelo.errorCargaConfiguracion == nil {
+            // El problema concreto, redactado, y la acción que lo resuelve.
+            let partes = Formato.primeraFrase(Redaccion.texto(errorGeneral))
             VStack(alignment: .leading, spacing: Espacio.s) {
                 NotaConAccion(simbolo: "exclamationmark.circle.fill", color: Paleta.aviso,
-                              texto: "No se completó la operación. Revisa los permisos o vuelve a intentarlo.",
-                              accion: "Revisar") { abrirAjustes() }
-                Desplegable("Detalles del problema") {
-                    // Detalle redactado: se puede copiar sin exponer direcciones ni correos.
-                    Text(Redaccion.texto(errorGeneral ?? "")).font(Tipo.nota).textSelection(.enabled)
-                    Button("Mostrar registro") { Log.mostrar() }.buttonStyle(.link)
+                              texto: partes.frase,
+                              accion: modelo.accionAviso?.titulo ?? "Mostrar registro",
+                              ocupado: modelo.accionAviso == .prepararAyudante && modelo.instalandoAyudante) {
+                    resolverAviso(modelo.accionAviso)
                 }
-                .font(Tipo.nota).padding(.horizontal, Espacio.m)
+                if let resto = partes.resto {
+                    Desplegable("Detalles del problema") {
+                        Text(resto).font(Tipo.nota).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if modelo.accionAviso != nil {
+                            Button("Mostrar registro") { Log.mostrar() }.buttonStyle(.link)
+                        }
+                    }
+                    .font(Tipo.nota).padding(.horizontal, Espacio.m)
+                }
             }
         }
         if salud.requierePermiso {

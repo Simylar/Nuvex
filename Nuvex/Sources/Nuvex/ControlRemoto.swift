@@ -627,26 +627,39 @@ final class ControlRemoto {
         return lista.enumerated().sorted { (indice($0.element), $0.offset) < (indice($1.element), $1.offset) }.map(\.element)
     }
 
-    func diagnostico() -> [Comprobacion] {
-        var lista: [(AreaDiagnostico, Comprobacion)] = [
-            (.app, Comprobacion(nombre: "Nuvex", ok: true, detalle: "Versión \(InfoVersion.actual.descripcion)")),
+    func diagnostico() -> [Comprobacion] { entradasDiagnostico().map(\.comprobacion) }
+
+    /// Comprobaciones locales con la reparación que ofrece la app para cada
+    /// fallo. Terminal recibe solo las comprobaciones: el protocolo no cambia.
+    func entradasDiagnostico() -> [EntradaDiagnostico] {
+        let noResponde = modelo.motivoSinComprobar == .ayudanteNoResponde
+        let ayudanteOk = modelo.ayudanteListo == true && modelo.errorConsulta == nil
+        let reparacionAyudante: ReparacionDiagnostico? = ayudanteOk || modelo.profiles.isEmpty ? nil
+            : noResponde || modelo.ayudanteListo == false ? .prepararAyudante : .comprobarEstado
+        let politica = preferencias.politicaAsistentes
+        var lista: [(AreaDiagnostico, Comprobacion, ReparacionDiagnostico?)] = [
+            (.app, Comprobacion(nombre: "Nuvex", ok: true, detalle: "Versión \(InfoVersion.actual.descripcion)"), nil),
             (.automatizacion, Comprobacion(nombre: "Control remoto", ok: disponible,
-                         detalle: disponible ? "Disponible" : "No pudo iniciar; cierra otras copias de Nuvex y vuelve a abrir la app")),
-            (.red, Comprobacion(nombre: "Ayudante de red", ok: modelo.ayudanteListo == true && modelo.errorConsulta == nil,
-                         detalle: modelo.motivoSinComprobar == .ayudanteNoResponde
+                         detalle: disponible ? "Disponible" : "No pudo iniciar; cierra otras copias de Nuvex y vuelve a abrir la app"), nil),
+            (.red, Comprobacion(nombre: "Ayudante de red", ok: ayudanteOk,
+                         detalle: noResponde
                             ? "No responde; en la Mac, abre Nuvex y pulsa Preparar…"
-                            : modelo.ayudanteListo == true ? "Al día" : "No está vigente o no pudo comprobarse; revisa el ayudante en la Mac")),
-            (.automatizacion, Comprobacion(nombre: "Permiso para asistentes", ok: preferencias.politicaAsistentes == .permitir,
+                            : ayudanteOk ? "Al día"
+                            : modelo.ayudanteListo == false ? "Necesita prepararse de nuevo; macOS pedirá autorización"
+                            : "Aún no se pudo consultar"), reparacionAyudante),
+            // Pedir confirmación o no permitir son decisiones válidas, no fallos.
+            (.automatizacion, Comprobacion(nombre: "Permiso para asistentes", ok: true,
                          detalle: ["noPermitir": "No permitido", "preguntar": "Pide confirmación en la Mac",
-                                   "permitir": "Conectan sin preguntar"][preferencias.politicaAsistentes.rawValue] ?? "")),
+                                   "permitir": "Conectan sin preguntar"][politica.rawValue] ?? ""), nil),
             (.contrasenas, Comprobacion(nombre: "Confirmación inicial con Touch ID", ok: !SecurityPreferences.needsInitialConfirmation(),
-                         detalle: SecurityPreferences.needsInitialConfirmation() ? "Pendiente: autoriza desde General en la Mac" : "Sin confirmación pendiente")),
+                         detalle: SecurityPreferences.needsInitialConfirmation() ? "Pendiente: autoriza desde General en la Mac" : "Sin confirmación pendiente"),
+             SecurityPreferences.needsInitialConfirmation() ? .confirmacionInicial : nil),
             (.app, Comprobacion(nombre: "Firma de la app", ok: modelo.chequeo?.firmaEstable ?? false,
-                         detalle: modelo.chequeo?.firmaEstable == true ? "Estable" : "Identidad estable no comprobada; el Llavero puede preguntar tras actualizar")),
+                         detalle: modelo.chequeo?.firmaEstable == true ? "Estable" : "Identidad estable no comprobada; el Llavero puede preguntar tras actualizar"), nil),
             (.app, Comprobacion(nombre: "Cambio de identidad de la app", ok: modelo.chequeo != nil && modelo.chequeo?.llaveroPendiente == false,
                          detalle: modelo.chequeo?.llaveroPendiente == true
                             ? "Identidad cambiada; comprueba el acceso a cada contraseña en General"
-                            : "Sin cambio comprobado; esto no acredita acceso al Llavero")),
+                            : "Sin cambio comprobado; esto no acredita acceso al Llavero"), nil),
         ]
         for vpn in modelo.vpns where vpn.enabled {
             var problemas: [String] = []
@@ -660,14 +673,21 @@ final class ControlRemoto {
             if modelo.passwordStatuses[vpn.id] == .saved && !modelo.credencialVigente(vpn.id) {
                 problemas.append("vuelve a escribir la contraseña en Ajustes: no se confirmó que sea de este servidor")
             }
-            if preferencias.bloqueadasParaAsistentes.contains(vpn.id) { problemas.append("no disponible para asistentes") }
             let correo = preferencias.correo[vpn.id] != nil ? "código por correo" : "código a mano si lo pide"
+            // Excluirla de los asistentes es una decisión: se informa, no falla.
+            let excluida = preferencias.bloqueadasParaAsistentes.contains(vpn.id) ? " · no disponible para asistentes" : ""
             lista.append((.conexiones, Comprobacion(nombre: "«\(vpn.name)»", ok: problemas.isEmpty,
                                       detalle: problemas.isEmpty
-                                        ? "Configurada localmente · \(correo) · servidor y credenciales no probados"
-                                        : problemas.joined(separator: ", "))))
+                                        ? "Configurada localmente · \(correo)\(excluida) · servidor y credenciales no probados"
+                                        : problemas.joined(separator: ", ")),
+                          problemas.isEmpty ? nil : .abrirConexion(vpn.id)))
         }
-        return Self.porAreas(lista)
+        // `porAreas` ordena por área: se ordena antes para conservar la
+        // reparación de cada comprobación.
+        let ordenada = AreaDiagnostico.allCases.flatMap { area in lista.filter { $0.0 == area } }
+        return zip(Self.porAreas(ordenada.map { ($0.0, $0.1) }), ordenada).map {
+            EntradaDiagnostico(comprobacion: $0, reparacion: $1.2)
+        }
     }
 
     private func diagnostico(profundo: Bool) async -> [Comprobacion] {

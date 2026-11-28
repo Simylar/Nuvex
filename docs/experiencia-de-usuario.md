@@ -3,6 +3,52 @@
 La [auditoría Calm Security](calm-security.md) documenta la exploración anterior
 del panel, la verificación y Ajustes.
 
+## Nuvex 4.0: un problema, un botón
+
+Una auditoría de Codex contó 109 avisos distintos: 40 se resolvían con un clic,
+39 solo llevaban a otra pantalla, 30 solo informaban y 24 usaban jerga. El
+criterio aprobado: si es seguro, Nuvex lo arregla solo; si hace falta un clic,
+el botón repara; si faltan datos de la persona, va al campo exacto; y ningún
+«Descartar» oculta un problema sin resolverlo.
+
+### Fase A: los que más estorban
+
+- **Comando nuvex**: `IntegracionAsistentes.clasificarDestino` solo reconoce
+  como copia de Nuvex un enlace a `….app/Contents/Resources/bin/nuvex` cuyo
+  paquete tiene el identificador de la app; si el paquete ya no existe, basta
+  el nombre de Nuvex (`huerfano`). El reemplazo crea un enlace temporal y lo
+  renombra, así que nunca queda ausente a medias. Al arrancar y al comprobar la
+  salud, un enlace huérfano se repara sin preguntar si la automatización no
+  está bloqueada. Con otra copia existente, General y Automatización ofrecen
+  **Reparar comando**, que solo cambia el enlace: las reglas de los agentes
+  autorizan la ruta estable y no se tocan. Un archivo ajeno se muestra en
+  Finder y nunca se reemplaza. La sustitución usa `renamex_np` con `RENAME_SWAP`:
+  si lo retirado no era el enlace identificado, se devuelve a su sitio. Queda
+  un riesgo residual aceptado: si otro proceso vuelve a escribir en ese mismo
+  instante, nada se borra y el error indica dónde quedó el archivo.
+- **Diagnóstico**: `ListaDiagnostico` (Automatización y General ›
+  Diagnóstico) muestra primero lo que falla, cada fallo con su reparación
+  (`ReparacionDiagnostico`), y pliega «N comprobaciones correctas». Las filas
+  van alineadas: icono, nombre con el área debajo y estado a la derecha. Pedir
+  confirmación, no permitir a los asistentes, excluir una conexión o no abrir
+  Nuvex al iniciar sesión son decisiones, no fallos. `Desplegable` alinea a la
+  izquierda su contenido, que un formulario centraba.
+- **Estado en duda**: una cancelación sin confirmar, un túnel ya activo o una
+  conexión sin confirmar ya no ofrecen «Descartar». Nuvex consulta el túnel una
+  vez: sin túnel, la fila vuelve a «Desconectada»; con túnel, se ve conectada
+  («El túnel sigue activo») con **Desconectar**. Si la consulta falla, queda
+  **Comprobar**. «Comprobando…» sustituye a «Desconectando…» cuando solo se
+  consulta.
+- **Aviso general del panel**: deja de decir «Revisa los permisos». Muestra la
+  primera frase del problema y la acción que lo resuelve (`AccionAviso`):
+  preparar el ayudante, comprobar, desconectar, buscar actualización o abrir
+  Ajustes; el resto va en «Detalles del problema».
+- **Ayudante**: sin una consulta válida se muestra «Sin comprobar» con
+  **Comprobar**, no «Sin instalar». La notificación tras actualizar ofrece
+  **Preparar ayudante…** y su clic abre la página del ayudante.
+- **Datos de una versión más nueva**: el panel ofrece **Buscar actualización…**
+  en lugar de «Volver a cargar».
+
 ## Nuvex 4.0, fase 4: Ajustes con un solo estado e icono Hexa
 
 Se aplica la propuesta aprobada: Ajustes con un estado único de salud y un

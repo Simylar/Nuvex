@@ -457,6 +457,14 @@ private struct AjustesGenerales: View {
         case .ayudante: abrir(.ayudante)
         case .cuentaGoogle: abrir(.cuentaGoogle)
         case .automatizacion: abrir(.automatizacion)
+        case .repararComando:
+            errorConfirmacion = nil
+            salud.resolver(modelo) {
+                do { try IntegracionAsistentes.instalarComando() }
+                catch { errorConfirmacion = "No se pudo reparar el comando: \(error.localizedDescription)" }
+            }
+        case .mostrarComando:
+            NSWorkspace.shared.activateFileViewerSelecting([IntegracionAsistentes.enlace])
         case .contrasenas(let id):
             errorConfirmacion = nil
             guard let perfil = modelo.profiles.first(where: { $0.id == id }) else { return }
@@ -645,6 +653,9 @@ private struct AjustesDiagnostico: View {
 
     var body: some View {
         Form {
+            Section("Comprobaciones") {
+                ListaDiagnostico(modelo: modelo)
+            }
             SeccionPermisosNuvex(modelo: modelo, detalleExpandido: true) { borradores.seleccion = $0 }
             Section("Avisos") {
                 EstiloAvisos()
@@ -886,12 +897,17 @@ private struct AjustesAyudante: View {
         switch modelo.ayudanteListo {
         case true?: return "Ayudante instalado"
         case false?: return modelo.profiles.isEmpty ? "Sin instalar" : "El ayudante necesita actualizarse"
-        case nil: return "Sin instalar"
+        // Sin consulta válida no se sabe si falta: no se afirma «Sin instalar».
+        case nil: return modelo.profiles.isEmpty ? "Sin instalar" : "Sin comprobar"
         }
     }
 
+    /// Hay conexiones, pero aún no se pudo consultar el ayudante.
+    private var desconocido: Bool { !noResponde && modelo.ayudanteListo == nil && !modelo.profiles.isEmpty }
+
     private var subtitulo: String {
-        if noResponde { return "macOS no permitió consultarlo. Prepáralo de nuevo; se pedirá autorización." }
+        if noResponde { return "No respondió a la consulta. Prepáralo de nuevo; macOS pedirá autorización." }
+        if desconocido { return "Nuvex aún no pudo consultarlo. Compruébalo antes de prepararlo." }
         switch modelo.ayudanteListo {
         case true?:
             let n = modelo.profiles.count
@@ -916,9 +932,14 @@ private struct AjustesAyudante: View {
                         }
                     }
                     Spacer()
-                    Button(noResponde ? "Preparar…" : modelo.ayudanteListo == true ? "Reinstalar…" : "Instalar…") { modelo.instalarAyudante() }
-                        .estiloBoton(modelo.ayudanteListo == true && !noResponde ? .secundario : .principal)
-                        .disabled(modelo.instalandoAyudante || modelo.guardandoConfiguracion || modelo.profiles.isEmpty)
+                    if desconocido {
+                        Button("Comprobar") { modelo.refrescar() }
+                            .estiloBoton(.principal)
+                    } else {
+                        Button(noResponde ? "Preparar…" : modelo.ayudanteListo == true ? "Reinstalar…" : "Instalar…") { modelo.instalarAyudante() }
+                            .estiloBoton(modelo.ayudanteListo == true && !noResponde ? .secundario : .principal)
+                            .disabled(modelo.instalandoAyudante || modelo.guardandoConfiguracion || modelo.profiles.isEmpty)
+                    }
                 }
                 .padding(.vertical, Espacio.xs)
                 if modelo.instalandoAyudante {
@@ -1090,14 +1111,14 @@ private struct DetalleConexion: View {
             case .desconectar:
                 Button("Desconectar") { modelo.desconectar(vpn) }.estiloBoton(.secundario)
             case .ninguna:
-                Button("Desconectando…") {}.estiloBoton(.secundario).disabled(true)
+                Button(efectivo == .desconectando ? "Desconectando…" : "Comprobando…") {}.estiloBoton(.secundario).disabled(true)
             case .cancelar:
                 Button(efectivo == .recuperando ? "Cancelar reconexión" : "Cancelar") { modelo.cancelarConexion(id) }
                     .estiloBoton(.secundario)
             case .introducirCodigo:
                 Button("Código…") { VentanaCodigo.traerAlFrente(id) }.estiloBoton(.principal)
             case .comprobar:
-                Button("Comprobar estado") { modelo.refrescar() }.estiloBoton(.secundario)
+                Button("Comprobar estado") { modelo.comprobarEstado(id) }.estiloBoton(.secundario)
             case .prepararAyudante:
                 Button("Preparar ayudante…") { modelo.instalarAyudante() }.estiloBoton(.secundario)
                     .disabled(modelo.instalandoAyudante)
@@ -1110,9 +1131,6 @@ private struct DetalleConexion: View {
                         .disabled(hayCambios || busy || !vpn.configured || modelo.passwordStatuses[id] == .missing)
                         .help(hayCambios ? "Guarda los cambios antes de conectar." : "Vuelve a conectar con los datos guardados.")
                 }
-            case .descartar:
-                // El problema se corrige en este mismo formulario.
-                EmptyView()
             case .conectar, .reconectar, .reintentar:
                 Button(efectivo.accion == .conectar ? "Conectar" : efectivo.accion.titulo) { modelo.conectar(vpn) }
                     .estiloBoton(.principal)

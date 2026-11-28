@@ -18,6 +18,9 @@ enum VerificacionInterfaz {
         comprobarCancelacionDeRecuperacion(modelo)
         comprobarDesconexionConfirmada()
         comprobarCancelacionSinConfirmar()
+        comprobarEstadoDudoso()
+        comprobarAvisoConAccion()
+        comprobarComandoNuvex()
         comprobarUsoCorreoEnModelo()
         comprobarCaidasYReintentos()
         comprobarReconciliacionLlavero()
@@ -929,6 +932,101 @@ enum VerificacionInterfaz {
         modelo.registrarCancelacionSinConfirmar("oficina")
         precondition(modelo.aplicarDesconexionConfirmada("oficina", consulta: .init(salida: json(false), error: "", codigo: 0)))
         precondition(modelo.cancelacionesSinConfirmar.isEmpty)
+    }
+
+    /// Tras una cancelación sin confirmar, consultar el túnel resuelve la
+    /// fila: sin túnel vuelve a «Desconectada»; con túnel, se ve conectada
+    /// para desconectarla. Una consulta fallida deja «Comprobar».
+    private static func comprobarEstadoDudoso() {
+        func json(_ conectada: Bool) -> String {
+            #"[{"id":"oficina","name":"Oficina","connected":\#(conectada),"pid":\#(conectada ? 42 : 0),"ip":"","iface":"","networks":[],"enabled":true,"configured":true,"helperReady":true}]"#
+        }
+        func modelo() -> VPNModel {
+            let modelo = VPNModel(muestra: ())
+            modelo.vpns = try! JSONDecoder().decode([VPNStatus].self, from: Data(json(false).utf8))
+            modelo.registrarCancelacionSinConfirmar("oficina")
+            precondition(modelo.estadoEfectivo(modelo.vpns[0]).accion == .comprobar, "no se ofrece «Descartar»")
+            return modelo
+        }
+        let detenida = modelo()
+        precondition(detenida.resolverEstadoDudoso("oficina", consulta: .init(salida: json(false), error: "", codigo: 0)))
+        precondition(detenida.estado(detenida.vpns[0]) == .desconectada && detenida.ultimoError == nil
+                     && detenida.cancelacionesSinConfirmar.isEmpty)
+        precondition(detenida.canceladas.contains("oficina"), "Terminal recibe la cancelación confirmada")
+        let anterior = modelo()
+        precondition(!anterior.resolverEstadoDudoso("oficina", consulta: .init(salida: json(false), error: "", codigo: 0), intento: 7),
+                     "la consulta de otro intento no resuelve este fallo")
+        precondition(anterior.estadoEfectivo(anterior.vpns[0]).accion == .comprobar)
+        let activa = modelo()
+        precondition(activa.resolverEstadoDudoso("oficina", consulta: .init(salida: json(true), error: "", codigo: 0)))
+        precondition(activa.estado(activa.vpns[0]) == .conectada && activa.estadoEfectivo(activa.vpns[0]).accion == .desconectar,
+                     "con el túnel activo se ofrece Desconectar")
+        precondition(activa.cancelacionesSinConfirmar.contains("oficina"), "Terminal sigue sabiendo que no se canceló")
+        precondition(activa.ultimoError == nil)
+        let sinRespuesta = modelo()
+        precondition(!sinRespuesta.resolverEstadoDudoso("oficina", consulta: .init(salida: "", error: "fallo", codigo: 1)))
+        precondition(sinRespuesta.estadoEfectivo(sinRespuesta.vpns[0]).accion == .comprobar, "sigue en duda")
+        precondition(!sinRespuesta.resolverEstadoDudoso("oficina", consulta: nil))
+    }
+
+    /// El aviso general lleva la acción que lo resuelve; otro error la retira.
+    private static func comprobarAvisoConAccion() {
+        let modelo = VPNModel(muestra: ())
+        modelo.avisar("No se pudo instalar el ayudante.", accion: .prepararAyudante)
+        precondition(modelo.accionAviso == .prepararAyudante)
+        modelo.ultimoError = "Otro problema."
+        precondition(modelo.accionAviso == nil, "un error nuevo no hereda la acción anterior")
+        modelo.avisar("x", accion: .comprobarEstado)
+        modelo.ultimoError = nil
+        precondition(modelo.accionAviso == nil)
+    }
+
+    /// Solo un enlace a un paquete de Nuvex es de Nuvex; el reemplazo es atómico.
+    private static func comprobarComandoNuvex() {
+        let archivos = FileManager.default
+        let raiz = archivos.temporaryDirectory.appendingPathComponent("nuvex-comando-\(UUID().uuidString)")
+        defer { try? archivos.removeItem(at: raiz) }
+        func paquete(_ nombre: String, identificador: String) -> String {
+            let contenido = raiz.appendingPathComponent("\(nombre).app/Contents")
+            let bin = contenido.appendingPathComponent("Resources/bin")
+            try! archivos.createDirectory(at: bin, withIntermediateDirectories: true)
+            let plist = ["CFBundleIdentifier": identificador, "CFBundlePackageType": "APPL"]
+            try! PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+                .write(to: contenido.appendingPathComponent("Info.plist"))
+            let ejecutable = bin.appendingPathComponent("nuvex")
+            try! Data("#!/bin/sh\n".utf8).write(to: ejecutable)
+            try! archivos.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ejecutable.path)
+            return ejecutable.path
+        }
+        let id = EntornoNuvex.identificadorPublicado
+        let esta = paquete("Nuvex", identificador: id)
+        let otra = paquete("Nuvex Desarrollo", identificador: id)
+        let ajena = paquete("Otra", identificador: "com.ejemplo.otra")
+        typealias I = IntegracionAsistentes
+        precondition(I.clasificarDestino(esta, incluido: esta, identificador: id) == .instalado)
+        precondition(I.clasificarDestino(otra, incluido: esta, identificador: id) == .otraCopia(otra))
+        precondition(I.clasificarDestino(ajena, incluido: esta, identificador: id) == .ajeno,
+                     "un paquete de otra app no es una copia de Nuvex aunque tenga bin/nuvex")
+        let borrada = raiz.appendingPathComponent("Nuvex Vieja.app/Contents/Resources/bin/nuvex").path
+        precondition(I.clasificarDestino(borrada, incluido: esta, identificador: id) == .huerfano(borrada))
+        let borradaAjena = raiz.appendingPathComponent("Otra Vieja.app/Contents/Resources/bin/nuvex").path
+        precondition(I.clasificarDestino(borradaAjena, incluido: esta, identificador: id) == .ajeno)
+        precondition(I.clasificarDestino("/usr/local/bin/nuvex", incluido: esta, identificador: id) == .ajeno)
+        precondition(I.clasificarDestino("Nuvex.app/Contents/Resources/bin/nuvex", incluido: esta, identificador: id) == .ajeno,
+                     "un destino relativo no se reemplaza")
+        // Reemplazo atómico: el enlace existe antes y después, sin restos.
+        let carpeta = raiz.appendingPathComponent("bin")
+        let enlace = carpeta.appendingPathComponent("nuvex")
+        try! I.enlazar(enlace, a: URL(fileURLWithPath: otra), reemplazando: nil)
+        precondition(try! archivos.destinationOfSymbolicLink(atPath: enlace.path) == otra)
+        precondition((try? I.enlazar(enlace, a: URL(fileURLWithPath: esta), reemplazando: nil)) == nil,
+                     "crear un comando ausente no pisa lo que apareció entretanto")
+        precondition((try? I.enlazar(enlace, a: URL(fileURLWithPath: esta), reemplazando: ajena)) == nil,
+                     "si el enlace cambió desde que se identificó, no se sustituye")
+        precondition(try! archivos.destinationOfSymbolicLink(atPath: enlace.path) == otra)
+        try! I.enlazar(enlace, a: URL(fileURLWithPath: esta), reemplazando: otra)
+        precondition(try! archivos.destinationOfSymbolicLink(atPath: enlace.path) == esta)
+        precondition(try! archivos.contentsOfDirectory(atPath: carpeta.path) == ["nuvex"], "no quedan enlaces temporales")
     }
 
     private static func comprobarDesconexionConfirmada() {

@@ -583,7 +583,7 @@ struct AjustesAutomatizacion: View {
             }
 
             Section {
-                DisclosureGroup("Diagnóstico y comprobaciones") {
+                Desplegable("Diagnóstico y comprobaciones") {
                     Button { Task { await comprobarPreparacion() } } label: {
                         if comprobando { ProgressView().controlSize(.small) }
                         else { Text("Volver a comprobar") }
@@ -619,7 +619,7 @@ struct AjustesAutomatizacion: View {
             }
 
             Section {
-                DisclosureGroup("Comandos de Terminal") {
+                Desplegable("Comandos de Terminal") {
                     ForEach(["~/.local/bin/nuvex estado", "~/.local/bin/nuvex conectar oficina", "~/.local/bin/nuvex desconectar --todas", "~/.local/bin/nuvex diagnostico"], id: \.self) { ejemplo in
                         HStack {
                             Text(ejemplo).font(Tipo.mono).textSelection(.enabled)
@@ -631,7 +631,7 @@ struct AjustesAutomatizacion: View {
             }
         }
         .formularioNuvex()
-        .navigationTitle("Terminal y asistentes")
+        .navigationTitle("Automatización")
         .onAppear(perform: refrescar)
         .task { await comprobarPreparacion() }
     }

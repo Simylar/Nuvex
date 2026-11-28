@@ -613,7 +613,7 @@ struct PanelVPN: View {
                 NotaConAccion(simbolo: "exclamationmark.circle.fill", color: Paleta.aviso,
                               texto: "No se completó la operación. Revisa los permisos o vuelve a intentarlo.",
                               accion: "Revisar") { abrirAjustes() }
-                DisclosureGroup("Detalles del problema") {
+                Desplegable("Detalles del problema") {
                     // Detalle redactado: se puede copiar sin exponer direcciones ni correos.
                     Text(Redaccion.texto(errorGeneral ?? "")).font(Tipo.nota).textSelection(.enabled)
                     Button("Mostrar registro") { Log.mostrar() }.buttonStyle(.link)

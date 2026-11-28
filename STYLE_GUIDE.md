@@ -432,7 +432,8 @@ Cuando está desconectada, toda la fila es un botón con `EstiloFila` y el texto
 
 ### Navegación
 
-- **Barra lateral:** `List` con `.listStyle(.sidebar)`: primero la sección «Conexiones», que termina con la fila «Añadir conexión», y debajo «Nuvex» (Códigos por correo y General); iconos cuadrados de 22 pt. Las filas solo llevan indicador cuando requieren atención. Las páginas que se abren desde General (Actualización, Ayudante, Terminal y asistentes, Copias y Diagnóstico) mantienen General seleccionado y vuelven con ⌘[.
+- **Barra lateral:** `List` con `.listStyle(.sidebar)`: primero la sección «Conexiones», que termina con la fila «Añadir conexión», y debajo «Nuvex» (Códigos por correo, Automatización y General); iconos cuadrados de 22 pt. Las filas solo llevan indicador cuando requieren atención; General muestra además un globo cuando hay una versión nueva. Las páginas que se abren desde General (Actualización de software, Ayudante, Copias y Diagnóstico) mantienen General seleccionado y vuelven con ⌘[. Las filas de General que abren algo llevan su icono cuadrado.
+- **Desplegables:** usa `Desplegable` (`Diseno.swift`), no `DisclosureGroup` directamente: el título también abre y cierra, como la flecha.
 - **General:** arriba un solo estado de salud («Todo listo» o lo primero que falta, con su botón), después los interruptores, Actualizaciones y un `DisclosureGroup` «Avanzado».
 - **Elementos de menú del panel:** `ElementoMenu`, con resaltado de acento en `Radio.s` y atajo alineado a la derecha.
 

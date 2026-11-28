@@ -8,7 +8,8 @@ Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pa
 
 ### Novedades
 - **Nuevo icono Hexa**: tres nodos que se completan al conectar, con el núcleo en verde cuando hay una VPN activa y una insignia con el número cuando hay varias. El sobre indica que se espera un código y el signo de admiración, que algo necesita atención. Con «Reducir movimiento» las animaciones se sustituyen por un dibujo fijo.
-- **General con un solo estado**: arriba aparece «Todo listo» o lo primero que falta, con el botón que lo resuelve. Terminal y asistentes, el ayudante, las copias de seguridad y el diagnóstico pasan a «Avanzado».
+- **General con un solo estado**: arriba aparece «Todo listo» o lo primero que falta, con el botón que lo resuelve. Debajo están Actualización de software, con un globo cuando hay una versión nueva, y «Avanzado», que reúne el ayudante, las copias de seguridad y el diagnóstico. Automatización sigue en la barra lateral, debajo de Códigos por correo.
+- **Desplegables más fáciles**: el título abre y cierra cada desplegable, no solo la flecha.
 - **Permiso tras actualizar**: si macOS necesita tu permiso para usar las contraseñas, el panel y General lo explican con **Permitir…**. Mientras tanto, las conexiones indican «Esperando tu permiso» en lugar de fallar al conectar.
 
 ### Mejoras

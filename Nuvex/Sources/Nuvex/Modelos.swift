@@ -963,7 +963,7 @@ enum ResumenAutomatizacion {
         let permitidas = max(conexiones - excluidas, 0)
         if politica == .noPermitir {
             return .init(nivel: .bloqueada, titulo: "Automatización bloqueada",
-                         detalle: "Los asistentes no pueden conectar ni desconectar. Cámbialo en «Terminal y asistentes».")
+                         detalle: "Los asistentes no pueden conectar ni desconectar. Cámbialo en Ajustes de Nuvex › Automatización.")
         }
         if conexiones > 0 && permitidas == 0 {
             return .init(nivel: .bloqueada, titulo: "Automatización bloqueada",

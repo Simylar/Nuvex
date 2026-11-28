@@ -475,11 +475,11 @@ final class ControlRemoto {
         case .rechazarGlobal:
             return .resultado(.noPermitido, vpn: info.id, motivo: .noPermitido,
                               titulo: "Nuvex no permite \(accion) desde la Terminal ni los asistentes",
-                              detalle: "Se activa en Ajustes de Nuvex › General › Terminal y asistentes.")
+                              detalle: "Se activa en Ajustes de Nuvex › Automatización.")
         case .rechazarConexion:
             return .resultado(.noPermitido, vpn: info.id, motivo: .noPermitido,
                               titulo: "«\(info.nombre)» no está disponible para los asistentes",
-                              detalle: "Se cambia en Ajustes de Nuvex › General › Terminal y asistentes.")
+                              detalle: "Se cambia en Ajustes de Nuvex › Automatización.")
         case .confirmar:
             emisor.enviar(.evento(.estado, vpn: info.id, titulo: "Esperando confirmación en la Mac"))
             guard emisor.clienteConectado() else {
@@ -489,7 +489,7 @@ final class ControlRemoto {
             NSApp.activate(ignoringOtherApps: true)
             let alerta = NSAlert()
             alerta.messageText = "\(cliente.origen) quiere \(accion) «\(info.nombre)»"
-            alerta.informativeText = "La petición llegó desde la Terminal. Puedes cambiar este permiso en Ajustes de Nuvex › General › Terminal y asistentes."
+            alerta.informativeText = "La petición llegó desde la Terminal. Puedes cambiar este permiso en Ajustes de Nuvex › Automatización."
             alerta.addButton(withTitle: accion.prefix(1).uppercased() + accion.dropFirst())
             alerta.addButton(withTitle: "Rechazar")
             guard alerta.runModal() == .alertFirstButtonReturn else {

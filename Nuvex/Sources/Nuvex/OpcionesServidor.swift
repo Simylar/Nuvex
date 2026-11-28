@@ -12,7 +12,7 @@ struct OpcionesServidor: View {
 
     var body: some View {
         Section {
-            DisclosureGroup(personalizadas ? "Opciones del servidor · Personalizadas" : "Opciones del servidor", isExpanded: $expandida) {
+            Desplegable(personalizadas ? "Opciones del servidor · Personalizadas" : "Opciones del servidor", abierto: $expandida) {
                 Picker("Certificado del servidor", selection: confianza) {
                     Text("Verificar automáticamente").tag("system")
                     Text("Certificado incluido (Prepa)").tag("bundle")

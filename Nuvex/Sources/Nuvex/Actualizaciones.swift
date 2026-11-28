@@ -78,6 +78,8 @@ final class Actualizaciones: NSObject, ObservableObject {
     /// Un fallo ocurrido fuera de la pantalla de actualización todavía no se
     /// le ha mostrado al usuario.
     @Published private(set) var requiereAtencion = false
+    /// Hay algo que ver en Actualización de software: el globo de General.
+    var pendiente: Bool { disponible != nil || requiereAtencion }
     /// false si esta compilación no tiene clave pública ni dirección de avisos.
     private(set) var configuradas: Bool
 

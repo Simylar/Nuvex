@@ -350,6 +350,41 @@ struct IconoCuadrado: View {
     }
 }
 
+/// Desplegable del sistema cuyo título también lo abre y lo cierra. En los
+/// formularios de macOS, `DisclosureGroup` solo responde a la flecha. Se
+/// conservan sus filas, su flecha y su único control accesible: el título es
+/// texto con zona de clic, no un segundo botón.
+struct Desplegable<Contenido: View>: View {
+    private let titulo: String
+    private let externo: Binding<Bool>?
+    private let contenido: Contenido
+    @State private var interno = false
+    @Environment(\.accessibilityReduceMotion) private var reducir
+
+    init(_ titulo: String, abierto: Binding<Bool>? = nil, @ViewBuilder contenido: () -> Contenido) {
+        self.titulo = titulo
+        externo = abierto
+        self.contenido = contenido()
+    }
+
+    private var abierto: Binding<Bool> { externo ?? $interno }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: abierto) {
+            contenido
+        } label: {
+            Text(titulo)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(reducir ? Movimiento.reducida : Movimiento.estandar) {
+                        abierto.wrappedValue.toggle()
+                    }
+                }
+        }
+    }
+}
+
 enum ColorConexion {
     /// Un solo tono para todas las conexiones: el color queda para el estado.
     static func para(_ id: String) -> Color {

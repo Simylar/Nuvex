@@ -42,11 +42,15 @@ icono nuevo para la barra de menús.
 - La contraseña guardada se describe como «Guardada en el Llavero».
 - «Todo listo» dice «Tus contraseñas y el ayudante de red están listos.»: el
   estado de salud no consulta el actualizador, así que no afirma que las
-  actualizaciones estén al día. La fila de Actualizaciones solo lo dice cuando
-  la última búsqueda lo confirmó.
-- La página de automatización se titula «Terminal y asistentes», como su fila
-  en Avanzado. La skill instalada, las reglas de los agentes y el CLI
-  conservan su texto para no forzar una nueva autorización al actualizar.
+  actualizaciones estén al día. La fila «Actualización de software» de General
+  solo dice «Al día» cuando la última búsqueda lo confirmó.
+- Tras probar la 4.0 (revisión de la propuesta del 28 de noviembre de 2026):
+  Automatización vuelve a la barra lateral, debajo de Códigos por correo, con
+  el nombre que ya usan la skill, las reglas de los agentes y el CLI.
+  Actualización de software sigue dentro de General, con el título de la 3.5,
+  y el globo de una versión nueva aparece en su fila y en General. Las filas
+  de General que abren algo llevan icono, y el título de cada desplegable
+  también lo abre y lo cierra.
 
 ### Revisión previa al commit
 

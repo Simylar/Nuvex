@@ -50,6 +50,7 @@ enum VerificacionInterfaz {
         }
         ventana.orderOut(nil)
         comprobarAltaEnCurso()
+        comprobarDesplegable()
         var origenComprobado = false
         Task {
             await comprobarOrigenCodigo()
@@ -993,6 +994,65 @@ enum VerificacionInterfaz {
         pulsar("\r", codigo: 36)
         precondition(esperar { cierres == 1 }, "Retorno debe cerrar la confirmación")
         print("Alta: formulario visible al conectar, error con Revisar datos y confirmación comprobados con eventos locales")
+    }
+
+    /// El título de un desplegable lo abre y lo cierra, no solo la flecha.
+    private static func comprobarDesplegable() {
+        final class Estado: ObservableObject { @Published var abierto = false }
+        struct Prueba: View {
+            @ObservedObject var estado: Estado
+            var body: some View {
+                Form {
+                    Section {
+                        Desplegable("Avanzado de muestra", abierto: $estado.abierto) { Text("Fila interior") }
+                    }
+                }
+                .formularioNuvex()
+            }
+        }
+        let estado = Estado()
+        let host = NSHostingView(rootView: Prueba(estado: estado))
+        let ventana = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 240),
+                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        ventana.isReleasedWhenClosed = false
+        ventana.contentView = host
+        ventana.makeKeyAndOrderFront(nil)
+        defer { ventana.orderOut(nil) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+
+        // La fila del desplegable ocupa el ancho de la sección; la flecha es su
+        // único control enfocable, a la izquierda.
+        let vistas = descendientes(host)
+        let enfocables = vistas.filter { String(describing: type(of: $0)) == "KeyViewProxy" }
+        precondition(enfocables.count == 1, "el desplegable debe seguir teniendo un solo control enfocable")
+        guard let fila = vistas.map({ $0.convert($0.bounds, to: nil) })
+            .filter({ $0.width > host.bounds.width * 0.8 && $0.height >= 24 && $0.height < 80 })
+            .min(by: { $0.height < $1.height }) else {
+            preconditionFailure("la fila del desplegable debe estar a la vista")
+        }
+        // En el extremo derecho del título, lejos de la flecha.
+        let punto = NSPoint(x: fila.maxX - 40, y: fila.midY)
+        func pulsar() {
+            for tipo in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let evento = NSEvent.mouseEvent(with: tipo, location: punto, modifierFlags: [], timestamp: 0,
+                                                windowNumber: ventana.windowNumber, context: nil,
+                                                eventNumber: 0, clickCount: 1, pressure: tipo == .leftMouseDown ? 1 : 0)!
+                ventana.sendEvent(evento)
+            }
+        }
+        func esperar(_ condicion: () -> Bool) -> Bool {
+            let limite = Date().addingTimeInterval(2)
+            while Date() < limite {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                if condicion() { return true }
+            }
+            return false
+        }
+        pulsar()
+        precondition(esperar { estado.abierto }, "pulsar el título debe abrir el desplegable")
+        pulsar()
+        precondition(esperar { !estado.abierto }, "pulsar el título otra vez debe cerrarlo")
+        print("Desplegable: el título abre y cierra con un clic local")
     }
 
     private static func descendientes(_ vista: NSView) -> [NSView] {

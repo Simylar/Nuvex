@@ -183,7 +183,7 @@ struct AjustesCuentaGoogle: View {
                     Button("Importar archivo de Google…", action: importarCliente)
                         .estiloBoton(.principal)
                     Link("Cómo obtener el archivo…", destination: Self.guia)
-                    DisclosureGroup("Introducir los datos manualmente") {
+                    Desplegable("Introducir los datos manualmente") {
                         TextField("ID de cliente", text: $clienteID, prompt: Text("123…apps.googleusercontent.com"))
                         SecureField("Secreto de cliente", text: $secreto)
                         Button("Guardar") {
@@ -208,7 +208,7 @@ struct AjustesCuentaGoogle: View {
                 }
             } else {
                 Section {
-                    DisclosureGroup("Opciones de la cuenta") {
+                    Desplegable("Opciones de la cuenta") {
                         LabeledContent("ID de cliente") {
                             Text(cuenta.clienteID ?? "").font(Tipo.monoNota).lineLimit(1).truncationMode(.middle)
                                 .textSelection(.enabled)
@@ -490,7 +490,7 @@ struct SeccionCodigoCorreo: View {
                         Button("Personalizar remitente y formato…") { personalizar = true }
                             .buttonStyle(.link)
                     } else {
-                        DisclosureGroup("Remitente y formato", isExpanded: Binding(
+                        Desplegable("Remitente y formato", abierto: Binding(
                             get: { personalizar || !esFortinet }, set: { personalizar = $0 })) {
                             TextField("Remitente", text: campo(\.remitente), prompt: Text("noreply@empresa.com"))
                             if let aviso = errores[.remitente] {

@@ -54,16 +54,16 @@ En **General › Recuperación** puedes activar **Reconectar si se pierde la con
 
 El formulario inicial conserva los datos sin guardar al cerrar y reabrir la ventana durante la misma sesión. Cerrar la ventana no equivale a cancelar una operación; usa **Cancelar** para detener el intento. Reabrir Nuvex recupera primero una verificación o preparación pendiente; después muestra la conexión con error, en curso o activa, antes de recurrir a General. Los errores de guardado conservan la contraseña introducida para reintentar. Al terminar la app, los datos aún no guardados se pierden; las conexiones ya guardadas se recuperan normalmente. La ventana de Ajustes conserva sus borradores de perfil y descarta contraseñas introducidas al cerrarse.
 
-Los éxitos rutinarios de los asistentes no muestran avisos por defecto; puedes activarlos en General › Avanzado › Terminal y asistentes. Si ya habías elegido recibirlos, se conserva esa preferencia.
+Los éxitos rutinarios de los asistentes no muestran avisos por defecto; puedes activarlos en Automatización. Si ya habías elegido recibirlos, se conserva esa preferencia.
 
 La revisión de flujos, decisiones y verificaciones está en [Experiencia de usuario](docs/experiencia-de-usuario.md). La posibilidad de un cliente OAuth común se analiza por separado en [Cliente OAuth de Nuvex](docs/gmail-cliente-nuvex.md); no está implementada.
 
 La confirmación local con Touch ID, cuando está disponible, se configura en **General** para Nuvex completo y se solicita una vez durante la preparación inicial. El diálogo de administrador pertenece a macOS: Nuvex no puede imponer Touch ID allí. Un ayudante vigente se reutiliza al conectar; los cambios de conexión o del motor pueden requerir una nueva autorización.
 
 En **General › Permisos y capacidades**, **Autorizar todas las capacidades de
-Nuvex…** permite las operaciones rutinarias de Terminal y asistentes sin
+Nuvex…** permite las operaciones rutinarias de la Terminal y los asistentes sin
 preguntar cada vez, completa la confirmación inicial y configura las
-integraciones detectadas. Conserva las conexiones excluidas en Terminal y asistentes.
+integraciones detectadas. Conserva las conexiones excluidas en Automatización.
 La decisión se guarda fuera de la app; las capacidades nuevas requieren otra
 decisión explícita. **Revocar…** bloquea la automatización, retira sus reglas
 gestionadas y restablece la confirmación inicial. No desconecta VPN activas ni

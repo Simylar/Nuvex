@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Páginas de Ajustes. La barra lateral muestra las conexiones, «Códigos por
-/// correo» (`cuentaGoogle`) y General; el resto son páginas de General ›
-/// Avanzado y, mientras se ven, General sigue marcada en la barra lateral.
+/// correo» (`cuentaGoogle`), Automatización y General; el resto son páginas de
+/// General y, mientras se ven, General sigue marcada en la barra lateral.
 enum PaginaAjustes: Hashable {
     case general
     case actualizacion
@@ -14,11 +14,11 @@ enum PaginaAjustes: Hashable {
     case diagnostico
     case conexion(String)
 
-    /// Página que pertenece a General y se abre desde Avanzado.
+    /// Página que pertenece a General y se abre desde ella.
     var deGeneral: Bool {
         switch self {
-        case .actualizacion, .automatizacion, .ayudante, .copias, .diagnostico: return true
-        case .general, .cuentaGoogle, .conexion: return false
+        case .actualizacion, .ayudante, .copias, .diagnostico: return true
+        case .general, .automatizacion, .cuentaGoogle, .conexion: return false
         }
     }
 }
@@ -100,12 +100,16 @@ struct ConfigurationView: View {
 
     var body: some View {
         NavigationSplitView {
+            // La barra lateral es la navegación de Ajustes: no se oculta. El
+            // botón se quita en su propia columna; en la vista dividida no surte
+            // efecto y dejaba una franja vacía bajo el título.
             barraLateral
                 .navigationSplitViewColumnWidth(min: 210, ideal: 235, max: 300)
+                .toolbar(removing: .sidebarToggle)
         } detail: {
             detalle
         }
-        .toolbar(removing: .sidebarToggle)
+        .background(BarraDeUnaFila())
         .frame(minWidth: 780, minHeight: 580)
         .onAppear {
             borradores.sincronizar(con: modelo.profiles)
@@ -178,7 +182,7 @@ struct ConfigurationView: View {
 
     // MARK: Barra lateral
 
-    /// En las páginas de Avanzado, General sigue marcada en la barra lateral.
+    /// En las páginas de General, General sigue marcada en la barra lateral.
     private var seleccionLateral: Binding<PaginaAjustes?> {
         Binding(get: { borradores.seleccion.map { $0.deGeneral ? .general : $0 } },
                 set: { borradores.seleccion = $0 })
@@ -204,15 +208,12 @@ struct ConfigurationView: View {
                 Label { Text("Códigos por correo") } icon: { IconoCuadrado(simbolo: "envelope.fill", color: Paleta.iconoCorreo) }
                     .foregroundStyle(colorTextoLateral(.cuentaGoogle))
                     .tag(PaginaAjustes.cuentaGoogle)
-                HStack {
-                    Label { Text("General") } icon: { IconoCuadrado(simbolo: "gearshape.fill", color: Paleta.neutro) }
-                    Spacer(minLength: Espacio.xs)
-                    if !salud.estado(modelo).listo {
-                        Indicador(color: Paleta.aviso).accessibilityLabel("Necesita atención")
-                    }
-                }
-                .foregroundStyle(colorTextoLateral(.general))
-                .tag(PaginaAjustes.general)
+                Label { Text("Automatización") } icon: { IconoCuadrado(simbolo: "terminal.fill", color: Paleta.grafito) }
+                    .foregroundStyle(colorTextoLateral(.automatizacion))
+                    .tag(PaginaAjustes.automatizacion)
+                FilaGeneralLateral(actualizaciones: modelo.actualizaciones, atencion: !salud.estado(modelo).listo,
+                                   color: colorTextoLateral(.general))
+                    .tag(PaginaAjustes.general)
             }
         }
         .listStyle(.sidebar)
@@ -304,12 +305,12 @@ struct ConfigurationView: View {
                     Text("Nuvex \(InfoVersion.actual.descripcion)").foregroundStyle(Paleta.textoSecundario)
                 }
             }
-            .navigationTitle("Actualizaciones")
+            .navigationTitle("Actualización de software")
             .volverAGeneral(borradores)
         case .ayudante:
             AjustesAyudante(modelo: modelo).volverAGeneral(borradores)
         case .automatizacion:
-            AjustesAutomatizacion(modelo: modelo).volverAGeneral(borradores)
+            AjustesAutomatizacion(modelo: modelo)
         case .copias:
             Form { SeccionCopias(modelo: modelo) }
                 .formularioNuvex()
@@ -325,13 +326,28 @@ struct ConfigurationView: View {
     }
 }
 
+/// La ventana de Ajustes usa el estilo de preferencias, que pone los botones
+/// en una fila aparte bajo el título; `windowToolbarStyle` no lo cambia en esta
+/// escena. Con el estilo unificado, el botón para volver de las páginas de
+/// General comparte fila con el título, como en Ajustes del Sistema.
+private struct BarraDeUnaFila: NSViewRepresentable {
+    final class Vista: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, window.styleMask.contains(.titled) else { return }
+            window.toolbarStyle = .unified
+        }
+    }
+    func makeNSView(context: Context) -> Vista { Vista() }
+    func updateNSView(_ vista: Vista, context: Context) {}
+}
+
 // MARK: - General
 
 private struct AjustesGenerales: View {
     @ObservedObject var modelo: VPNModel
     @ObservedObject var borradores: BorradoresAjustes
     @ObservedObject private var salud = SaludNuvex.shared
-    @ObservedObject private var preferencias = Preferencias.shared
     @AppStorage("avisarDesconexion", store: EntornoNuvex.defaults) private var avisarDesconexion = true
     @AppStorage("reconectarAutomaticamente", store: EntornoNuvex.defaults) private var reconectarAutomaticamente = false
     @AppStorage("avanzadoAbierto", store: EntornoNuvex.defaults) private var avanzadoAbierto = false
@@ -404,23 +420,18 @@ private struct AjustesGenerales: View {
                 FilaActualizaciones(actualizaciones: modelo.actualizaciones) { abrir(.actualizacion) }
             }
             Section {
-                DisclosureGroup("Avanzado", isExpanded: $avanzadoAbierto) {
-                    FilaAvanzado(titulo: "Terminal y asistentes", detalle: "Codex y Claude Code pueden conectar tus VPN.",
-                                 valor: estadoAsistentes) { abrir(.automatizacion) }
+                Desplegable("Avanzado", abierto: $avanzadoAbierto) {
                     FilaAvanzado(titulo: "Ayudante de red", detalle: "Crea el túnel con permisos de administrador.",
+                                 simbolo: "shield.lefthalf.filled", color: Paleta.iconoAyudante,
                                  valor: estadoAyudante) { abrir(.ayudante) }
-                    LabeledContent("Copias de seguridad") {
-                        HStack(spacing: Espacio.m) {
-                            Button("Restaurar…") { abrir(.copias) }
-                            Button("Exportar…") { VentanaExportar.mostrar(modelo: modelo) }
-                                .disabled(modelo.profiles.isEmpty)
-                        }
+                    FilaConIcono(titulo: "Copias de seguridad", simbolo: "archivebox.fill") {
+                        Button("Restaurar…") { abrir(.copias) }
+                        Button("Exportar…") { VentanaExportar.mostrar(modelo: modelo) }
+                            .disabled(modelo.profiles.isEmpty)
                     }
-                    LabeledContent("Diagnóstico") {
-                        HStack(spacing: Espacio.m) {
-                            Button("Detalles…") { abrir(.diagnostico) }
-                            Button("Abrir registro") { Log.mostrar() }
-                        }
+                    FilaConIcono(titulo: "Diagnóstico", simbolo: "waveform.path.ecg") {
+                        Button("Detalles…") { abrir(.diagnostico) }
+                        Button("Abrir registro") { Log.mostrar() }
                     }
                 }
             }
@@ -429,14 +440,6 @@ private struct AjustesGenerales: View {
         .navigationTitle("General")
         .onAppear(perform: leerInicio)
         .task { await salud.refrescar(modelo) }
-    }
-
-    private var estadoAsistentes: String {
-        switch preferencias.ajustes.politicaAsistentes {
-        case .noPermitir: return "Desactivado"
-        case .preguntar: return "Piden confirmación"
-        case .permitir: return "Sin preguntar"
-        }
     }
 
     private var estadoAyudante: String {
@@ -473,22 +476,45 @@ private struct AjustesGenerales: View {
     }
 }
 
-/// Fila de Avanzado que abre su página: título, explicación y estado.
-private struct FilaAvanzado: View {
+/// Fila de General que abre su página: icono, título, explicación y estado.
+private struct FilaAvanzado<Valor: View>: View {
     let titulo: String
-    let detalle: String
-    let valor: String
+    var detalle: String?
+    let simbolo: String
+    let color: Color
+    let valorAccesible: String
+    let valor: Valor
     let accion: () -> Void
+
+    init(titulo: String, detalle: String? = nil, simbolo: String, color: Color, valor: String,
+         accion: @escaping () -> Void) where Valor == Text {
+        self.init(titulo: titulo, detalle: detalle, simbolo: simbolo, color: color, valorAccesible: valor,
+                  accion: accion) { Text(valor).foregroundStyle(Paleta.textoSecundario) }
+    }
+
+    init(titulo: String, detalle: String? = nil, simbolo: String, color: Color, valorAccesible: String,
+         accion: @escaping () -> Void, @ViewBuilder valor: () -> Valor) {
+        self.titulo = titulo
+        self.detalle = detalle
+        self.simbolo = simbolo
+        self.color = color
+        self.valorAccesible = valorAccesible
+        self.valor = valor()
+        self.accion = accion
+    }
 
     var body: some View {
         Button(action: accion) {
             HStack(spacing: Espacio.m) {
+                IconoCuadrado(simbolo: simbolo, color: color)
                 VStack(alignment: .leading, spacing: Espacio.xxs) {
                     Text(titulo).foregroundStyle(.primary)
-                    Text(detalle).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                    if let detalle {
+                        Text(detalle).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                    }
                 }
                 Spacer(minLength: Espacio.m)
-                Text(valor).foregroundStyle(Paleta.textoSecundario)
+                valor
                 Image(systemName: "chevron.right").font(Tipo.nota).foregroundStyle(Paleta.textoTerciario)
                     .accessibilityHidden(true)
             }
@@ -496,12 +522,70 @@ private struct FilaAvanzado: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(titulo): \(valor)")
-        .accessibilityHint(detalle)
+        .accessibilityLabel("\(titulo): \(valorAccesible)")
+        .accessibilityHint(detalle ?? "")
     }
 }
 
-/// «Actualizaciones» en General: la versión, si está al día y buscar ahora.
+/// Fila de General con icono y sus botones a la derecha.
+private struct FilaConIcono<Botones: View>: View {
+    let titulo: String
+    let simbolo: String
+    @ViewBuilder let botones: Botones
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: Espacio.m) { botones }
+        } label: {
+            Label { Text(titulo) } icon: { IconoCuadrado(simbolo: simbolo, color: Paleta.neutro) }
+        }
+    }
+}
+
+/// General en la barra lateral: un punto si falta un permiso y un globo
+/// cuando hay una versión nueva o la actualización requiere atención.
+private struct FilaGeneralLateral: View {
+    let actualizaciones: Actualizaciones?
+    let atencion: Bool
+    let color: Color
+
+    var body: some View {
+        if let actualizaciones {
+            Contenido(actualizaciones: actualizaciones, atencion: atencion, color: color)
+        } else {
+            Fila(atencion: atencion, pendiente: false, color: color)
+        }
+    }
+
+    private struct Contenido: View {
+        @ObservedObject var actualizaciones: Actualizaciones
+        let atencion: Bool
+        let color: Color
+        var body: some View {
+            Fila(atencion: atencion, pendiente: actualizaciones.pendiente, color: color)
+        }
+    }
+
+    private struct Fila: View {
+        let atencion: Bool
+        let pendiente: Bool
+        let color: Color
+        var body: some View {
+            HStack {
+                Label { Text("General") } icon: { IconoCuadrado(simbolo: "gearshape.fill", color: Paleta.neutro) }
+                Spacer(minLength: Espacio.xs)
+                if atencion {
+                    Indicador(color: Paleta.aviso).accessibilityLabel("Necesita atención")
+                }
+            }
+            .foregroundStyle(color)
+            .badge(pendiente ? 1 : 0)
+        }
+    }
+}
+
+/// «Actualización de software» en General: abre su página y muestra si está
+/// al día o un globo con la versión nueva.
 private struct FilaActualizaciones: View {
     let actualizaciones: Actualizaciones?
     let abrirDetalle: () -> Void
@@ -510,12 +594,8 @@ private struct FilaActualizaciones: View {
         if let actualizaciones {
             Contenido(actualizaciones: actualizaciones, abrirDetalle: abrirDetalle)
         } else {
-            LabeledContent {
-                EmptyView()
-            } label: {
-                Text("Actualizaciones")
-                Text("Nuvex \(InfoVersion.actual.corta)")
-            }
+            FilaAvanzado(titulo: "Actualización de software", simbolo: "arrow.triangle.2.circlepath",
+                         color: Paleta.neutro, valor: "Nuvex \(InfoVersion.actual.corta)", accion: abrirDetalle)
         }
     }
 
@@ -523,28 +603,32 @@ private struct FilaActualizaciones: View {
         @ObservedObject var actualizaciones: Actualizaciones
         let abrirDetalle: () -> Void
 
-        private var detalle: String {
+        /// Lo que se ve a la derecha: solo afirma «Al día» si se comprobó.
+        private var estado: String {
             if let disponible = actualizaciones.disponible { return "Nuvex \(disponible) disponible" }
-            if actualizaciones.requiereAtencion { return "Nuvex \(InfoVersion.actual.corta) · necesita tu atención" }
+            if actualizaciones.requiereAtencion { return "Necesita tu atención" }
             switch actualizaciones.estado {
-            case .buscando: return "Nuvex \(InfoVersion.actual.corta) · buscando…"
-            case .alDia: return "Nuvex \(InfoVersion.actual.corta) · al día"
-            case .error: return "Nuvex \(InfoVersion.actual.corta) · no se pudo comprobar"
+            case .buscando: return "Buscando…"
+            case .alDia: return "Al día"
+            case .error: return "No se pudo comprobar"
             default: return "Nuvex \(InfoVersion.actual.corta)"
             }
         }
 
         var body: some View {
-            LabeledContent {
-                if actualizaciones.disponible != nil || actualizaciones.requiereAtencion {
-                    Button("Ver…", action: abrirDetalle).estiloBoton(.principal)
-                } else {
-                    Button("Buscar ahora") { actualizaciones.buscar() }
-                        .disabled(!actualizaciones.puedeBuscar)
+            FilaAvanzado(titulo: "Actualización de software", simbolo: "arrow.triangle.2.circlepath",
+                         color: Paleta.neutro, valorAccesible: estado, accion: abrirDetalle) {
+                HStack(spacing: Espacio.s) {
+                    Text(estado).foregroundStyle(Paleta.textoSecundario)
+                    if actualizaciones.pendiente {
+                        Text("1")
+                            .font(Tipo.etiqueta).monospacedDigit()
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, Espacio.s).padding(.vertical, Espacio.xxs)
+                            .background(Capsule().fill(Paleta.rellenoIntenso))
+                            .accessibilityHidden(true)
+                    }
                 }
-            } label: {
-                Text("Actualizaciones")
-                Text(detalle)
             }
         }
     }

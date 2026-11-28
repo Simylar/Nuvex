@@ -156,6 +156,11 @@ enum Captura {
         guardar(ConfigurationView(modelo: modeloAtencion, borradores: borradores)
             .frame(width: 820, height: 640),
                 nombre: "ajustes-actualizacion-atencion", en: carpeta, oscuro: false)
+        // Página de General: título de la 3.5 y General marcada con su globo.
+        borradores.seleccion = .actualizacion
+        guardar(ConfigurationView(modelo: modeloAtencion, borradores: borradores)
+            .frame(width: 820, height: 640),
+                nombre: "ajustes-actualizacion-pagina", en: carpeta, oscuro: false)
         borradores.seleccion = .conexion("norte")
         if let i = borradores.drafts.firstIndex(where: { $0.id == "norte" }) {
             borradores.drafts[i].server = "remote.norte.example:443"

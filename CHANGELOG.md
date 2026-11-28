@@ -11,6 +11,7 @@ Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pa
 - **General con un solo estado**: arriba aparece «Todo listo» o lo primero que falta, con el botón que lo resuelve. Debajo están Actualización de software, con un globo cuando hay una versión nueva, y «Avanzado», que reúne el ayudante, las copias de seguridad y el diagnóstico. Automatización sigue en la barra lateral, debajo de Códigos por correo.
 - **Desplegables más fáciles**: el título abre y cierra cada desplegable, no solo la flecha.
 - **Un problema, un botón**: si el comando `nuvex` usa otra copia de Nuvex, **Reparar comando** lo arregla con un clic y sin tocar los permisos de los asistentes; si la copia ya no existe, Nuvex lo repara solo.
+- **Cada aviso lleva a su solución**: los botones «Revisar…» se sustituyen por la acción concreta. **Contraseña…**, **Servidor…** u **Opciones…** abren la conexión con ese campo listo para escribir; **Preparar ayudante…**, **Preparar Codex**, **Iniciar sesión con Google** o **Recuperar acceso…** lo resuelven desde el propio aviso.
 - **Diagnóstico más claro**: primero lo que necesita atención, cada problema con su botón; las comprobaciones correctas quedan resumidas y plegadas.
 - **Permiso tras actualizar**: si macOS necesita tu permiso para usar las contraseñas, el panel y General lo explican con **Permitir…**. Mientras tanto, las conexiones indican «Esperando tu permiso» en lugar de fallar al conectar.
 
@@ -28,6 +29,8 @@ Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pa
 - El aviso general del panel explica el problema concreto y ofrece su solución, en lugar de «Revisa los permisos».
 - El ayudante sin comprobar ya no aparece como «Sin instalar», y el aviso de autorización tras actualizar incluye **Preparar ayudante…**.
 - Si tus conexiones las guardó una versión más nueva, el panel ofrece **Buscar actualización…**.
+- Si una reconexión falla por un dato que hay que corregir (contraseña, servidor…), la notificación ofrece **Corregir…** en lugar de **Reintentar**.
+- El aviso de varias VPN que comparten rutas o DNS nombra las conexiones y abre sus opciones.
 - Si el servidor rechaza un código que llegó más de un minuto después de pedirlo, Nuvex lo señala como causa probable: «El correo con el código llegó tarde», con cuánto tardó, y ofrece **Reintentar**.
 - **Cancelar** solo informa de que se canceló cuando el estado del túnel lo confirma. Si el túnel sigue activo, Nuvex vuelve a detenerlo y, si no lo consigue, lo indica en lugar de darlo por cancelado.
 - Dos órdenes de conectar a la vez sobre la misma VPN (por ejemplo, desde la app y la Terminal) ya no pueden arrancar dos motores. Cancelar detiene justo ese intento, aunque aún no hubiera llegado al ayudante, y solo se anuncia como cancelado si el túnel no quedó activo.

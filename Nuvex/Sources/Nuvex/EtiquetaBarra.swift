@@ -70,7 +70,9 @@ struct EtiquetaBarra: View {
 enum AperturaAjustes {
     static var accion: OpenSettingsAction?
 
-    static func abrir(_ modelo: VPNModel, conexion id: String? = nil, pagina: PaginaAjustes? = nil) {
+    static func abrir(_ modelo: VPNModel, conexion id: String? = nil, pagina: PaginaAjustes? = nil,
+                      campo: CampoConexion? = nil) {
+        if let id, let campo { modelo.campoDestino = DestinoCampo(id: id, campo: campo) }
         if let id { modelo.settingsTargetID = id }
         if let pagina { modelo.paginaDestino = pagina }
         NSApp.activate(ignoringOtherApps: true)

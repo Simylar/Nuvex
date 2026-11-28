@@ -52,7 +52,7 @@ struct InterfazChecks {
         // Fallos del motor → mensaje y acción para la fila del panel.
         let credenciales = Fallo.interpretar("ERROR:  Could not authenticate to gateway. Please check the password, client certificate, etc.\n")
         precondition(credenciales.titulo == "Autenticación rechazada")
-        precondition(credenciales.accion == .ajustes("Cambiar…"))
+        precondition(credenciales.accion == .ajustes("Contraseña…"))
         precondition(credenciales.codigo == .autenticacion)
         precondition(credenciales.permiteReintentar)
         // Rechazo después de pedir el código: el servidor aceptó la contraseña,
@@ -105,7 +105,13 @@ struct InterfazChecks {
         precondition(Formato.primeraFrase("Una sola frase.") == ("Una sola frase.", nil))
         let tunel = Fallo.interpretar("ERROR:  Could not authenticate to the gateway. Please make sure tunnel mode is allowed by the gateway.")
         precondition(tunel.titulo == "El servidor rechazó el túnel")
-        precondition(tunel.accion == .ajustes("Revisar…"))
+        precondition(tunel.accion == .ajustes("Opciones…"))
+        // El botón de la fila abre el dato que lo corrige, ya enfocado.
+        precondition(EstadoEfectivo.error(tunel).campo(perfil: nil) == .opciones)
+        precondition(EstadoEfectivo.error(credenciales).campo(perfil: nil) == .contrasena)
+        precondition(EstadoEfectivo.error(Fallo.interpretar("getaddrinfo failed")).campo(perfil: nil) == .servidor)
+        precondition(EstadoEfectivo.faltaContrasena.campo(perfil: nil) == .contrasena)
+        precondition(EstadoEfectivo.error(.cancelacionSinConfirmar).campo(perfil: nil) == nil)
         precondition(tunel.permiteReintentar)
         precondition(!Fallo.interpretar("NUVEX_TLS_VERIFY_FAILED").permiteReintentar)
         precondition(!Fallo.credencialDeOtroDestino.permiteReintentar)
@@ -443,7 +449,7 @@ struct InterfazChecks {
         let fallo = Fallo.interpretar("Could not authenticate to gateway")
         var conError = entrada(.error(fallo))
         conError.caida = inicio
-        precondition(E.calcular(conError) == .error(fallo) && E.calcular(conError).accion == .ajustes("Cambiar…"))
+        precondition(E.calcular(conError) == .error(fallo) && E.calcular(conError).accion == .ajustes("Contraseña…"))
         var sinClave = entrada()
         sinClave.contrasena = .missing
         precondition(E.calcular(sinClave) == .faltaContrasena && E.calcular(sinClave).accion == .ajustes("Añadir…"))

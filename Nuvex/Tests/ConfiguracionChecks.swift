@@ -270,6 +270,15 @@ struct ConfiguracionChecks {
         estado.correo = [perfil.id: .fortinet]
         precondition(estado.pendientes.map(\.id) == ["gmail"])
         precondition(estado.pendientes.first?.destino == .cuentaGoogle)
+        // Cada problema de la cuenta lleva la acción que lo resuelve.
+        estado.problemaCuenta = .sesionCaducada
+        precondition(estado.pendientes.first?.destino == .iniciarSesionGoogle)
+        estado.problemaCuenta = .llaveroNoDisponible
+        precondition(estado.pendientes.first?.destino == .recuperarCuentaGoogle)
+        estado.problemaCuenta = .sinCuenta
+        estado.correo = [perfil.id: ConfigCorreo(remitente: " ")]
+        precondition(estado.pendientes.first { $0.id == "remitente.\(perfil.id)" }?.destino == .campo(perfil.id, .remitente))
+        estado.correo = [perfil.id: .fortinet]
         estado.problemaCuenta = nil
         estado.accesos = [perfil.id: .requiereInteraccion]
         precondition(estado.pendientes.first?.destino == .contrasenas(perfil.id))
@@ -278,10 +287,16 @@ struct ConfiguracionChecks {
         precondition(estado.pendientes.first?.destino == .confirmacionInicial)
         estado.confirmacionPendiente = false
         estado.ayudanteListo = nil
-        precondition(estado.pendientes.first?.detalle.contains("no pudo comprobarse") == true)
+        // Sin poder consultarlo, primero se comprueba sin diálogos; solo se
+        // prepara (con autorización de macOS) si se confirmó que hace falta.
+        precondition(estado.pendientes.first?.destino == .comprobarAyudante)
+        precondition(estado.pendientes.first?.accion == "Comprobar")
+        estado.ayudanteListo = false
+        precondition(estado.pendientes.first?.destino == .prepararAyudante)
+        precondition(estado.pendientes.first?.accion == "Preparar ayudante…")
         estado.ayudanteListo = true
         estado.accesos = [perfil.id: .ausente]
-        precondition(estado.pendientes.first?.destino == .conexion(perfil.id), "prevalece la lectura efectiva sobre metadatos guardados")
+        precondition(estado.pendientes.first?.destino == .campo(perfil.id, .contrasena), "prevalece la lectura efectiva sobre metadatos guardados")
         estado.accesos = [perfil.id: .disponible]
         // Contraseña de otro destino: se pide de nuevo, agrupada en Conectar.
         estado.credencialesDeOtroDestino = [perfil.id]
@@ -309,7 +324,7 @@ struct ConfiguracionChecks {
         porLlavero.accesos = [perfil.id: .requiereInteraccion]
         porLlavero.ayudanteListo = false
         let sinRepetir = EstadoSalud.calcular(almacenIlegible: false, requierePermiso: false, pendientes: porLlavero.pendientes)
-        precondition(sinRepetir.problema?.accion == .pendiente(.ayudante),
+        precondition(sinRepetir.problema?.accion == .pendiente(.prepararAyudante),
                      "el acceso pendiente por contraseña cede ante otro problema real")
         var desactivado = perfil
         desactivado.enabled = false
@@ -322,6 +337,11 @@ struct ConfiguracionChecks {
         estado.comandoListo = false
         estado.agentes = ["codex": false]
         precondition(Set(estado.pendientes.map(\.id)) == ["comando", "agente.codex"])
+        // Un asistente se prepara en el sitio; uno con configuración ajena, no.
+        precondition(estado.pendientes.first { $0.id == "agente.codex" }?.destino == .prepararIntegracion("codex"))
+        estado.agentesAjenos = ["codex"]
+        precondition(estado.pendientes.first { $0.id == "agente.codex" }?.destino == .automatizacion)
+        estado.agentesAjenos = []
         // El comando se repara con un clic; lo ajeno solo se muestra.
         estado.agentes = [:]
         func comando(_ estado: EstadoCapacidades) -> PendienteCapacidad? { estado.pendientes.first { $0.id == "comando" } }

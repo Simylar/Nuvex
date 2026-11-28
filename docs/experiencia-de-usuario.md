@@ -49,6 +49,36 @@ el botón repara; si faltan datos de la persona, va al campo exacto; y ningún
 - **Datos de una versión más nueva**: el panel ofrece **Buscar actualización…**
   en lugar de «Volver a cargar».
 
+### Fase B: cada «Revisar…» se convierte en su reparación
+
+- **Campo exacto**: `EstadoEfectivo.campo(perfil:)` traduce el problema de una
+  fila en el dato que lo corrige (`CampoConexion`). El botón de la fila nombra
+  ese dato («Completar…», «Contraseña…», «Servidor…», «Opciones…») y abre la
+  conexión con el campo enfocado mediante `VPNModel.campoDestino`; «Opciones…»
+  despliega las opciones del servidor. Un almacén ilegible (`.almacen`) abre
+  General, donde está **Empezar de nuevo…**. Los fallos del Llavero llevan el
+  código `.credencial`, así que también van a la contraseña.
+- **General y Permisos** comparten las reparaciones directas
+  (`PendienteCapacidad.Destino.reparacion` → `DiagnosticoLocal.reparar`):
+  ayudante sin vigencia → **Preparar ayudante…**; ayudante sin consultar →
+  **Comprobar**, sin diálogos; asistente sin preparar → **Preparar Codex** o
+  **Preparar Claude Code** (habilidad y acceso), salvo si tiene una
+  configuración ajena, que solo se muestra; sesión de Google caducada →
+  **Iniciar sesión con Google**; Llavero de la cuenta no disponible →
+  **Recuperar acceso…**; remitente vacío → **Añadir remitente…** con el campo
+  enfocado. En «Todas las capacidades», cada fila solo tiene botón si algo
+  falta, y es esa reparación.
+- **Panel**: el aviso de convivencia nombra las conexiones que comparten rutas o
+  DNS y ofrece **Opciones de «…»…**; sin conexiones visibles, el botón abre la
+  conexión oculta.
+- **Notificación de reconexión fallida**: si el fallo se corrige en los ajustes,
+  ofrece **Corregir…** (abre el campo) en lugar de **Reintentar**, que no lo
+  arreglaría.
+- **Bienvenida**: tras un fallo, el botón nombra lo que se corrige («Cambiar
+  contraseña», «Corregir servidor», «Opciones del servidor») y lleva a ese
+  campo; si el ayudante no responde, ofrece **Preparar ayudante…** en lugar de
+  volver a consultar.
+
 ## Nuvex 4.0, fase 4: Ajustes con un solo estado e icono Hexa
 
 Se aplica la propuesta aprobada: Ajustes con un estado único de salud y un

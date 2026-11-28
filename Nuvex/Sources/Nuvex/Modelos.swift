@@ -484,6 +484,34 @@ enum PasswordStatus: Equatable {
 
 /// Fallo de conexión explicado para personas: un título corto para la fila
 /// del panel, un detalle completo y la acción que lo resuelve.
+/// Campo de la página de una conexión que resuelve un problema: Ajustes la
+/// abre con ese campo visible, desplegado y con el foco.
+enum CampoConexion: Hashable { case nombre, servidor, usuario, contrasena, remitente, opciones }
+
+struct DestinoCampo: Equatable {
+    let id: String
+    let campo: CampoConexion
+}
+
+extension EstadoEfectivo {
+    /// El dato que hay que corregir para resolver este estado, si es uno.
+    func campo(perfil: VPNProfile?) -> CampoConexion? {
+        switch self {
+        case .faltaConfigurar: return perfil.map(Validacion.primerCampo) ?? .servidor
+        case .faltaContrasena, .credencialDeOtroDestino: return .contrasena
+        case .error(let fallo):
+            switch fallo.codigo {
+            case .autenticacion, .credencial: return .contrasena
+            case .servidorNoEncontrado: return .servidor
+            case .certificado, .tunelRechazado: return .opciones
+            case .incompleta: return perfil.map(Validacion.primerCampo) ?? .servidor
+            default: return nil
+            }
+        default: return nil
+        }
+    }
+}
+
 /// Lo que resuelve un error general del panel. Cada caso es una acción
 /// concreta; nunca «Revisa los permisos» sin decir cuáles.
 enum AccionAviso: Equatable {
@@ -517,6 +545,9 @@ struct Fallo: Equatable {
         case tunelActivo
         case agotado
         case credencial
+        case almacen
+        /// Falta el servidor o el usuario.
+        case incompleta
         case desconocido
     }
 
@@ -604,8 +635,8 @@ struct Fallo: Equatable {
     /// Llavero. Nuvex no lo sobrescribe; la persona decide qué hacer.
     static let almacenIlegible = Fallo(
         titulo: "No se pudieron abrir tus contraseñas",
-        detalle: "El archivo cifrado con tus contraseñas no se puede abrir con la clave guardada en el Llavero. Nuvex no lo modifica para no perder nada; revisa el estado en Ajustes.",
-        accion: .ajustes("Revisar…"))
+        detalle: "El archivo cifrado con tus contraseñas no se puede abrir con la clave guardada en el Llavero. Nuvex no lo modifica para no perder nada; en General puedes empezar de nuevo.",
+        accion: .ajustes("Abrir General…"), codigo: .almacen)
 
     static let cancelacionSinConfirmar = Fallo(
         titulo: "No se pudo confirmar la cancelación",
@@ -624,12 +655,12 @@ struct Fallo: Equatable {
         if tiene("NUVEX_TLS_VERIFY_FAILED") || tiene("Gateway certificate validation failed") {
             return Fallo(titulo: "Certificado no verificado",
                          detalle: "El certificado del servidor no coincide con la confianza TLS de esta conexión. Revísala o actualiza el ayudante.",
-                         accion: .ajustes("Revisar…"), codigo: .certificado)
+                         accion: .ajustes("Opciones…"), codigo: .certificado)
         }
         if tiene("tunnel mode is allowed") {
             return Fallo(titulo: "El servidor rechazó el túnel",
                          detalle: "El portal no inició el túnel SSL VPN. Revisa el realm y confirma con el administrador que tu usuario tenga permiso para el modo túnel.",
-                         accion: .ajustes("Revisar…"), codigo: .tunelRechazado)
+                         accion: .ajustes("Opciones…"), codigo: .tunelRechazado)
         }
         let rechazada = tiene("Could not authenticate to gateway") || tiene("Authentication failed")
         // El servidor solo pide el código después de aceptar usuario y
@@ -644,12 +675,12 @@ struct Fallo: Equatable {
         if rechazada {
             return Fallo(titulo: "Autenticación rechazada",
                          detalle: "Revisa el usuario, la contraseña y el código si se solicitó. Si son correctos, consulta si el servidor exige un certificado de cliente u otro método de acceso.",
-                         accion: .ajustes("Cambiar…"), codigo: .autenticacion)
+                         accion: .ajustes("Contraseña…"), codigo: .autenticacion)
         }
         if tiene("getaddrinfo") {
             return Fallo(titulo: "No se encuentra el servidor",
                          detalle: "No se pudo resolver la dirección del servidor. Revisa cómo está escrita o tu conexión a Internet.",
-                         accion: .ajustes("Revisar…"), codigo: .servidorNoEncontrado)
+                         accion: .ajustes("Servidor…"), codigo: .servidorNoEncontrado)
         }
         if tiene("timed out") || tiene("Connection refused") || tiene("Network is unreachable")
             || tiene("no establecio el tunel") {
@@ -813,6 +844,15 @@ enum Validacion {
 
     static func vacio(_ texto: String) -> Bool {
         texto.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// El primer campo con error, en el orden del formulario.
+    static func primerCampo(_ perfil: VPNProfile) -> CampoConexion {
+        let errores = errores(perfil)
+        if errores[.servidor] != nil { return .servidor }
+        if errores[.usuario] != nil { return .usuario }
+        if errores[.nombre] != nil { return .nombre }
+        return .opciones
     }
 
     /// Campos del alta, en el orden en que aparecen y reciben el foco.

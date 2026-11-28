@@ -407,11 +407,15 @@ struct SeccionCodigoCorreo: View {
     /// Edición que aún no es válida: se muestra, pero no reemplaza al lector guardado.
     @State private var borrador: ConfigCorreo?
     @State private var personalizar = false
+    /// Cambia cuando «Añadir remitente…» pide el campo.
+    let solicitudRemitente: Int
+    @FocusState private var remitenteEnfocado: Bool
 
-    init(perfilID: String, perfilGuardado: Bool = true,
+    init(perfilID: String, perfilGuardado: Bool = true, solicitudRemitente: Int = 0,
          preferencias: Preferencias? = nil, cuenta: CuentaGoogle? = nil) {
         self.perfilID = perfilID
         self.perfilGuardado = perfilGuardado
+        self.solicitudRemitente = solicitudRemitente
         self.preferencias = preferencias ?? .shared
         self.cuenta = cuenta ?? .shared
     }
@@ -493,6 +497,7 @@ struct SeccionCodigoCorreo: View {
                         Desplegable("Remitente y formato", abierto: Binding(
                             get: { personalizar || !esFortinet }, set: { personalizar = $0 })) {
                             TextField("Remitente", text: campo(\.remitente), prompt: Text("noreply@empresa.com"))
+                                .focused($remitenteEnfocado)
                             if let aviso = errores[.remitente] {
                                 Label(aviso, systemImage: "exclamationmark.triangle.fill")
                                     .font(Tipo.apoyo).foregroundStyle(Paleta.avisoTexto)
@@ -543,6 +548,13 @@ struct SeccionCodigoCorreo: View {
             Text("Código de verificación")
         }
         .onChange(of: perfilID) { _, _ in borrador = nil; personalizar = false; prueba = nil }
+        .onChange(of: solicitudRemitente) { _, _ in
+            personalizar = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(120))
+                remitenteEnfocado = true
+            }
+        }
     }
 
     private func probar(_ config: ConfigCorreo) {

@@ -62,6 +62,9 @@ struct BienvenidaView: View {
     private enum Campo: Hashable { case servidor, usuario, password, nombre }
     @FocusState private var foco: Campo?
     @State private var cambiarContrasena = false
+    /// Lo pide el botón tras un fallo: el campo que lo corrige.
+    @State private var campoPedido: Campo?
+    @State private var solicitudOpciones = 0
 
     private var busy: Bool { modelo.guardandoConfiguracion || modelo.instalandoAyudante }
     private var perfilParaGuardar: VPNProfile { borrador.perfil.conNombreSugerido }
@@ -101,7 +104,9 @@ struct BienvenidaView: View {
         .frame(minWidth: 520, idealWidth: 520, minHeight: 520, idealHeight: 620)
         .onAppear { foco = .servidor }
         .onChange(of: borrador.paso) { _, paso in
-            if paso == .formulario { foco = primerCampoConError ?? (contrasenaGuardada ? .servidor : .password) }
+            guard paso == .formulario else { return }
+            foco = campoPedido ?? primerCampoConError ?? (contrasenaGuardada ? .servidor : .password)
+            campoPedido = nil
         }
     }
 
@@ -206,7 +211,7 @@ struct BienvenidaView: View {
             } footer: {
                 Text("Si lo dejas vacío, usaremos la dirección del servidor para reconocer la conexión.")
             }
-            OpcionesServidor(perfil: $borrador.perfil)
+            OpcionesServidor(perfil: $borrador.perfil, solicitud: solicitudOpciones)
             if let aviso = error(.opciones) {
                 Section { AvisoCampoAlta(aviso) }
             }
@@ -281,6 +286,28 @@ struct BienvenidaView: View {
     private var estadoConexion: EstadoUI { modelo.estado(id: borrador.perfil.id) }
     private var esperandoCodigo: Bool { modelo.esperandoCodigo.contains(borrador.perfil.id) }
     private var sinComprobar: Bool { modelo.errorConsulta != nil }
+
+    /// Tras un fallo que se corrige en el formulario, el botón nombra el dato.
+    private func tituloCorregir(_ fallo: Fallo) -> String {
+        switch fallo.codigo {
+        case .autenticacion, .credencial: return "Cambiar contraseña"
+        case .servidorNoEncontrado: return "Corregir servidor"
+        case .certificado, .tunelRechazado: return "Opciones del servidor"
+        default: return "Editar datos"
+        }
+    }
+
+    private func corregir(_ fallo: Fallo) {
+        switch fallo.codigo {
+        case .autenticacion, .credencial:
+            cambiarContrasena = true
+            campoPedido = .password
+        case .servidorNoEncontrado: campoPedido = .servidor
+        case .certificado, .tunelRechazado: solicitudOpciones += 1
+        default: break
+        }
+        borrador.paso = .formulario
+    }
 
     private var simboloResultado: String {
         if sinComprobar { return "questionmark.circle" }
@@ -364,13 +391,19 @@ struct BienvenidaView: View {
                     .keyboardShortcut(.defaultAction)
             } else if sinComprobar {
                 Button("Cerrar", action: cerrar).estiloBoton(.secundario).keyboardShortcut(.cancelAction)
-                Button("Comprobar estado") { modelo.refrescar() }.estiloBoton(.principal)
-                    .keyboardShortcut(.defaultAction)
+                if modelo.motivoSinComprobar == .ayudanteNoResponde {
+                    // Consultar de nuevo no basta: el ayudante debe prepararse.
+                    Button("Preparar ayudante…") { modelo.instalarAyudante() }.estiloBoton(.principal)
+                        .keyboardShortcut(.defaultAction).disabled(busy)
+                } else {
+                    Button("Comprobar estado") { modelo.refrescar() }.estiloBoton(.principal)
+                        .keyboardShortcut(.defaultAction)
+                }
             } else if case .error(let fallo) = estadoConexion {
                 Button("Cerrar", action: cerrar).estiloBoton(.secundario).keyboardShortcut(.cancelAction)
                 switch fallo.accion {
                 case .ajustes:
-                    Button("Revisar datos") { borrador.paso = .formulario; foco = .servidor }
+                    Button(tituloCorregir(fallo)) { corregir(fallo) }
                         .estiloBoton(.principal).keyboardShortcut(.defaultAction)
                 case .reintentar(let titulo):
                     Button(titulo) { modelo.conectar(id: borrador.perfil.id) }

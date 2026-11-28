@@ -23,6 +23,9 @@ struct FilaVPN: View {
     let bloqueada: Bool
     let alAlternar: () -> Void
     let alConfigurar: () -> Void
+    /// El botón de un problema que se corrige en los ajustes: abre el campo
+    /// concreto. Sin él, abre los ajustes de la conexión.
+    var alCorregir: (() -> Void)? = nil
     var alCancelar: () -> Void = {}
     var alComprobar: () -> Void = {}
     var alPrepararAyudante: () -> Void = {}
@@ -280,7 +283,7 @@ struct FilaVPN: View {
                 .accessibilityLabel("\(efectivo.accion.titulo) \(vpn.name)")
             if case .error = efectivo { chevron }
         case .ajustes(let titulo):
-            BotonFila(titulo: titulo, accion: alConfigurar)
+            BotonFila(titulo: titulo, accion: alCorregir ?? alConfigurar)
                 .modifier(AtajoNumerico(numero: atajo))
                 .accessibilityLabel("\(titulo.replacingOccurrences(of: "…", with: "")) en los ajustes de \(vpn.name)")
             if case .error = efectivo { chevron }
@@ -444,10 +447,23 @@ struct PanelVPN: View {
                                     desconectando: conteo.desconectando, hayVisibles: !modelo.vpnsVisibles.isEmpty)
     }
 
-    private func abrirAjustes(_ id: String? = nil) {
+    private func abrirAjustes(_ id: String? = nil, campo: CampoConexion? = nil, pagina: PaginaAjustes? = nil) {
+        if let id, let campo { modelo.campoDestino = DestinoCampo(id: id, campo: campo) }
         if let id { modelo.settingsTargetID = id }
+        if let pagina { modelo.paginaDestino = pagina }
         NSApp.activate(ignoringOtherApps: true)
         openSettings()
+    }
+
+    /// «Completar…», «Contraseña…», «Servidor…» u «Opciones…»: abre el dato
+    /// que lo resuelve. El almacén ilegible se resuelve desde General.
+    private func corregir(_ vpn: VPNStatus) {
+        let efectivo = modelo.estadoEfectivo(vpn)
+        if case .error(let fallo) = efectivo, fallo.codigo == .almacen {
+            abrirAjustes(pagina: .general)
+        } else {
+            abrirAjustes(vpn.id, campo: efectivo.campo(perfil: modelo.profiles.first { $0.id == vpn.id }))
+        }
     }
 
     private func resolverAviso(_ accion: AccionAviso?) {
@@ -571,6 +587,7 @@ struct PanelVPN: View {
                         bloqueada: modelo.instalandoAyudante || modelo.guardandoConfiguracion,
                         alAlternar: { modelo.alternar(vpn) },
                         alConfigurar: { abrirAjustes(vpn.id) },
+                        alCorregir: { corregir(vpn) },
                         alCancelar: { modelo.cancelarConexion(vpn.id) },
                         alComprobar: { modelo.comprobarEstado(vpn.id) },
                         alPrepararAyudante: { modelo.instalarAyudante() },
@@ -660,7 +677,10 @@ struct PanelVPN: View {
     @ViewBuilder
     private var secundarios: some View {
         if let aviso = modelo.avisoConvivencia {
-            Nota(simbolo: "exclamationmark.triangle.fill", color: Paleta.aviso, texto: aviso)
+            NotaConAccion(simbolo: "exclamationmark.triangle.fill", color: Paleta.aviso, texto: aviso.texto,
+                          accion: "Opciones de «\(aviso.nombre)»…") {
+                abrirAjustes(aviso.id, campo: .opciones)
+            }
         }
         if let actualizaciones = modelo.actualizaciones {
             AvisoActualizacion(actualizaciones: actualizaciones, parte: .disponible)
@@ -695,9 +715,11 @@ struct PanelVPN: View {
                     Button("Añadir conexión…") { Bienvenida.mostrar(modelo: modelo, nueva: true) }.estiloBoton(.principal)
                 }
             } else {
+                let oculta = modelo.profiles.first { !$0.enabled }
                 EstadoVacio("No hay conexiones visibles",
-                            detalle: "Activa «Mostrar en la barra de menús» en Ajustes.", simbolo: "eye.slash") {
-                    Button("Abrir Ajustes…") { abrirAjustes() }.estiloBoton(.secundario)
+                            detalle: "Activa «Mostrar en la barra de menús» en la conexión.", simbolo: "eye.slash") {
+                    Button(oculta.map { "Abrir «\($0.name)»…" } ?? "Abrir Ajustes…") { abrirAjustes(oculta?.id) }
+                        .estiloBoton(.principal)
                 }
             }
         }

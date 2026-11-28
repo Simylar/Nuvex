@@ -40,6 +40,8 @@ final class VPNModel: ObservableObject {
     @Published var settingsTargetID: String?
     /// Página de Ajustes que debe mostrarse al abrir la ventana.
     @Published var paginaDestino: PaginaAjustes?
+    /// Campo que debe quedar enfocado al abrir la conexión (Completar…, Contraseña…).
+    @Published var campoDestino: DestinoCampo?
     @Published private(set) var configuracionCargada = false
     @Published private(set) var cargandoConfiguracion = false
     @Published private(set) var errorCargaConfiguracion: String?
@@ -162,7 +164,7 @@ final class VPNModel: ObservableObject {
         VPNNotifications.shared.abrirAjustes = { [weak self] id in
             Task { @MainActor in
                 guard let self else { return }
-                AperturaAjustes.abrir(self, conexion: id)
+                self.abrirCorreccion(id)
             }
         }
         VPNNotifications.shared.prepararAyudante = { [weak self] in
@@ -269,15 +271,23 @@ final class VPNModel: ObservableObject {
     var vpnsVisibles: [VPNStatus] { vpns.filter(\.enabled) }
     var ayudanteListo: Bool? { vpns.first?.helperReady }
 
-    var avisoConvivencia: String? {
+    /// Dos o más VPN activas administran a la vez las rutas o el DNS. Nombra
+    /// las conexiones y ofrece las opciones de la última de la lista.
+    var avisoConvivencia: (texto: String, id: String, nombre: String)? {
         let activeIds = Set(vpns.filter { $0.connected }.map(\.id))
         guard activeIds.count > 1 else { return nil }
         let activeProfiles = profiles.filter { activeIds.contains($0.id) }
+        let rutas = activeProfiles.filter(\.manageRoutes)
+        let dns = activeProfiles.filter(\.manageDNS)
         var shared: [String] = []
-        if activeProfiles.filter(\.manageRoutes).count > 1 { shared.append("rutas") }
-        if activeProfiles.filter(\.manageDNS).count > 1 { shared.append("DNS") }
-        guard !shared.isEmpty else { return nil }
-        return "Varias VPN administran \(shared.joined(separator: " y ")). Si sus redes se superponen, ajusta las opciones de red."
+        if rutas.count > 1 { shared.append("las rutas") }
+        if dns.count > 1 { shared.append("el DNS") }
+        let implicadas = activeProfiles.filter { (rutas.count > 1 && $0.manageRoutes) || (dns.count > 1 && $0.manageDNS) }
+        guard !shared.isEmpty, let ultima = implicadas.last else { return nil }
+        let citadas = implicadas.map { "«\($0.name)»" }
+        let nombres = citadas.dropLast().joined(separator: ", ") + " y " + citadas[citadas.count - 1]
+        return ("\(nombres) administran \(shared.joined(separator: " y ")) a la vez. Si sus redes se superponen, cambia las opciones de una de ellas.",
+                ultima.id, ultima.name)
     }
 
     func estado(_ vpn: VPNStatus) -> EstadoUI {
@@ -628,7 +638,7 @@ final class VPNModel: ObservableObject {
         guard vpn.enabled, vpn.configured else {
             estados[vpn.id] = .error(Fallo(titulo: "Falta configurar la conexión",
                                            detalle: "Completa el servidor y el usuario en Ajustes.",
-                                           accion: .ajustes("Ajustes…")))
+                                           accion: .ajustes("Completar…"), codigo: .incompleta))
             return
         }
         guard credencialVigente(vpn.id) else {
@@ -915,6 +925,21 @@ final class VPNModel: ObservableObject {
 
     func conexionEnCurso(_ id: String) -> Bool {
         recuperando.contains(id) || inicioConexion[id] != nil || estados[id] == .conectando || SolicitudCodigo.abiertas[id] != nil
+    }
+
+    /// Abre lo que corrige el problema de la conexión: el campo concreto o,
+    /// si el almacén no se puede leer, General.
+    func abrirCorreccion(_ id: String?) {
+        guard let id, let vpn = vpns.first(where: { $0.id == id }) else {
+            AperturaAjustes.abrir(self, conexion: id)
+            return
+        }
+        let efectivo = estadoEfectivo(vpn)
+        if case .error(let fallo) = efectivo, fallo.codigo == .almacen {
+            AperturaAjustes.abrir(self, pagina: .general)
+            return
+        }
+        AperturaAjustes.abrir(self, conexion: id, campo: efectivo.campo(perfil: profiles.first { $0.id == id }))
     }
 
     func reconectarDesdeAviso(_ id: String) {

@@ -4,6 +4,9 @@ import SwiftUI
 /// relaja la verificación del certificado; se conserva la selección existente.
 struct OpcionesServidor: View {
     @Binding var perfil: VPNProfile
+    /// Cambia cada vez que un aviso de certificado o de túnel pide abrirlas,
+    /// aunque la persona las haya cerrado después de la vez anterior.
+    var solicitud = 0
     @State private var expandida = false
 
     private var personalizadas: Bool {
@@ -40,7 +43,8 @@ struct OpcionesServidor: View {
             Text("Certificado, grupo de acceso, rutas y DNS. Se abren solas si alguna ya está personalizada.")
                 .foregroundStyle(Paleta.textoSecundario)
         }
-        .onAppear { expandida = personalizadas }
+        .onAppear { expandida = personalizadas || solicitud > 0 }
+        .onChange(of: solicitud) { _, _ in expandida = true }
     }
 
     private var descripcionCertificado: String {

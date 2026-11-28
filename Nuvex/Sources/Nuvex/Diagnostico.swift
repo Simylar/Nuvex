@@ -135,8 +135,15 @@ enum DiagnosticoLocal {
             NSWorkspace.shared.activateFileViewerSelecting([IntegracionAsistentes.enlace])
             return nil
         case .prepararAyudante:
-            modelo.instalarAyudante()
-            return nil
+            // Espera al resultado: mientras macOS pide la autorización, quien
+            // llama mantiene bloqueadas las demás acciones con diálogo.
+            let paso = await withCheckedContinuation { continuacion in
+                modelo.instalarAyudante(alTerminar: { continuacion.resume(returning: $0) })
+            }
+            switch paso {
+            case .pendiente(let texto), .fallo(let texto): return texto
+            case .hecho, .enCurso, .noAplica: return nil
+            }
         case .comprobarEstado:
             modelo.refrescar()
             return nil
@@ -159,7 +166,47 @@ enum DiagnosticoLocal {
     }
 }
 
+extension PendienteCapacidad.Destino {
+    /// Los avisos que se reparan en el sitio, sin cambiar de página.
+    var reparacion: ReparacionDiagnostico? {
+        switch self {
+        case .repararComando: return .repararComando
+        case .mostrarComando: return .mostrarComando
+        case .prepararAyudante: return .prepararAyudante
+        case .comprobarAyudante: return .comprobarEstado
+        case .prepararIntegracion(let id): return .prepararIntegracion(id)
+        default: return nil
+        }
+    }
+}
+
+/// Las acciones de la cuenta de Google que puede pedir un aviso; muestran su
+/// progreso en la página de la cuenta.
+@MainActor
+enum AccionesCuentaGoogle {
+    static func iniciarSesion() {
+        OrigenGmail.shared.vincular(intento: CuentaGoogle.shared.iniciarSesion(
+            modificarCorreo: Preferencias.shared.ajustes.enviarCorreoPapelera))
+    }
+
+    static func recuperar() { CuentaGoogle.shared.recuperarDelLlavero() }
+}
+
 extension IntegracionAsistentes {
+    /// Por asistente instalado: si está preparado, y cuáles tienen una
+    /// habilidad o una regla que Nuvex no gestiona (no se ofrece prepararlos).
+    static func estadoAgentes() -> (listos: [String: Bool], ajenos: Set<String>) {
+        var listos: [String: Bool] = [:]
+        var ajenos: Set<String> = []
+        for destino in destinos where estado(destino) != .sinHerramienta {
+            let habilidad = estado(destino)
+            let acceso = estadoAutorizacion(destino)
+            listos[destino.id] = habilidad == .instalada && acceso == .instalada
+            if habilidad == .ajena || acceso == .ajena { ajenos.insert(destino.id) }
+        }
+        return (listos, ajenos)
+    }
+
     static func entradaComando() async -> EntradaDiagnostico {
         let estado = estadoComando()
         let reparacion: ReparacionDiagnostico?

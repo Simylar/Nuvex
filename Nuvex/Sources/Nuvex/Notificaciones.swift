@@ -19,6 +19,8 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
     private enum Categoria {
         static let desconexion = "VPN_DISCONNECTED"
         static let reconexionFallida = "VPN_RECONEXION_FALLIDA"
+        /// El fallo se corrige en los ajustes (contraseña, servidor…): reintentar no lo arreglaría.
+        static let reconexionCorregir = "VPN_RECONEXION_CORREGIR"
         static let actualizacion = "ACTUALIZACION"
         static let ayudante = "AYUDANTE"
         static let asistente = "ASISTENTE"
@@ -45,6 +47,7 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
         let ignorar = UNNotificationAction(identifier: Accion.ignorar, title: "Ignorar", options: [])
         let ajustes = UNNotificationAction(identifier: Accion.ajustes, title: "Abrir Ajustes", options: [.foreground])
         let ver = UNNotificationAction(identifier: Accion.ver, title: "Ver novedades", options: [.foreground])
+        let corregir = UNNotificationAction(identifier: Accion.ajustes, title: "Corregir…", options: [.foreground])
         // macOS muestra su propio diálogo de autorización: la app pasa al frente.
         let preparar = UNNotificationAction(identifier: Accion.preparar, title: "Preparar ayudante…", options: [.foreground])
         let center = UNUserNotificationCenter.current()
@@ -52,6 +55,7 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
         center.setNotificationCategories([
             UNNotificationCategory(identifier: Categoria.desconexion, actions: [reconectar, ignorar], intentIdentifiers: []),
             UNNotificationCategory(identifier: Categoria.reconexionFallida, actions: [reintentar, ajustes], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Categoria.reconexionCorregir, actions: [corregir], intentIdentifiers: []),
             UNNotificationCategory(identifier: Categoria.actualizacion, actions: [ver], intentIdentifiers: []),
             UNNotificationCategory(identifier: Categoria.ayudante, actions: [preparar], intentIdentifiers: []),
             UNNotificationCategory(identifier: Categoria.asistente, actions: [], intentIdentifiers: []),
@@ -80,7 +84,11 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
         let content = UNMutableNotificationContent()
         content.title = "No se pudo reconectar «\(name)»"
         content.body = "\(fallo.titulo). \(fallo.detalle)"
-        content.categoryIdentifier = Categoria.reconexionFallida
+        if case .ajustes = fallo.accion {
+            content.categoryIdentifier = Categoria.reconexionCorregir
+        } else {
+            content.categoryIdentifier = Categoria.reconexionFallida
+        }
         content.threadIdentifier = "vpn"
         content.userInfo = ["profile": id]
         content.sound = .default
@@ -199,7 +207,7 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
             abrirAjustes?(id)
         case (Categoria.desconexion, _), (Categoria.reconexionFallida, Accion.reconectar):
             if let id { reconnect?(id) }
-        case (Categoria.reconexionFallida, _):
+        case (Categoria.reconexionFallida, _), (Categoria.reconexionCorregir, _):
             abrirAjustes?(id)
         default:
             break

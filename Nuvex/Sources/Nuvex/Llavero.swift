@@ -69,7 +69,7 @@ extension VPNModel {
         guard !username.isEmpty else { throw ErrorVPN(mensaje: "Falta el usuario de \(id)") }
         if case .missing = passwordStatus(id: id, username: username) {
             throw ErrorVPN(mensaje: "No hay contraseña guardada para \(name). Agrégala en Ajustes.",
-                           fallo: Fallo(titulo: "Falta la contraseña", detalle: "No hay contraseña guardada en el Llavero para esta conexión.", accion: .ajustes("Añadir…")))
+                           fallo: Fallo(titulo: "Falta la contraseña", detalle: "No hay contraseña guardada en el Llavero para esta conexión.", accion: .ajustes("Añadir…"), codigo: .credencial))
         }
         if sinInteraccion {
             guard !SecurityPreferences.needsInitialConfirmation() else {
@@ -118,14 +118,14 @@ extension VPNModel {
         }
         if status == errSecItemNotFound {
             throw ErrorVPN(mensaje: "No hay contraseña guardada para \(name). Agrégala en Ajustes.",
-                           fallo: Fallo(titulo: "Falta la contraseña", detalle: "No hay contraseña guardada en el Llavero para esta conexión.", accion: .ajustes("Añadir…")))
+                           fallo: Fallo(titulo: "Falta la contraseña", detalle: "No hay contraseña guardada en el Llavero para esta conexión.", accion: .ajustes("Añadir…"), codigo: .credencial))
         }
         if status == errSecSuccess {
             throw ErrorVPN(mensaje: "La entrada del Llavero de \(name) no contiene una contraseña válida.",
-                           fallo: Fallo(titulo: "Contraseña guardada no válida", detalle: "Vuelve a guardar la contraseña en Ajustes.", accion: .ajustes("Cambiar…")))
+                           fallo: Fallo(titulo: "Contraseña guardada no válida", detalle: "Vuelve a guardar la contraseña en Ajustes.", accion: .ajustes("Contraseña…"), codigo: .credencial))
         }
         throw ErrorVPN(mensaje: "No se pudo usar la contraseña de \(name) (código \(status)). Desbloquea el Llavero o revisa su acceso en Acceso a Llaveros.",
-                       fallo: Fallo(titulo: "No se pudo usar la contraseña", detalle: "El Llavero devolvió el código \(status). Desbloquéalo o revisa el acceso de Nuvex en Acceso a Llaveros.", accion: .ajustes("Revisar…")))
+                       fallo: Fallo(titulo: "No se pudo usar la contraseña", detalle: "El Llavero devolvió el código \(status). Desbloquéalo o revisa el acceso de Nuvex en Acceso a Llaveros.", accion: .ajustes("Contraseña…"), codigo: .credencial))
     }
 
     nonisolated static func confirmarUsoInicial(razon: String, intentoConexion: String? = nil) async throws {

@@ -30,9 +30,11 @@ struct SeccionPermisosNuvex: View {
     @State private var confirmarAutorizacion = false
     @State private var confirmarRevocacion = false
     @State private var comprobandoContrasenas = false
+    @State private var reparando = false
     @State private var mensaje: String?
     @State private var accesos: [String: AccesoLlavero] = [:]
     @State private var agentes: [String: Bool] = [:]
+    @State private var agentesAjenos: Set<String> = []
     @State private var comandoListo = false
     @State private var comando: ResumenAutomatizacion.Comando?
     @State private var integracionesComprobadas = false
@@ -52,7 +54,9 @@ struct SeccionPermisosNuvex: View {
             && agentes.values.allSatisfy { $0 }
     }
 
-    private var trabajando: Bool { comprobandoContrasenas || autorizacion.trabajando }
+    private var trabajando: Bool {
+        comprobandoContrasenas || reparando || autorizacion.trabajando || modelo.instalandoAyudante
+    }
 
     private var pendientes: [PendienteCapacidad] {
         EstadoCapacidades(perfiles: modelo.profiles,
@@ -61,7 +65,7 @@ struct SeccionPermisosNuvex: View {
             problemaCuenta: cuenta.problemaParaLeerCorreo, confirmacionPendiente: confirmar && !usoAutorizado,
             automatizacionSolicitada: preferencias.ajustes.politicaAsistentes != .noPermitir
                 && (preferencias.ajustes.politicaAsistentes == .permitir || comandoListo || comando == .otraCopia),
-            comando: integracionesComprobadas ? comando : nil, agentes: agentes,
+            comando: integracionesComprobadas ? comando : nil, agentes: agentes, agentesAjenos: agentesAjenos,
             credencialesDeOtroDestino: Set(modelo.profiles.map(\.id).filter { !modelo.credencialVigente($0) })).pendientes
     }
 
@@ -83,7 +87,7 @@ struct SeccionPermisosNuvex: View {
             if trabajando {
                 HStack(spacing: Espacio.s) {
                     ProgressView().controlSize(.small)
-                    Text(comprobandoContrasenas ? "Comprobando acceso…" : "Actualizando autorizaciones…")
+                    Text(comprobandoContrasenas ? "Comprobando acceso…" : reparando ? "Reparando…" : "Actualizando autorizaciones…")
                 }
             }
             if let mensaje {
@@ -118,7 +122,7 @@ struct SeccionPermisosNuvex: View {
             Desplegable("Todas las capacidades y autorización conjunta", abierto: $detalleExpandido) {
                 TituloGrupoPermisos("Conectar")
                 LabeledContent {
-                    Button("Revisar…") { abrir(.ayudante) }
+                    accionPendiente("ayudante")
                 } label: {
                     VStack(alignment: .leading, spacing: Espacio.xxs) {
                         Text("Ayudante de red")
@@ -127,7 +131,7 @@ struct SeccionPermisosNuvex: View {
                 }
                 ForEach(modelo.profiles) { perfil in
                     LabeledContent {
-                        Button("Revisar…") { abrir(.conexion(perfil.id)) }
+                        accionPendiente("password.\(perfil.id)", "llavero.\(perfil.id)")
                     } label: {
                         VStack(alignment: .leading, spacing: Espacio.xxs) {
                             Text("Contraseña de \(perfil.name)")
@@ -150,7 +154,7 @@ struct SeccionPermisosNuvex: View {
                 Toggle("Confirmar con Touch ID la primera vez", isOn: $confirmar)
                 TituloGrupoPermisos("Recibir códigos")
                 LabeledContent {
-                    Button("Revisar cuenta…") { abrir(.cuentaGoogle) }
+                    accionPendiente("gmail")
                 } label: {
                     VStack(alignment: .leading, spacing: Espacio.xxs) {
                         Text("Códigos desde Gmail")
@@ -159,7 +163,7 @@ struct SeccionPermisosNuvex: View {
                 }
                 TituloGrupoPermisos("Terminal y asistentes")
                 LabeledContent {
-                    Button("Revisar…") { abrir(.automatizacion) }
+                    accionPendiente("comando")
                 } label: {
                     VStack(alignment: .leading, spacing: Espacio.xxs) {
                         Text("Operaciones sin confirmar")
@@ -168,7 +172,16 @@ struct SeccionPermisosNuvex: View {
                 }
                 ForEach(IntegracionAsistentes.destinos) { destino in
                     if let listo = agentes[destino.id] {
-                        LabeledContent(destino.nombre, value: listo ? "Integración configurada" : "Revisar en Automatización")
+                        LabeledContent {
+                            accionPendiente("agente.\(destino.id)")
+                        } label: {
+                            VStack(alignment: .leading, spacing: Espacio.xxs) {
+                                Text(destino.nombre)
+                                Text(listo ? "Preparado para usar el comando"
+                                     : pendientes.first { $0.id == "agente.\(destino.id)" }?.detalle ?? "Falta prepararlo")
+                                    .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                            }
+                        }
                     }
                 }
                 TituloGrupoPermisos("Autorización conjunta")
@@ -254,13 +267,23 @@ struct SeccionPermisosNuvex: View {
         }
     }
 
+    /// Solo hay botón si esa capacidad tiene algo pendiente, y es su reparación.
+    @ViewBuilder
+    private func accionPendiente(_ ids: String...) -> some View {
+        if !comprobandoEstado, let pendiente = pendientes.first(where: { ids.contains($0.id) }) {
+            Button(pendiente.accion) { resolver(pendiente.destino) }
+                .disabled(trabajando)
+                .accessibilityLabel("\(pendiente.accion) \(pendiente.funcion)")
+        }
+    }
+
     private var estadoAyudante: String {
         if modelo.profiles.isEmpty { return "No se necesita hasta añadir una conexión" }
         if modelo.motivoSinComprobar == .ayudanteNoResponde { return "No responde; prepáralo de nuevo con la autorización de macOS" }
         switch modelo.ayudanteListo {
         case true?: return "Instalado y vigente"
-        case false?: return "No está vigente; revisa la instalación o configuración"
-        case nil: return "Sin comprobar; un fallo de estado no demuestra falta de autorización"
+        case false?: return "Necesita prepararse de nuevo"
+        case nil: return "Aún no se pudo consultar"
         }
     }
 
@@ -293,11 +316,7 @@ struct SeccionPermisosNuvex: View {
         comprobandoEstado = true
         comando = IntegracionAsistentes.estadoComando().resumen
         comandoListo = comando == .instalado
-        agentes = Dictionary(uniqueKeysWithValues: IntegracionAsistentes.destinos.compactMap { destino in
-            guard IntegracionAsistentes.estado(destino) != .sinHerramienta else { return nil }
-            return (destino.id, IntegracionAsistentes.estado(destino) == .instalada
-                && IntegracionAsistentes.estadoAutorizacion(destino) == .instalada)
-        })
+        (agentes, agentesAjenos) = IntegracionAsistentes.estadoAgentes()
         integracionesComprobadas = true
         let perfiles = modelo.profiles
         let contrasenas = modelo.passwordStatuses
@@ -350,18 +369,28 @@ struct SeccionPermisosNuvex: View {
 
     private func resolver(_ destino: PendienteCapacidad.Destino) {
         switch destino {
-        case .conexion(let id): abrir(.conexion(id))
+        case .campo(let id, let campo):
+            modelo.campoDestino = DestinoCampo(id: id, campo: campo)
+            abrir(.conexion(id))
         case .ayudante: abrir(.ayudante)
         case .cuentaGoogle: abrir(.cuentaGoogle)
         case .automatizacion: abrir(.automatizacion)
+        case .recuperarCuentaGoogle:
+            abrir(.cuentaGoogle)
+            AccionesCuentaGoogle.recuperar()
+        case .iniciarSesionGoogle:
+            abrir(.cuentaGoogle)
+            AccionesCuentaGoogle.iniciarSesion()
         case .contrasenas(let id): comprobarContrasenas(id: id)
-        case .repararComando:
+        case .repararComando, .mostrarComando, .prepararAyudante, .comprobarAyudante, .prepararIntegracion:
+            guard let reparacion = destino.reparacion, !trabajando else { return }
+            reparando = true
             mensaje = nil
-            do { try IntegracionAsistentes.instalarComando() }
-            catch { mensaje = "No se pudo reparar el comando: \(error.localizedDescription)" }
-            Task { await refrescar() }
-        case .mostrarComando:
-            NSWorkspace.shared.activateFileViewerSelecting([IntegracionAsistentes.enlace])
+            Task {
+                defer { reparando = false }
+                mensaje = await DiagnosticoLocal.reparar(reparacion, modelo: modelo)
+                await refrescar()
+            }
         case .confirmacionInicial:
             comprobandoContrasenas = true
             mensaje = nil

@@ -2,7 +2,17 @@ import Foundation
 
 struct PendienteCapacidad: Identifiable, Equatable {
     enum Destino: Equatable {
-        case conexion(String), ayudante, cuentaGoogle, automatizacion, contrasenas(String), confirmacionInicial
+        /// Abre la conexión con el campo que hay que completar, enfocado.
+        case campo(String, CampoConexion)
+        case ayudante, cuentaGoogle, automatizacion, contrasenas(String), confirmacionInicial
+        /// macOS pide autorización para preparar el ayudante.
+        case prepararAyudante
+        /// Consulta de nuevo el estado, sin diálogos.
+        case comprobarAyudante
+        case recuperarCuentaGoogle
+        case iniciarSesionGoogle
+        /// Prepara la habilidad y el acceso de un asistente detectado.
+        case prepararIntegracion(String)
         /// Vuelve a apuntar el comando nuvex a esta copia, sin tocar permisos.
         case repararComando
         /// Muestra en Finder el archivo nuvex ajeno que Nuvex no modifica.
@@ -49,6 +59,8 @@ struct EstadoCapacidades {
     /// Estado detallado del comando; si falta, se deduce de `comandoListo`.
     var comando: ResumenAutomatizacion.Comando?
     var agentes: [String: Bool] = [:]
+    /// Asistentes con una configuración que Nuvex no modifica: no se ofrece prepararlos.
+    var agentesAjenos: Set<String> = []
     /// Conexiones cuya contraseña guardada se escribió para otro servidor o usuario.
     var credencialesDeOtroDestino: Set<String> = []
 
@@ -58,27 +70,32 @@ struct EstadoCapacidades {
         for perfil in visibles {
             if let motivo = Validacion.motivo(perfil) {
                 lista.append(.init(id: "perfil.\(perfil.id)", funcion: "Conectar \(perfil.name)",
-                    detalle: motivo, accion: "Completar conexión…", destino: .conexion(perfil.id)))
+                    detalle: motivo, accion: "Completar conexión…", destino: .campo(perfil.id, Validacion.primerCampo(perfil))))
                 continue
             }
             let acceso = accesos[perfil.id]
             if acceso == .ausente || (acceso == nil && contrasenas[perfil.id] == .missing) {
                 lista.append(.init(id: "password.\(perfil.id)", funcion: "Conectar \(perfil.name)",
-                    detalle: "No hay contraseña guardada.", accion: "Añadir contraseña…", destino: .conexion(perfil.id)))
+                    detalle: "No hay contraseña guardada.", accion: "Añadir contraseña…", destino: .campo(perfil.id, .contrasena)))
             } else if credencialesDeOtroDestino.contains(perfil.id) {
                 lista.append(.init(id: "password.\(perfil.id)", funcion: "Conectar \(perfil.name)",
                     detalle: "La contraseña guardada es de otro servidor o usuario.", accion: "Añadir contraseña…",
-                    destino: .conexion(perfil.id)))
+                    destino: .campo(perfil.id, .contrasena)))
             } else if let acceso, acceso != .disponible {
                 lista.append(.init(id: "llavero.\(perfil.id)", funcion: "Usar la contraseña de \(perfil.name)",
                     detalle: acceso.descripcion, accion: "Comprobar acceso…", destino: .contrasenas(perfil.id)))
             }
         }
         if !visibles.isEmpty, ayudanteListo != true {
-            lista.append(.init(id: "ayudante", funcion: "Crear los túneles VPN",
-                detalle: ayudanteListo == false ? "El ayudante no está vigente; revisa su instalación o configuración."
-                    : "El estado del ayudante aún no pudo comprobarse.",
-                accion: "Revisar ayudante…", destino: .ayudante))
+            // Solo se prepara si se confirmó que hace falta; si no se pudo
+            // consultar, primero se comprueba sin diálogos.
+            lista.append(ayudanteListo == false
+                ? .init(id: "ayudante", funcion: "Crear los túneles VPN",
+                        detalle: "El ayudante de red necesita prepararse de nuevo. macOS pedirá tu autorización.",
+                        accion: "Preparar ayudante…", destino: .prepararAyudante)
+                : .init(id: "ayudante", funcion: "Crear los túneles VPN",
+                        detalle: "Nuvex aún no pudo consultar el ayudante de red.",
+                        accion: "Comprobar", destino: .comprobarAyudante))
         }
         if !visibles.isEmpty, confirmacionPendiente {
             lista.append(.init(id: "confirmacion", funcion: "Usar contraseñas guardadas",
@@ -87,11 +104,19 @@ struct EstadoCapacidades {
         let lectores = visibles.filter { correo[$0.id] != nil }
         for perfil in lectores where correo[perfil.id]?.remitente.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
             lista.append(.init(id: "remitente.\(perfil.id)", funcion: "Leer el código de \(perfil.name)",
-                detalle: ProblemaGmail.remitenteNoConfigurado.detalle, accion: "Añadir remitente…", destino: .conexion(perfil.id)))
+                detalle: ProblemaGmail.remitenteNoConfigurado.detalle, accion: "Añadir remitente…", destino: .campo(perfil.id, .remitente)))
         }
         if !lectores.isEmpty, let problemaCuenta {
+            let (accion, destino): (String, PendienteCapacidad.Destino) = {
+                switch problemaCuenta {
+                case .llaveroNoDisponible: return ("Recuperar acceso…", .recuperarCuentaGoogle)
+                case .sesionCaducada: return ("Iniciar sesión con Google", .iniciarSesionGoogle)
+                case .sinCuenta: return ("Conectar cuenta…", .cuentaGoogle)
+                default: return ("Ver cuenta…", .cuentaGoogle)
+                }
+            }()
             lista.append(.init(id: "gmail", funcion: "Leer códigos desde Gmail",
-                detalle: problemaCuenta.titulo, accion: "Revisar cuenta…", destino: .cuentaGoogle))
+                detalle: problemaCuenta.titulo, accion: accion, destino: destino))
         }
         if automatizacionSolicitada {
             let estadoComando = comando ?? comandoListo.map { $0 ? .instalado : .ausente }
@@ -117,9 +142,14 @@ struct EstadoCapacidades {
                 break
             }
             for agente in agentes.keys.sorted() where agentes[agente] == false {
-                lista.append(.init(id: "agente.\(agente)", funcion: "Usar \(agente == "codex" ? "Codex" : "Claude Code")",
-                    detalle: "La integración necesita revisarse; las demás funciones pueden seguir disponibles.",
-                    accion: "Revisar integración…", destino: .automatizacion))
+                let nombre = agente == "codex" ? "Codex" : "Claude Code"
+                lista.append(agentesAjenos.contains(agente)
+                    ? .init(id: "agente.\(agente)", funcion: "Usar \(nombre)",
+                            detalle: "\(nombre) tiene una configuración que Nuvex no modifica.",
+                            accion: "Ver automatización", destino: .automatizacion)
+                    : .init(id: "agente.\(agente)", funcion: "Usar \(nombre)",
+                            detalle: "Falta preparar \(nombre) para usar el comando de Nuvex.",
+                            accion: "Preparar \(nombre)", destino: .prepararIntegracion(agente)))
             }
         }
         // Agrupadas por tarea; dentro de cada una se conserva el orden.

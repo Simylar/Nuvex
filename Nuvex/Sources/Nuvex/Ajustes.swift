@@ -453,18 +453,24 @@ private struct AjustesGenerales: View {
 
     private func resolver(_ destino: PendienteCapacidad.Destino) {
         switch destino {
-        case .conexion(let id): abrir(.conexion(id))
+        case .campo(let id, let campo):
+            modelo.campoDestino = DestinoCampo(id: id, campo: campo)
+            abrir(.conexion(id))
         case .ayudante: abrir(.ayudante)
         case .cuentaGoogle: abrir(.cuentaGoogle)
         case .automatizacion: abrir(.automatizacion)
-        case .repararComando:
+        case .recuperarCuentaGoogle:
+            abrir(.cuentaGoogle)
+            AccionesCuentaGoogle.recuperar()
+        case .iniciarSesionGoogle:
+            abrir(.cuentaGoogle)
+            AccionesCuentaGoogle.iniciarSesion()
+        case .repararComando, .mostrarComando, .prepararAyudante, .comprobarAyudante, .prepararIntegracion:
+            guard let reparacion = destino.reparacion else { return }
             errorConfirmacion = nil
             salud.resolver(modelo) {
-                do { try IntegracionAsistentes.instalarComando() }
-                catch { errorConfirmacion = "No se pudo reparar el comando: \(error.localizedDescription)" }
+                errorConfirmacion = await DiagnosticoLocal.reparar(reparacion, modelo: modelo)
             }
-        case .mostrarComando:
-            NSWorkspace.shared.activateFileViewerSelecting([IntegracionAsistentes.enlace])
         case .contrasenas(let id):
             errorConfirmacion = nil
             guard let perfil = modelo.profiles.first(where: { $0.id == id }) else { return }
@@ -987,6 +993,9 @@ private struct DetalleConexion: View {
     let alEliminar: () -> Void
     let puedeEliminar: Bool
     @ObservedObject private var salud = SaludNuvex.shared
+    @FocusState private var foco: CampoConexion?
+    @State private var solicitudOpciones = 0
+    @State private var solicitudRemitente = 0
 
     private var id: String { perfil.id }
     private var guardado: VPNProfile? { modelo.profiles.first { $0.id == id } }
@@ -1056,6 +1065,26 @@ private struct DetalleConexion: View {
         .onChange(of: perfil.server) { _, _ in borradores.tocados.insert(id + ".server") }
         .onChange(of: perfil.username) { _, _ in borradores.tocados.insert(id + ".username") }
         .onChange(of: perfil.trust) { _, _ in borradores.tocados.insert(id + ".trust") }
+        .onAppear { aplicarCampo(modelo.campoDestino) }
+        .onChange(of: modelo.campoDestino) { _, destino in aplicarCampo(destino) }
+    }
+
+    /// Lo pide un aviso («Completar…», «Contraseña…»): abre lo que haga falta y
+    /// deja el cursor en el campo, sin pasar por la cabecera.
+    private func aplicarCampo(_ destino: DestinoCampo?) {
+        guard let destino, destino.id == id else { return }
+        modelo.campoDestino = nil
+        switch destino.campo {
+        case .contrasena: borradores.editandoContrasena.insert(id)
+        case .opciones: solicitudOpciones += 1
+        case .remitente: solicitudRemitente += 1
+        case .nombre, .servidor, .usuario: break
+        }
+        // El campo existe tras el siguiente ciclo de presentación.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            foco = destino.campo
+        }
     }
 
     // MARK: Cabecera con estado y conexión
@@ -1166,11 +1195,13 @@ private struct DetalleConexion: View {
                 Section {
                     TextField(esNueva ? "Nombre (opcional)" : "Nombre", text: $perfil.name,
                               prompt: Text(esNueva ? perfil.conNombreSugerido.name : "Oficina"))
+                        .focused($foco, equals: .nombre)
                     if !esNueva && aviso("name") && Validacion.vacio(perfil.name) {
                         AvisoCampo("Ponle un nombre para reconocerla en la barra de menús.")
                     }
                     TextField("Servidor", text: $perfil.server, prompt: Text("vpn.empresa.com"))
                         .textContentType(.URL)
+                        .focused($foco, equals: .servidor)
                     if aviso("server") {
                         if perfil.enabled && Validacion.vacio(perfil.server) {
                             AvisoCampo("Indica el servidor Fortinet y, si corresponde, el puerto.")
@@ -1181,13 +1212,14 @@ private struct DetalleConexion: View {
                     }
                     TextField("Usuario", text: $perfil.username, prompt: Text("usuario"))
                         .textContentType(.username)
+                        .focused($foco, equals: .usuario)
                     if aviso("username") && perfil.enabled && Validacion.vacio(perfil.username) {
                         AvisoCampo("Indica el usuario de esta VPN.")
                     }
                     filaContrasena
                 }
-                SeccionCodigoCorreo(perfilID: id, perfilGuardado: !esNueva)
-                OpcionesServidor(perfil: $perfil)
+                SeccionCodigoCorreo(perfilID: id, perfilGuardado: !esNueva, solicitudRemitente: solicitudRemitente)
+                OpcionesServidor(perfil: $perfil, solicitud: solicitudOpciones)
                 Section {
                     Toggle("Mostrar en la barra de menús", isOn: $perfil.enabled)
                 } footer: {
@@ -1218,6 +1250,7 @@ private struct DetalleConexion: View {
         if editando {
             SecureField("Contraseña", text: password,
                         prompt: Text(esNueva || modelo.passwordStatuses[id] == .missing ? "Contraseña de la VPN" : "Nueva contraseña"))
+                .focused($foco, equals: .contrasena)
             estadoCredencial
             if borradores.editandoContrasena.contains(id) && !esNueva && !necesitaContrasena {
                 Button("Conservar la contraseña guardada") {

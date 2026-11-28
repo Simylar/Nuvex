@@ -91,6 +91,15 @@ enum Captura {
                             alAlternar: {}, alConfigurar: {}, alDescartar: {})
                 .frame(width: Tamano.panel).background(.background),
                     nombre: "fila-codigo-\(sufijo)", en: carpeta, oscuro: oscuro)
+            // Rechazos tras pedir el código y de autenticación, con detalles abiertos.
+            for (nombreFila, salida) in [("verificacion-incompleta", "NUVEX_OTP_REQUIRED\nCould not authenticate to gateway"),
+                                         ("autenticacion", "Could not authenticate to gateway")] {
+                guardar(FilaVPN(vpn: modelo.vpns[2], estado: .error(Fallo.interpretar(salida)), passwordStatus: .saved,
+                                caidaEn: nil, atajo: 3, bloqueada: false,
+                                alAlternar: {}, alConfigurar: {}, alDescartar: {}, detallesAbiertosAlInicio: true)
+                    .frame(width: Tamano.panel).background(.background),
+                        nombre: "fila-\(nombreFila)-\(sufijo)", en: carpeta, oscuro: oscuro)
+            }
             guardar(AjustesCuentaGoogle().frame(width: 540, height: 640),
                     nombre: "google-primer-uso-\(sufijo)", en: carpeta, oscuro: oscuro)
             // Configurar Gmail desde una conexión: aviso con la vuelta a ella.
@@ -119,6 +128,14 @@ enum Captura {
         }
         guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 820, height: 640),
                 nombre: "ajustes-cambios-claro", en: carpeta, oscuro: false)
+        if let i = borradores.drafts.firstIndex(where: { $0.id == "norte" }),
+           let guardado = modelo.profiles.first(where: { $0.id == "norte" }) {
+            borradores.drafts[i] = guardado
+        }
+        for oscuro in [false, true] {
+            guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 820, height: 640),
+                    nombre: "ajustes-autenticacion-\(oscuro ? "oscuro" : "claro")", en: carpeta, oscuro: oscuro)
+        }
         borradores.seleccion = .general
         guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 820, height: 640),
                 nombre: "ajustes-general-claro", en: carpeta, oscuro: false)

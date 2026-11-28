@@ -54,9 +54,27 @@ struct InterfazChecks {
         precondition(credenciales.titulo == "Autenticación rechazada")
         precondition(credenciales.accion == .ajustes("Cambiar…"))
         precondition(credenciales.codigo == .autenticacion)
+        precondition(credenciales.permiteReintentar)
+        // Rechazo después de pedir el código: el servidor aceptó la contraseña,
+        // así que la acción es reintentar (código nuevo), no cambiar datos. El
+        // motor no distingue código rechazado, fallo de red u hostcheck: el
+        // título no debe atribuirlo al código.
+        let codigoTardio = Fallo.interpretar("INFO:   Connected to gateway.\nWARN:   Unknown authentication result: 3\nINFO:   NUVEX_OTP_REQUIRED\nERROR:  Could not authenticate to gateway. Please check the password, client certificate, etc.\n")
+        precondition(codigoTardio.codigo == .verificacionIncompleta)
+        precondition(codigoTardio.titulo == "Verificación no completada")
+        precondition(!codigoTardio.titulo.localizedCaseInsensitiveContains("código"))
+        precondition(codigoTardio.accion == .reintentar("Reintentar"))
+        precondition(!codigoTardio.permiteReintentar, "la acción principal ya reintenta")
+        precondition(!codigoTardio.seCorrige(de: VPNProfile.nuevo(), a: VPNProfile.nuevo()))
+        let otpCancelado = Fallo.interpretar("NUVEX_OTP_REQUIRED\nCould not authenticate to gateway", codigoCancelado: true)
+        precondition(otpCancelado.codigo == .cancelada)
         let tunel = Fallo.interpretar("ERROR:  Could not authenticate to the gateway. Please make sure tunnel mode is allowed by the gateway.")
         precondition(tunel.titulo == "El servidor rechazó el túnel")
         precondition(tunel.accion == .ajustes("Revisar…"))
+        precondition(tunel.permiteReintentar)
+        precondition(!Fallo.interpretar("NUVEX_TLS_VERIFY_FAILED").permiteReintentar)
+        precondition(!Fallo.credencialDeOtroDestino.permiteReintentar)
+        precondition(!Fallo.interpretar("ERROR:  connect: Operation timed out").permiteReintentar)
         precondition(Fallo.interpretar("NUVEX_TLS_VERIFY_FAILED\nERROR: Gateway certificate validation failed").titulo == "Certificado no verificado")
         precondition(Fallo.interpretar("ERROR:  getaddrinfo: nodename nor servname provided, or not known").titulo == "No se encuentra el servidor")
         let sinRespuesta = Fallo.interpretar("ERROR:  connect: Operation timed out")

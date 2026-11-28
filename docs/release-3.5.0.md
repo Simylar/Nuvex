@@ -20,6 +20,9 @@ del commit exacto, sin copiarlos a mano aquí.
   la identidad de la cuenta.
 - Publicación con Xcode y SDK fijados (`Nuvex/TOOLCHAIN`) y pruebas en cada
   pull request.
+- Un rechazo posterior a la petición del código se muestra como «Verificación
+  no completada» con Reintentar. Los rechazos de autenticación, túnel o
+  servidor ofrecen además «Reintentar sin cambios» como acción secundaria.
 
 ## Actualización desde 3.4.0 y ayudante
 
@@ -61,11 +64,22 @@ de mejora y sus pruebas están en `docs/experiencia-de-usuario.md`. La simulaci�
 de publicación vuelve a compilar y probar el commit congelado y comprueba el
 Xcode, el SDK y Swift declarados por el paquete.
 
+## Validación real
+
+Una instalación real de 3.4.0 se actualizó con Sparkle al candidato simulado
+desde `main`. Sparkle usó el delta y verificó su firma EdDSA. El requisito de
+firma coincide con el de 3.4.0, el ayudante siguió al día sin diálogo de
+administrador y la regla de sudo no cambió. El motor arrancó con el ayudante y
+alcanzó el servidor. Esa conexión no terminó porque el correo con el código
+llegó casi cuatro minutos tarde; el arreglo de Reintentar sale de ese caso.
+
+Tras actualizar, el Llavero vuelve a pedir acceso por cada elemento: sin
+Team ID, macOS identifica cada compilación por su `cdhash`. No es una
+regresión de 3.5.0; se aborda en 4.0.
+
 ## Comprobaciones físicas o externas pendientes
 
-- Actualizar una instalación real de 3.4.0 al candidato, con y sin túnel
-  activo, y preparar después el ayudante (`docs/plan-validacion-produccion.md`,
-  «Permisos, firma y actualización»).
+- Actualizar con un túnel activo y confirmar un túnel real con 3.5.0.
 - Abrir el candidato en macOS 14: arranque, alta, panel, Ajustes y panel del
   código, en claro y oscuro.
 - Recorrido real del regreso desde Google a la conexión de origen.

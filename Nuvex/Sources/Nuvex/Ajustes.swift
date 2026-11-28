@@ -867,7 +867,16 @@ private struct DetalleConexion: View {
             case .prepararAyudante:
                 Button("Preparar ayudante…") { modelo.instalarAyudante() }.estiloBoton(.secundario)
                     .disabled(modelo.instalandoAyudante)
-            case .ajustes, .descartar:
+            case .ajustes:
+                // El problema se corrige en este mismo formulario. Si también
+                // puede ser pasajero, se ofrece reintentar sin cambios.
+                if case .error(let fallo) = efectivo, fallo.permiteReintentar {
+                    Button("Reintentar sin cambios") { modelo.conectar(vpn) }
+                        .estiloBoton(.secundario)
+                        .disabled(hayCambios || busy || !vpn.configured || modelo.passwordStatuses[id] == .missing)
+                        .help(hayCambios ? "Guarda los cambios antes de conectar." : "Vuelve a conectar con los datos guardados.")
+                }
+            case .descartar:
                 // El problema se corrige en este mismo formulario.
                 EmptyView()
             case .conectar, .reconectar, .reintentar:

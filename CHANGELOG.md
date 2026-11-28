@@ -19,6 +19,8 @@ Este archivo sigue el formato de [Keep a Changelog](https://keepachangelog.com/e
 ### Correcciones
 - `nuvex conectar` solo informa de una conexión correcta cuando su estado se ha confirmado. Una caída o una comprobación que quedó anticuada por un cambio de red devuelven su resultado concreto.
 - Después de un error de certificado, de servidor o de grupo de acceso, guardar la corrección en Ajustes vuelve a ofrecer **Conectar**, sin tener que escribir otra vez la contraseña.
+- Si el servidor acepta la contraseña pero no completa el acceso después de pedir el código, por ejemplo porque el correo llegó tarde, Nuvex lo indica como «Verificación no completada» y ofrece **Reintentar** en lugar de pedir que cambies tus datos.
+- Después de un rechazo de autenticación, de túnel o de servidor, puedes **Reintentar sin cambios** desde los detalles de la conexión, su menú contextual o Ajustes.
 - Las cuentas de macOS con un punto en el nombre (por ejemplo, `nombre.apellido`) ya pueden usar el ayudante. Basta con prepararlo una vez desde Ajustes › Ayudante.
 - Preparar el ayudante en dos cuentas de la misma Mac, o mientras empieza una conexión, ya no reemplaza el motor en uso. Nuvex espera a que termine la otra preparación o pide cancelar ese intento.
 

@@ -491,6 +491,7 @@ struct Fallo: Equatable {
         case certificado
         case tunelRechazado
         case autenticacion
+        case verificacionIncompleta
         case servidorNoEncontrado
         case servidorNoResponde
         case ayudante
@@ -515,6 +516,17 @@ struct Fallo: Equatable {
         self.detalle = detalle
         self.accion = accion
         self.codigo = codigo
+    }
+
+    /// Rechazos del servidor que suelen deberse a un dato, pero que también
+    /// pueden ser pasajeros. La acción principal sigue llevando a Ajustes, y
+    /// reintentar sin cambios queda como acción secundaria.
+    var permiteReintentar: Bool {
+        guard case .ajustes = accion else { return false }
+        switch codigo {
+        case .autenticacion, .tunelRechazado, .servidorNoEncontrado: return true
+        default: return false
+        }
     }
 
     /// El perfil apunta a otro servidor o usuario que la contraseña guardada.
@@ -546,7 +558,17 @@ struct Fallo: Equatable {
                          detalle: "El portal no inició el túnel SSL VPN. Revisa el realm y confirma con el administrador que tu usuario tenga permiso para el modo túnel.",
                          accion: .ajustes("Revisar…"), codigo: .tunelRechazado)
         }
-        if tiene("Could not authenticate to gateway") || tiene("Authentication failed") {
+        let rechazada = tiene("Could not authenticate to gateway") || tiene("Authentication failed")
+        // El servidor solo pide el código después de aceptar usuario y
+        // contraseña. openfortivpn da el mismo error si después rechaza el
+        // código, falla la petición o falla el hostcheck, así que no se afirma
+        // cuál fue: reintentar pide un código nuevo sin cambiar datos.
+        if rechazada && tiene("NUVEX_OTP_REQUIRED") {
+            return Fallo(titulo: "Verificación no completada",
+                         detalle: "El servidor aceptó el usuario y la contraseña y pidió el código, pero no completó el acceso. El código pudo caducar o llegar tarde, o la conexión se interrumpió. Reintenta para recibir un código nuevo.",
+                         accion: .reintentar("Reintentar"), codigo: .verificacionIncompleta)
+        }
+        if rechazada {
             return Fallo(titulo: "Autenticación rechazada",
                          detalle: "Revisa el usuario, la contraseña y el código si se solicitó. Si son correctos, consulta si el servidor exige un certificado de cliente u otro método de acceso.",
                          accion: .ajustes("Cambiar…"), codigo: .autenticacion)

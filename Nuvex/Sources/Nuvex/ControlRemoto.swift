@@ -338,7 +338,9 @@ final class ControlRemoto {
         switch fallo.codigo {
         case .servidorNoResponde: return .servidorNoResponde
         case .servidorNoEncontrado: return .servidorNoEncontrado
-        case .autenticacion: return .autenticacionRechazada
+        // Sin valores nuevos en el protocolo 2: la verificación incompleta sigue
+        // siendo un rechazo de autenticación, pero reintentable (salida error).
+        case .autenticacion, .verificacionIncompleta: return .autenticacionRechazada
         case .certificado: return .certificadoNoVerificado
         case .tunelRechazado: return .tunelRechazado
         case .tunelActivo: return .tunelActivo

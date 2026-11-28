@@ -32,7 +32,10 @@ struct FilaVPN: View {
     var accionGlobalVisible = false
 
     @State private var hover = false
-    @State private var expandida = false
+    /// Solo para muestras de depuración: dibuja la fila con los detalles abiertos.
+    var detallesAbiertosAlInicio = false
+    @State private var expandidaManual: Bool?
+    private var expandida: Bool { expandidaManual ?? detallesAbiertosAlInicio }
     @Environment(\.accessibilityReduceMotion) private var reducirMovimiento
 
     private var efectivo: EstadoEfectivo {
@@ -116,6 +119,9 @@ struct FilaVPN: View {
         if efectivo.accion == .introducirCodigo {
             Button("Cancelar la conexión", action: alCancelar)
         }
+        if reintentoSecundario {
+            Button("Reintentar sin cambios", action: alAlternar).disabled(bloqueada)
+        }
         if puedeExpandir {
             Button(expandida ? "Ocultar detalles" : "Mostrar detalles", action: alternarDetalles)
         }
@@ -173,7 +179,7 @@ struct FilaVPN: View {
     }
 
     private func alternarDetalles() {
-        withAnimation(reducirMovimiento ? Movimiento.reducida : Movimiento.estandar) { expandida.toggle() }
+        withAnimation(reducirMovimiento ? Movimiento.reducida : Movimiento.estandar) { expandidaManual = !expandida }
     }
 
     private var puedeExpandir: Bool {
@@ -181,6 +187,12 @@ struct FilaVPN: View {
         case .conectada, .error: return true
         default: return false
         }
+    }
+
+    /// Error que se corrige en Ajustes pero que también puede ser pasajero.
+    private var reintentoSecundario: Bool {
+        if case .error(let fallo) = efectivo { return fallo.permiteReintentar }
+        return false
     }
 
     private var conectaDesdeFila: Bool {
@@ -289,9 +301,16 @@ struct FilaVPN: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
-                Button("Mostrar registro") { Log.mostrar() }
-                    .buttonStyle(.link)
-                    .font(Tipo.nota)
+                HStack(spacing: Espacio.m) {
+                    if fallo.permiteReintentar {
+                        Button("Reintentar sin cambios", action: alAlternar)
+                            .disabled(bloqueada)
+                            .accessibilityLabel("Reintentar \(vpn.name) sin cambios")
+                    }
+                    Button("Mostrar registro") { Log.mostrar() }
+                }
+                .buttonStyle(.link)
+                .font(Tipo.nota)
             }
         } else {
             Grid(alignment: .leading, horizontalSpacing: Espacio.l, verticalSpacing: Espacio.xs) {

@@ -97,6 +97,13 @@ final class VPNModel: ObservableObject {
     private var anunciosProgramados = false
     /// Intentos que la persona canceló (hasta el siguiente intento).
     private(set) var canceladas: Set<String> = []
+    /// Cancelaciones pedidas cuya detención no se pudo confirmar (hasta el
+    /// siguiente intento). Si el túnel sigue activo, la fila lo muestra
+    /// conectado y el aviso explica que la cancelación no surtió efecto.
+    private(set) var cancelacionesSinConfirmar: Set<String> = []
+    /// Cancelaciones pedidas cuyo resultado aún no llegó. Mientras tanto, un
+    /// túnel que aparezca activo no es un éxito de la solicitud.
+    private(set) var cancelando: Set<String> = []
 
     /// Modelo vacío sin consultar el motor; permite muestras y pruebas aisladas.
     init(sinArrancar: Void, permiteRecuperacion: @escaping @MainActor () -> Bool = {
@@ -605,6 +612,7 @@ final class VPNModel: ObservableObject {
         faltas.removeValue(forKey: vpn.id)
         caidasNotificadas.removeValue(forKey: vpn.id)
         canceladas.remove(vpn.id)
+        cancelacionesSinConfirmar.remove(vpn.id)
         if !vpn.helperReady {
             instalarAyudante(conectarDespues: vpn)
             return
@@ -631,6 +639,8 @@ final class VPNModel: ObservableObject {
         estados[vpn.id] = .conectando
         inicioConexion[vpn.id] = inicioIntento
         canceladas.remove(vpn.id)
+        cancelacionesSinConfirmar.remove(vpn.id)
+        cancelando.remove(vpn.id)
         ultimoError = nil
         #if DEBUG
         if esMuestra { return }
@@ -650,12 +660,34 @@ final class VPNModel: ObservableObject {
                                   resultado: Result<Void, ErrorVPN>, usoCorreo: UsoCorreoGmail,
                                   automaticamente: Bool = false) {
         guard self.usosCorreo[vpn.id] === usoCorreo else { usoCorreo.cancelar(); return }
+        // El resultado de este intento resuelve la cancelación pedida, salvo
+        // que siga en marcha una detención aparte: esa la resuelve su `stop`.
+        if !self.desconectando.contains(vpn.id) { self.cancelando.remove(vpn.id) }
+        if case .failure(let e) = resultado, let consulta = e.detencionConfirmada,
+           self.inicioConexion[vpn.id] == nil
+            || VigenciaIntentoConexion.corresponde(inicioIntento, al: self.inicioConexion[vpn.id]) {
+            // Invalida las consultas anteriores a la detención: ninguna puede
+            // volver a mostrar conectado un túnel ya detenido.
+            _ = self.aplicarDesconexionConfirmada(vpn.id, consulta: .init(salida: consulta.salida, error: "",
+                                                                          codigo: consulta.codigo))
+        }
         guard VigenciaIntentoConexion.corresponde(inicioIntento, al: self.inicioConexion[vpn.id]) else {
             // `list` puede haber confirmado antes de volver el proceso.
             if case .success = resultado, self.estados[vpn.id] == .conectada,
                !self.canceladas.contains(vpn.id), !self.desconectando.contains(vpn.id) {
                 usoCorreo.confirmarProceso()
                 self.refrescar()
+            } else if case .failure(let e) = resultado, self.inicioConexion[vpn.id] == nil,
+                      !self.desconectando.contains(vpn.id) {
+                usoCorreo.cancelar()
+                // Una cancelación sigue siendo de esta persona aunque otra
+                // consulta haya retirado el intento: su resultado se muestra.
+                if e.fallo == .cancelacionSinConfirmar {
+                    self.registrarCancelacionSinConfirmar(vpn.id)
+                    self.refrescar()
+                } else if e.fallo?.codigo == .cancelada {
+                    self.canceladas.insert(vpn.id)
+                }
             } else { usoCorreo.cancelar() }
             return
         }
@@ -667,6 +699,11 @@ final class VPNModel: ObservableObject {
             // abrir un hueco falso de «desconectada» entre ambas cosas.
             self.reconexionesDesdeAviso.remove(vpn.id)
             self.agotarConfirmacionSiNoAparece(vpn, intento: inicioIntento)
+        case .failure(let e) where e.fallo == .cancelacionSinConfirmar:
+            usoCorreo.cancelar()
+            self.inicioConexion.removeValue(forKey: vpn.id)
+            self.reconexionesDesdeAviso.remove(vpn.id)
+            self.registrarCancelacionSinConfirmar(vpn.id)
         case .failure(let e) where e.fallo?.codigo == .cancelada:
             usoCorreo.cancelar()
             self.inicioConexion.removeValue(forKey: vpn.id)
@@ -734,6 +771,7 @@ final class VPNModel: ObservableObject {
             refrescar()
             return
         case .procesoEnCurso:
+            cancelando.insert(id)
             return
         case .noEncontrado:
             break
@@ -742,25 +780,34 @@ final class VPNModel: ObservableObject {
         // el túnel. En ese intervalo ya no hay proceso que cancelar: se detiene
         // explícitamente el túnel que acaba de iniciar.
         guard desconectando.insert(id).inserted else { return }
+        cancelando.insert(id)
         Task.detached(priority: .userInitiated) {
             let detencion = try? Self.ejecutar(args: ["stop", id])
             let consulta = try? Self.ejecutar(args: ["list"])
             await MainActor.run {
                 self.desconectando.remove(id)
+                self.cancelando.remove(id)
                 self.inicioConexion.removeValue(forKey: id)
                 if self.aplicarDesconexionConfirmada(id, consulta: consulta) {
                     self.canceladas.insert(id)
                 } else {
                     let detalle = detencion?.error.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let mensaje = (detalle?.isEmpty == false ? detalle : nil)
-                        ?? "El estado del túnel no confirmó la desconexión."
-                    self.ultimoError = mensaje
-                    self.estados[id] = .error(Fallo(titulo: "No se pudo confirmar la cancelación",
-                                                    detalle: mensaje, accion: .ninguna))
+                    self.registrarCancelacionSinConfirmar(id, detalle: detalle?.isEmpty == false ? detalle : nil)
                 }
                 self.refrescar()
             }
         }
+    }
+
+    /// La persona pidió cancelar y no se confirmó la detención. El error queda
+    /// en la fila si el túnel no aparece y en el aviso general si sigue activo,
+    /// donde `estado(_:)` muestra la conexión real.
+    func registrarCancelacionSinConfirmar(_ id: String, detalle: String? = nil) {
+        let fallo = detalle.map { Fallo(titulo: Fallo.cancelacionSinConfirmar.titulo, detalle: $0, accion: .ninguna) }
+            ?? Fallo.cancelacionSinConfirmar
+        cancelacionesSinConfirmar.insert(id)
+        estados[id] = .error(fallo)
+        ultimoError = "\(fallo.titulo). \(fallo.detalle)"
     }
 
     func conexionEnCurso(_ id: String) -> Bool {
@@ -920,6 +967,7 @@ final class VPNModel: ObservableObject {
         desconexiones.removeValue(forKey: id)
         faltas.removeValue(forKey: id)
         inicioConexion.removeValue(forKey: id)
+        cancelacionesSinConfirmar.remove(id)
         estados[id] = .desconectada
         return true
     }
@@ -1020,6 +1068,11 @@ final class VPNModel: ObservableObject {
 
     #if DEBUG
     func usarVinculosDeMuestra(_ vinculos: [String: IdentidadCredencial]) { self.vinculos = vinculos }
+    /// Simula una cancelación cuyo resultado aún no llegó, sin ejecutar `stop`.
+    func marcarCancelacionEnCurso(_ id: String, conDetencion: Bool = false) {
+        cancelando.insert(id)
+        if conDetencion { desconectando.insert(id) }
+    }
     func marcarDesconectandoDeMuestra(_ id: String, _ activo: Bool) {
         if activo { desconectando.insert(id) } else { desconectando.remove(id) }
     }

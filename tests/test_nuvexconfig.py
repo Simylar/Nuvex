@@ -147,6 +147,157 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.assertIn("vpn-first) set --", helper.read_text())
         self.assertEqual(subprocess.run(["/bin/bash", "-n", str(helper)]).returncode, 0)
 
+    def motor_compilado(self, nombre, cuerpo):
+        """Motor simulado compilado: el ayudante solo reconoce el motor si su
+        orden empieza por la ruta del motor, como el openfortivpn real; un
+        guion aparecería como `/bin/bash guion`."""
+        fuente = Path(self.tmp.name) / f"{nombre}.c"
+        fuente.write_text("#include <stdio.h>\n#include <unistd.h>\nint main(void) {\n"
+                          "  char linea[256];\n" + cuerpo + "\n}\n")
+        motor = Path(self.tmp.name) / nombre
+        compilado = subprocess.run(["clang", "-o", str(motor), str(fuente)], capture_output=True, text=True)
+        if compilado.returncode != 0:
+            self.skipTest("hace falta clang para el motor simulado")
+        return motor
+
+    def test_helper_serializes_start_and_stop_per_profile(self):
+        """Dos inicios simultáneos no arrancan dos motores, y una detención
+        lanzada mientras arranca encuentra el motor y lo detiene."""
+        app_engine = ROOT / "Nuvex" / "Nuvex.app" / "Contents" / "Resources" / "openfortivpn"
+        if not app_engine.exists():
+            self.skipTest("Build Nuvex before running helper test")
+        base = Path(self.tmp.name)
+        helper = base / "helper"
+        result = subprocess.run([str(CONTROL), "gen-helper", str(helper)],
+                                env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Motor simulado: tarda en levantar el túnel para ensanchar la carrera.
+        motor = self.motor_compilado("motor", '  sleep(1); puts("Tunnel is up and running."); fflush(stdout);\n'
+                                              '  for (;;) pause();')
+        estados = base / "estado"
+        source = helper.read_text()
+        for original, cambio in (
+                ("ENGINE='/Library/PrivilegedHelperTools/Nuvex/openfortivpn'", f"ENGINE={shlex.quote(str(motor))}"),
+                ('/var/run/nuvex/', f'{estados}/')):
+            self.assertIn(original, source)
+            source = source.replace(original, cambio)
+        helper.write_text(source)
+        env = dict(self.env, SUDO_USER=getpass.getuser())
+        estado = estados / str(os.getuid()) / "prepa"
+
+        def iniciar(intento=None):
+            p = subprocess.Popen(["/bin/bash", str(helper), "prepa", "start"] + ([intento] if intento else []),
+                                 env=env, text=True,
+                                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            p.stdin.write("secreto\n")
+            p.stdin.close()
+            return p
+
+        def detener(intento=None):
+            return subprocess.run(["/bin/bash", str(helper), "prepa", "stop"] + ([intento] if intento else []),
+                                  env=env, text=True, capture_output=True, timeout=30)
+
+        def esperar_registro():
+            for _ in range(100):
+                if (estado / "openfortivpn.pid").exists():
+                    return
+                time.sleep(0.05)
+            self.fail("el motor no llegó a registrarse")
+
+        def motores():
+            ps = subprocess.run(["/bin/ps", "-A", "-o", "command="], text=True, capture_output=True).stdout
+            return [l for l in ps.splitlines() if l.startswith(str(motor))]
+
+        try:
+            primero, segundo = iniciar(), iniciar()
+            codigos = sorted([primero.wait(timeout=30), segundo.wait(timeout=30)])
+            self.assertEqual(codigos, [0, 6], (primero.stderr.read(), segundo.stderr.read()))
+            self.assertEqual(len(motores()), 1, "dos inicios simultáneos arrancaron dos motores")
+            self.assertEqual(detener().returncode, 0)
+            self.assertEqual(motores(), [])
+
+            # Detener mientras el túnel aún no sube: detiene el motor registrado.
+            arranque = iniciar()
+            esperar_registro()
+            parada = detener()
+            self.assertEqual(parada.returncode, 0, parada.stderr)
+            # Un inicio nuevo antes de que el vigilante anterior termine: este
+            # no puede borrar el registro del motor siguiente.
+            siguiente = iniciar()
+            self.assertEqual(siguiente.wait(timeout=30), 0, siguiente.stderr.read())
+            self.assertEqual(arranque.wait(timeout=30), 5, "el inicio debía terminar al detenerse su motor")
+            vivos = motores()
+            self.assertEqual(len(vivos), 1, "la detención no encontró el motor que arrancaba")
+            registrado = (estado / "openfortivpn.pid").read_text().strip()
+            self.assertIn(registrado, subprocess.run(["/usr/bin/pgrep", "-f", str(motor)],
+                                                     text=True, capture_output=True).stdout.split(),
+                          "el vigilante anterior borró o cambió el registro del motor nuevo")
+            self.assertEqual(detener().returncode, 0)
+            self.assertEqual(motores(), [])
+
+            # Cancelar un intento antes de que su inicio llegue al ayudante:
+            # ese inicio ya no arranca el motor.
+            vetado = "intento-a-0001"
+            self.assertEqual(detener(vetado).returncode, 0)
+            tardio = iniciar(vetado)
+            self.assertEqual(tardio.wait(timeout=30), 8, tardio.stderr.read())
+            self.assertEqual(motores(), [], "un intento cancelado arrancó el motor")
+            # El veto es solo de ese intento; cancelar otro no detiene este.
+            propio = iniciar("intento-b-0002")
+            self.assertEqual(propio.wait(timeout=30), 0, propio.stderr.read())
+            self.assertEqual(detener("intento-c-0003").returncode, 0)
+            self.assertEqual(len(motores()), 1, "cancelar otro intento detuvo este")
+            pid_b = (estado / "openfortivpn.pid").read_text().split()[0]
+            self.assertTrue((estado / f"motor.{pid_b}.log").exists(), "cada motor escribe su propio registro")
+            self.assertEqual(detener("intento-b-0002").returncode, 0)
+            self.assertEqual(motores(), [])
+
+            # El vigilante de un intento detenido no adopta el siguiente: no lee
+            # su «Tunnel is up» ni da por bueno su PID.
+            viejo = iniciar("intento-d-0004")
+            esperar_registro()
+            self.assertEqual(detener().returncode, 0)
+            nuevo = iniciar("intento-e-0005")
+            self.assertEqual(nuevo.wait(timeout=30), 0, nuevo.stderr.read())
+            self.assertEqual(viejo.wait(timeout=30), 5, "el vigilante anterior adoptó el intento siguiente")
+            self.assertEqual(len(motores()), 1)
+            self.assertEqual(detener().returncode, 0)
+            self.assertEqual(motores(), [])
+
+            # Un intento cuyo identificador empieza por «local-» conserva su
+            # identidad: su cancelación lo detiene.
+            local = iniciar("local-12345678")
+            self.assertEqual(local.wait(timeout=30), 0, local.stderr.read())
+            self.assertEqual((estado / "openfortivpn.pid").read_text().split()[1:], ["local-12345678"])
+            self.assertEqual(detener("local-12345678").returncode, 0)
+            self.assertEqual(motores(), [])
+
+            # Un identificador de intento con caracteres no admitidos se rechaza.
+            for malo in ("corto", "con espacio 1234", "../../etc-1234"):
+                self.assertEqual(detener(malo).returncode, 2, malo)
+
+            # Un bloqueo del núcleo: si quien lo tiene muere, se libera solo.
+            retenido = subprocess.Popen(["/usr/bin/lockf", "-k", str(estado / "operacion.lock"),
+                                         "/bin/sleep", "60"])
+            time.sleep(0.3)
+            retenido.kill()
+            retenido.wait()
+            self.assertEqual(detener().returncode, 0)
+
+            # Los pasos internos solo se aceptan bajo el bloqueo del propio ayudante.
+            for paso in ("launch-locked", "stop-locked", "forget-locked"):
+                directo = subprocess.run(["/bin/bash", str(helper), "prepa", paso, "1"],
+                                         env=dict(env, NUVEX_BLOQUEO="1"), input="secreto\n",
+                                         text=True, capture_output=True, timeout=10)
+                self.assertEqual(directo.returncode, 2, paso)
+            self.assertEqual(motores(), [])
+        finally:
+            for linea in motores():
+                pid = subprocess.run(["/usr/bin/pgrep", "-f", str(motor)], text=True, capture_output=True).stdout
+                for numero in pid.split():
+                    os.kill(int(numero), 9)
+                break
+
     def test_helper_quotes_names_and_keeps_password_out_of_arguments(self):
         app_engine = ROOT / "Nuvex" / "Nuvex.app" / "Contents" / "Resources" / "openfortivpn"
         if not app_engine.exists():
@@ -166,7 +317,7 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.assertIn("# ca-sha256:", source)
         self.assertIn("# ssl-sha256:", source)
         self.assertIn("# crypto-sha256:", source)
-        self.assertIn("# helper-version: 3", source)
+        self.assertIn("# helper-version: 4", source)
         self.assertIn("NUVEX_TLS_VERIFY_FAILED", source)
         self.assertNotIn("--password=", source)
         self.assertNotIn("--otp=", source)
@@ -402,11 +553,11 @@ class NuvexConfigurationTests(unittest.TestCase):
         result = subprocess.run([str(CONTROL), "gen-helper", str(helper_path)],
                                 env=self.env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        fake = Path(self.tmp.name) / "fake-engine"
-        fake.write_text("#!/bin/bash\nIFS= read -r password\n"
-                        "printf 'NUVEX_OTP_REQUIRED\\n'\nIFS= read -r otp\n"
-                        "printf 'Tunnel is up and running.\\n'\nsleep 1\n")
-        fake.chmod(0o755)
+        fake = self.motor_compilado("fake-engine",
+            '  if (!fgets(linea, sizeof linea, stdin)) return 1;\n'
+            '  puts("NUVEX_OTP_REQUIRED"); fflush(stdout);\n'
+            '  if (!fgets(linea, sizeof linea, stdin)) return 1;\n'
+            '  puts("Tunnel is up and running."); fflush(stdout); sleep(1); return 0;')
         source = helper_path.read_text().replace(
             "ENGINE='/Library/PrivilegedHelperTools/Nuvex/openfortivpn'", f"ENGINE='{fake}'"
         ).replace(
@@ -483,12 +634,9 @@ class NuvexConfigurationTests(unittest.TestCase):
         generated = subprocess.run([str(CONTROL), "gen-helper", str(helper)], env=self.env,
                                    text=True, capture_output=True)
         self.assertEqual(generated.returncode, 0, generated.stderr)
-        engine = Path(self.tmp.name) / "fake-engine"
-        engine.write_text("#!/usr/bin/python3\nimport sys, time\n"
-                          "sys.stdin.readline()\n"
-                          "print('Tunnel is up and running.', flush=True)\n"
-                          "time.sleep(10)\n")
-        engine.chmod(0o700)
+        engine = self.motor_compilado("fake-engine",
+            '  fgets(linea, sizeof linea, stdin);\n'
+            '  puts("Tunnel is up and running."); fflush(stdout); sleep(10); return 0;')
         source = helper.read_text().replace(
             "ENGINE='/Library/PrivilegedHelperTools/Nuvex/openfortivpn'",
             f"ENGINE={shlex.quote(str(engine))}"
@@ -531,6 +679,24 @@ class NuvexConfigurationTests(unittest.TestCase):
         errors = io.StringIO()
         self.assertEqual(CONNECT.connect([str(fake)], "app", io.StringIO("secret\n123456\n"), errors), 0)
         self.assertEqual(errors.getvalue().count("NUVEX_OTP_REQUIRED"), 1)
+
+    def test_connect_tool_forwards_the_attempt_id_to_the_helper(self):
+        """El identificador del intento llega al ayudante para poder cancelarlo."""
+        recibidos = []
+        original = CONNECT.connect
+        CONNECT.connect = lambda command, mode: recibidos.append((command, mode)) or 0
+        try:
+            self.assertEqual(CONNECT.main(["/ayudante", "prepa", "app", "intento-a-0001"]), 0)
+            self.assertEqual(CONNECT.main(["/ayudante", "prepa", "terminal"]), 0)
+            self.assertEqual(CONNECT.main(["/ayudante", "prepa", "otro"]), 2)
+        finally:
+            CONNECT.connect = original
+        self.assertEqual(recibidos, [
+            (["/usr/bin/sudo", "-n", "/ayudante", "prepa", "start", "intento-a-0001"], "app"),
+            (["/usr/bin/sudo", "-n", "/ayudante", "prepa", "start"], "terminal")])
+        malo = subprocess.run([str(CONTROL), "stop", "prepa", "--intento", "../x"],
+                              env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(malo.returncode, 0)
 
     def test_connection_failure_returns_without_waiting_for_optional_code(self):
         fake = Path(self.tmp.name) / "rejected-helper"
@@ -934,9 +1100,10 @@ class NuvexConfigurationTests(unittest.TestCase):
     # para cada HELPER_VERSION. Un ayudante instalado solo se sustituye si
     # cambian sus componentes, la configuración o esa versión: un cambio del
     # ayudante que no la suba nunca llegaría a quien actualiza Nuvex.
-    # La versión 3 es la que instaló Nuvex 3.4.0.
+    # La versión 3 es la que instaló Nuvex 3.4.0; la 4 añade el bloqueo por conexión (4.0).
     HELPER_FINGERPRINTS = {
         "3": "d0f289b4993f68c88104c29973715e9d7566f011d272e4787d6b482929710ecd",
+        "4": "ceb5f7e4fa3fff0120f943116007334346627c3b96f9658291628d05ee2722c7",
     }
 
     def test_helper_changes_require_a_new_helper_version(self):
@@ -955,9 +1122,9 @@ class NuvexConfigurationTests(unittest.TestCase):
                          "el ayudante generado cambió: sube HELPER_VERSION en nuvexctl.sh "
                          "y registra aquí su huella")
 
-    def test_update_from_3_4_0_reuses_the_helper_and_replaces_ignored_rules(self):
-        """3.4.0 llamaba a la regla nuvex-<cuenta>. Si sudo la acepta, actualizar
-        no pide autorización. La de una cuenta con punto, que sudo ignora, se
+    def test_update_from_3_4_0_replaces_the_helper_and_ignored_rules(self):
+        """3.4.0 llamaba a la regla nuvex-<cuenta>. Su ayudante (versión 3) se
+        sustituye por el de la 4.0 con una autorización. La de una cuenta con punto, que sudo ignora, se
         sustituye al preparar solo el ayudante, sin tocar el motor ni otras cuentas."""
         # El ayudante que generó 3.4.0, con las comprobaciones reales de esta
         # versión: solo se simula que root es el propietario de los archivos.
@@ -1004,10 +1171,15 @@ class NuvexConfigurationTests(unittest.TestCase):
             shutil.copy(stage / component, engine_dir / component)
         for path in (engine_dir, helper, engine_dir / "openfortivpn"):
             path.chmod(0o755)
-        current = subprocess.run([str(control), "install-helper"], env=env, text=True, capture_output=True)
+        # La 4.0 sube HELPER_VERSION (bloqueo por conexión en el ayudante): el
+        # ayudante de 3.4.0 deja de estar al día y se prepara una instalación
+        # completa, que pide la autorización de administrador una sola vez.
+        current = subprocess.run([str(control), "install-helper", "--dry-run"], env=env,
+                                 text=True, capture_output=True)
         self.assertEqual(current.returncode, 0, current.stderr)
-        self.assertIn("ya está actualizado", current.stdout)
-        self.assertFalse(called.exists(), "no debe pedirse la autorización de macOS")
+        self.assertNotIn("ya está actualizado", current.stdout)
+        self.assertIn("HELPER_ONLY='false'", Path(current.stdout.strip()).read_text())
+        self.assertFalse(called.exists(), "un ensayo no pide la autorización de macOS")
         # Con una versión o un componente distintos, el ayudante deja de estar al
         # día: sin túneles ni motor en marcha se prepara la instalación completa.
         original = helper.read_text()

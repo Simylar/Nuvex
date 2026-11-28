@@ -238,6 +238,16 @@ final class ControlRemoto {
                 }
             }
             switch modelo.estado(id: vpn.id) {
+            case .conectada where modelo.cancelacionesSinConfirmar.contains(vpn.id):
+                // Se pidió cancelar desde la Mac y no se pudo detener: no es un
+                // éxito de esta solicitud, aunque el túnel siga activo.
+                return .resultado(.error, vpn: vpn.id, estado: .conectada, motivo: .cancelada,
+                                  titulo: "Se canceló la conexión desde la Mac, pero la VPN sigue conectada",
+                                  detalle: Fallo.cancelacionSinConfirmar.detalle)
+            case .conectada where modelo.cancelando.contains(vpn.id) || modelo.canceladas.contains(vpn.id):
+                // Una cancelación pedida o confirmada nunca termina en éxito:
+                // se espera a que su resultado llegue a la fila.
+                continue
             case .conectada where !estadoVigente:
                 // Sondeo fallido o red cambiada: no se anuncia éxito con un
                 // dato anterior; se espera la consulta nueva.

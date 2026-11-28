@@ -2,6 +2,19 @@
 
 Este archivo sigue el formato de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y Nuvex usa [versionado semántico](https://semver.org/lang/es/). Cada sección `## [X.Y.Z]` se muestra en la app como «Novedades» y se publica como notas de la versión.
 
+## [Sin publicar]
+
+Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pasa a `## [4.0.0] - AAAA-MM-DD`.
+
+### Correcciones
+- Si el servidor rechaza un código que llegó más de un minuto después de pedirlo, Nuvex lo señala como causa probable: «El correo con el código llegó tarde», con cuánto tardó, y ofrece **Reintentar**.
+- **Cancelar** solo informa de que se canceló cuando el estado del túnel lo confirma. Si el túnel sigue activo, Nuvex vuelve a detenerlo y, si no lo consigue, lo indica en lugar de darlo por cancelado.
+- Dos órdenes de conectar a la vez sobre la misma VPN (por ejemplo, desde la app y la Terminal) ya no pueden arrancar dos motores. Cancelar detiene justo ese intento, aunque aún no hubiera llegado al ayudante, y solo se anuncia como cancelado si el túnel no quedó activo.
+- Las consultas de detalles del túnel tienen un tiempo límite y no pueden bloquear la actualización del estado.
+
+### Compatibilidad
+- El ayudante de red pasa a la versión 4. Al actualizar, macOS pide una vez la autorización de administrador para instalarlo.
+
 ## [3.5.0] - 2026-11-28
 
 ### Novedades

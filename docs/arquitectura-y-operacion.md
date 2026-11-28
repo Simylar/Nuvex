@@ -35,6 +35,45 @@ arbitrarios del mismo usuario.
 7. El intento se confirma consultando de nuevo el estado del túnel. No se
    considera conectado solo porque el proceso haya terminado con código cero.
 
+El ayudante privilegiado admite una sola orden de inicio o detención por cuenta
+y conexión a la vez (`HELPER_VERSION=4`). Cada orden toma con `/usr/bin/lockf`
+el bloqueo del núcleo sobre `operacion.lock` en `/var/run/nuvex/<uid>/<conexión>`;
+el sistema lo libera aunque el proceso que lo tiene muera. Bajo el bloqueo, el
+inicio comprueba que no haya túnel activo, lanza el motor, espera hasta 5 s a
+que `ps` lo muestre con la ruta del motor y lo registra; un motor que no se
+reconoce se detiene. El PID vuelve al inicio desde esa misma operación
+bloqueada, y cada motor escribe en su propio registro (`motor.<pid>.log`). La
+espera del túnel ocurre fuera del bloqueo: en cada vuelta el inicio comprueba
+que su motor sigue registrado, vivo, con la ruta del motor y con la hora de
+inicio leída al registrarlo (un PID reciclado no lo suplanta), así que un
+vigilante cuyo intento se detuvo no adopta el siguiente ni lee su «Tunnel is
+up». Los pasos internos se rechazan si no los invoca `lockf`. Si el bloqueo no
+se obtiene en 30 s, la orden termina con «otra operación sobre esta VPN sigue en
+curso».
+
+La app identifica cada intento con un UUID (`connect … --intento ID`, que llega
+al ayudante como `start ID`). Cancelar ejecuta `stop … --intento ID`: deja ese
+intento vetado (aunque su inicio aún no haya tomado el bloqueo, en cuyo caso
+termina con el código 8 sin arrancar el motor) y detiene el motor solo si es el
+de ese intento. Los vetos sin usar caducan a los 10 minutos. `stop` sin
+identificador conserva el comportamiento de **Desconectar**. Solo después la
+app consulta `list`: la cancelación se anuncia si el túnel no quedó activo; si
+sigue activo se pide detenerlo una vez más y, si tampoco se confirma, la
+cancelación queda como no confirmada. Con el túnel caído, la fila muestra «No se
+pudo confirmar la cancelación»; con el túnel activo, la fila muestra la conexión
+real y el aviso general lo explica, y una solicitud de Terminal que esperaba ese
+intento recibe `cancelada`, no un éxito.
+
+Si el servidor rechaza la verificación después de pedir el código, Nuvex compara
+cuándo lo pidió con la hora en que Gmail recibió el correo (o, si se escribió a
+mano, con cuándo se envió). Pasado el plazo por defecto de Fortinet, 60 s, el
+retraso se presenta como causa probable con la demora y **Reintentar**: «El
+correo con el código llegó tarde» si se conoce la hora del correo, o el título
+genérico con el tiempo transcurrido si se escribió a mano. La hora de Gmail se
+descarta si no es coherente con los relojes de la Mac (más de 30 s antes de
+pedirse o después de usarse). Para el protocolo 2 sigue siendo
+`autenticacion_rechazada`.
+
 Las tres fuentes usan `ExtractorCodigo.normalizar`: retira separadores de una
 agrupación numérica y conserva los guiones de códigos alfanuméricos, incluidos
 los extraídos por un patrón personalizado. Los controles internos se rechazan

@@ -9,6 +9,8 @@ struct MensajeCodigoGmail: Equatable, Sendable {
 struct EntregaCodigo: Sendable {
     let codigo: String
     var mensaje: MensajeCodigoGmail? = nil
+    /// Hora en que llegó el correo del que salió el código, si salió de uno.
+    var llegada: Date? = nil
 }
 
 /// Una instancia por intento. Solo una consulta iniciada después de entregar

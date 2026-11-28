@@ -172,7 +172,7 @@ enum LectorGmail {
                             ? MensajeCodigoGmail(id: hallazgo.id, sesion: sesion) : nil
                     }
                     return .codigo(CodigoRecibido(codigo: hallazgo.codigo, remitente: hallazgo.remitente,
-                                                  mensaje: mensaje))
+                                                  mensaje: mensaje, llegada: hallazgo.fecha))
                 }
             } catch {
                 if Task.isCancelled { return .sinCorreo }

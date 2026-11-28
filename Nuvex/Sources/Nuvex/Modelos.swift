@@ -539,6 +539,53 @@ struct Fallo: Equatable {
     static let canceladaPorPersona = Fallo(titulo: "Conexión cancelada", detalle: "Cancelaste el intento de conexión.",
                                            accion: .reintentar("Conectar"), codigo: .cancelada)
 
+    /// Precisa una verificación incompleta cuando el código llegó tarde. El
+    /// servidor Fortinet acepta el código del correo durante 60 s por defecto
+    /// (`two-factor-email-expiry`), aunque cada servidor puede cambiarlo; por
+    /// eso el retraso se presenta como causa probable, no segura. La hora del
+    /// correo viene del reloj de Gmail: si no es coherente con los relojes de
+    /// esta Mac (llegó antes de pedirse o después de usarse), se descarta.
+    /// Sin tiempos fiables se conserva el fallo genérico.
+    static func conCodigoTardio(_ fallo: Fallo, solicitado: Date?, entregado: Date?, llegadaCorreo: Date?) -> Fallo {
+        guard fallo.codigo == .verificacionIncompleta, let solicitado else { return fallo }
+        if let llegada = llegadaCorreo,
+           llegada >= solicitado.addingTimeInterval(-toleranciaReloj),
+           entregado.map({ llegada <= $0.addingTimeInterval(toleranciaReloj) }) ?? true {
+            let retraso = llegada.timeIntervalSince(solicitado)
+            guard retraso > plazoCodigoCorreo else { return fallo }
+            return Fallo(titulo: "El correo con el código llegó tarde",
+                         detalle: "El correo tardó \(duracion(retraso)) en llegar desde que el servidor pidió el código. Los servidores suelen aceptarlo durante 1 minuto, así que probablemente ya había caducado. Reintenta para recibir un código nuevo; no hace falta cambiar nada.",
+                         accion: .reintentar("Reintentar"), codigo: .verificacionIncompleta)
+        }
+        guard let entregado else { return fallo }
+        let retraso = entregado.timeIntervalSince(solicitado)
+        guard retraso > plazoCodigoCorreo else { return fallo }
+        // Escrito a mano: no se sabe cuándo llegó el correo, solo cuánto
+        // tardó en enviarse. Se conserva el título genérico.
+        return Fallo(titulo: fallo.titulo,
+                     detalle: "Pasaron \(duracion(retraso)) desde que el servidor pidió el código hasta que se envió. Los servidores suelen aceptarlo durante 1 minuto, así que probablemente ya había caducado. Reintenta para recibir un código nuevo.",
+                     accion: .reintentar("Reintentar"), codigo: .verificacionIncompleta)
+    }
+
+    /// Desfase admitido entre el reloj de Gmail y el de esta Mac.
+    static let toleranciaReloj: TimeInterval = 30
+
+    /// Plazo por defecto del servidor para aceptar el código del correo.
+    static let plazoCodigoCorreo: TimeInterval = 60
+
+    /// «45 s», «3 min 47 s» o «4 min».
+    static func duracion(_ segundos: TimeInterval) -> String {
+        let total = max(0, Int(segundos.rounded()))
+        let minutos = total / 60, resto = total % 60
+        if minutos == 0 { return "\(resto) s" }
+        return resto == 0 ? "\(minutos) min" : "\(minutos) min \(resto) s"
+    }
+
+    static let cancelacionSinConfirmar = Fallo(
+        titulo: "No se pudo confirmar la cancelación",
+        detalle: "Nuvex pidió detener el intento, pero el estado del túnel no confirmó que se detuviera. Comprueba el estado antes de volver a conectar.",
+        accion: .ninguna)
+
     /// Clasifica la salida del motor (openfortivpn y nuvexctl). La salida
     /// original queda en el registro para diagnóstico.
     static func interpretar(_ salida: String, codigoCancelado: Bool = false) -> Fallo {
@@ -586,8 +633,13 @@ struct Fallo: Equatable {
         }
         if tiene("instala o actualiza el ayudante") {
             return Fallo(titulo: "El ayudante necesita actualizarse",
-                         detalle: "La configuración cambió desde que se instaló el ayudante de red. Nuvex pedirá autorización a macOS para actualizarlo.",
+                         detalle: "Nuvex o la configuración cambiaron desde que se instaló el ayudante de red. Nuvex pedirá autorización a macOS para actualizarlo.",
                          accion: .reintentar("Preparar"), codigo: .ayudante)
+        }
+        if tiene("otra operación sobre esta VPN sigue en curso") {
+            return Fallo(titulo: "Otra operación sigue en curso",
+                         detalle: "Esta VPN se está conectando o desconectando desde otro lugar, como la Terminal. Espera a que termine y vuelve a intentarlo.",
+                         accion: .reintentar("Reintentar"), codigo: .desconocido)
         }
         if tiene("la VPN ya esta activa") {
             return Fallo(titulo: "Ya hay un túnel activo",
@@ -604,6 +656,8 @@ struct Fallo: Equatable {
 struct ErrorVPN: LocalizedError {
     let mensaje: String
     var fallo: Fallo? = nil
+    /// Salida y código de la consulta `list` que confirmó que el túnel quedó detenido.
+    var detencionConfirmada: (salida: String, codigo: Int32)? = nil
     var errorDescription: String? { mensaje }
 
     var falloParaFila: Fallo {

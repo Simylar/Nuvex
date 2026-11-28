@@ -53,7 +53,7 @@ extension VPNModel {
             EntornoNuvex.autorizarProceso(Paths.nuvexctl)
             let p = Process()
             p.executableURL = URL(fileURLWithPath: Paths.nuvexctl)
-            p.arguments = ["connect", id, "--password-stdin"]
+            p.arguments = ["connect", id, "--password-stdin", "--intento", acumulado.intento]
             p.environment = EntornoNuvex.entornoProceso(Paths.environment)
 
             // La salida normal va a la misma tubería que los errores: así se
@@ -78,6 +78,7 @@ extension VPNModel {
                     if let entrega = await SolicitudCodigo.obtener(perfilID: id, nombre: name, inicio: inicioIntento,
                                                                   alAgotarse: { acumulado.marcarAgotado() }) {
                         // Si el motor ya terminó, escribir falla sin cerrar la app.
+                        acumulado.registrarEntrega(llegadaCorreo: entrega.llegada)
                         do {
                             try entrada.fileHandleForWriting.write(contentsOf: Data((entrega.codigo + "\n").utf8))
                             alEntregarCodigo(entrega.mensaje)
@@ -108,7 +109,9 @@ extension VPNModel {
             IntentosConexion.registrar(id, proceso: p, acumulado: acumulado)
             // Cancelado justo mientras arrancaba.
             if acumulado.detenidoPorPersona {
-                DispatchQueue.global(qos: .userInitiated).async { IntentosConexion.detener(id, proceso: p) }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    IntentosConexion.detener(id, proceso: p, intento: acumulado.intento)
+                }
             }
 
             // El ayudante abandona el intento a los 300 s. Si por lo que sea el
@@ -117,7 +120,7 @@ extension VPNModel {
                 guard p.isRunning else { return }
                 Log.escribir("el intento de conectar \(id) superó \(Int(IntentosConexion.limite)) s; se detiene")
                 acumulado.marcarAgotado()
-                IntentosConexion.detener(id, proceso: p)
+                IntentosConexion.detener(id, proceso: p, intento: acumulado.intento)
             }
 
             DispatchQueue.global(qos: .userInitiated).async {
@@ -130,8 +133,16 @@ extension VPNModel {
                 // Primero la cancelación: si el túnel subió justo al cancelar,
                 // `stop` ya lo detuvo y no debe darse por conectado.
                 if acumulado.detenidoPorPersona {
-                    Log.escribir("intento de conectar \(id) cancelado")
-                    cont.resume(returning: .failure(ErrorVPN(mensaje: "Conexión cancelada.", fallo: .canceladaPorPersona)))
+                    // «Cancelada» solo se anuncia si el estado real lo confirma.
+                    if let consulta = IntentosConexion.confirmarDetenido(id, intento: acumulado.intento) {
+                        Log.escribir("intento de conectar \(id) cancelado")
+                        cont.resume(returning: .failure(ErrorVPN(mensaje: "Conexión cancelada.", fallo: .canceladaPorPersona,
+                                                                 detencionConfirmada: (consulta.salida, consulta.codigo))))
+                    } else {
+                        Log.escribir("no se pudo confirmar la cancelación de \(id)")
+                        cont.resume(returning: .failure(ErrorVPN(mensaje: Fallo.cancelacionSinConfirmar.detalle,
+                                                                 fallo: .cancelacionSinConfirmar)))
+                    }
                 } else if p.terminationStatus == 0 {
                     cont.resume(returning: .success(()))
                 } else if acumulado.agotado {
@@ -142,7 +153,10 @@ extension VPNModel {
                 } else {
                     let output = acumulado.texto
                     Log.escribir("fallo al conectar \(id) (código \(p.terminationStatus)): \(output.split(separator: "\n").suffix(8).joined(separator: " | "))")
-                    let fallo = Fallo.interpretar(output, codigoCancelado: acumulado.cancelado)
+                    let tiempos = acumulado.tiemposCodigo
+                    let fallo = Fallo.conCodigoTardio(Fallo.interpretar(output, codigoCancelado: acumulado.cancelado),
+                                                      solicitado: tiempos.solicitado, entregado: tiempos.entregado,
+                                                      llegadaCorreo: tiempos.llegadaCorreo)
                     cont.resume(returning: .failure(ErrorVPN(mensaje: fallo.detalle, fallo: fallo)))
                 }
             }
@@ -154,12 +168,30 @@ extension VPNModel {
 /// Es una clase con cerrojo porque el manejador de lectura se ejecuta en una
 /// cola distinta de la principal.
 final class Acumulador: @unchecked Sendable {
+    /// Identidad de este intento ante el ayudante: cancelar con ella detiene
+    /// solo este intento, aunque su inicio aún no haya llegado al ayudante.
+    let intento = UUID().uuidString
     private let cerrojo = NSLock()
     private var buffer = ""
     private var yaPedido = false
     private var codigoCancelado = false
     private var porPersona = false
     private var porTiempo = false
+    private var solicitado: Date?
+    private var entregado: Date?
+    private var llegadaCorreo: Date?
+
+    /// Cuándo pidió el código el servidor, cuándo se entregó y cuándo llegó su correo.
+    var tiemposCodigo: (solicitado: Date?, entregado: Date?, llegadaCorreo: Date?) {
+        cerrojo.lock(); defer { cerrojo.unlock() }
+        return (solicitado, entregado, llegadaCorreo)
+    }
+
+    func registrarEntrega(llegadaCorreo llegada: Date?, ahora: Date = Date()) {
+        cerrojo.lock(); defer { cerrojo.unlock() }
+        entregado = ahora
+        llegadaCorreo = llegada
+    }
 
     var texto: String {
         cerrojo.lock(); defer { cerrojo.unlock() }
@@ -205,6 +237,7 @@ final class Acumulador: @unchecked Sendable {
         // el motor señala que necesita el código para el codigo del correo.
         if buffer.contains("NUVEX_OTP_REQUIRED") {
             yaPedido = true
+            solicitado = Date()
             return true
         }
         return false
@@ -282,15 +315,32 @@ enum IntentosConexion {
         intento.contexto?.invalidate()
         // Si aún no arrancó el proceso, el intento se detiene antes de lanzarlo.
         if let proceso = intento.proceso {
-            DispatchQueue.global(qos: .userInitiated).async { detener(id, proceso: proceso) }
+            DispatchQueue.global(qos: .userInitiated).async {
+                detener(id, proceso: proceso, intento: intento.acumulado.intento)
+            }
             return .procesoEnCurso
         }
         return .antesDelProceso
     }
 
+    /// Comprueba con `list` que el túnel de `id` no quedó activo. Si sigue
+    /// activo, se pide detenerlo otra vez. Una consulta fallida no confirma.
+    /// La detención con `intento` deja además ese intento vetado en el
+    /// ayudante: un inicio que aún no había llegado ya no arranca el motor.
+    /// Devuelve la consulta que lo confirma, para que la app la aplique e
+    /// invalide las consultas anteriores a la detención.
+    static func confirmarDetenido(_ id: String, intento: String) -> VPNModel.Resultado? {
+        for vuelta in 0..<2 {
+            if vuelta > 0 { _ = try? VPNModel.ejecutar(args: ["stop", id, "--intento", intento]) }
+            guard let consulta = try? VPNModel.ejecutar(args: ["list"]) else { continue }
+            if EstadoMotor.confirmaDesconexion([id], codigo: consulta.codigo, salida: consulta.salida) { return consulta }
+        }
+        return nil
+    }
+
     /// Detiene el túnel a medio establecer y, si hace falta, el proceso que lo vigila.
-    static func detener(_ id: String, proceso: Process) {
-        _ = try? VPNModel.ejecutar(args: ["stop", id])
+    static func detener(_ id: String, proceso: Process, intento: String) {
+        _ = try? VPNModel.ejecutar(args: ["stop", id, "--intento", intento])
         // Sin el motor, el vigilante termina en un segundo; si no, se le ayuda.
         for _ in 0..<5 where proceso.isRunning { Thread.sleep(forTimeInterval: 1) }
         if proceso.isRunning { proceso.terminate() }
@@ -361,18 +411,11 @@ enum DetallesTunel {
         return Date(timeIntervalSince1970: TimeInterval(tv.tv_sec) + TimeInterval(tv.tv_usec) / 1_000_000)
     }
 
+    /// Herramientas públicas del sistema, con plazo: un `ps` o `netstat`
+    /// colgado no puede detener el refresco del estado.
+    static let limiteHerramienta: TimeInterval = 5
+
     private static func ejecutar(_ ruta: String, _ args: [String]) -> String {
-        EntornoNuvex.autorizarProceso(ruta, argumentos: args)
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: ruta)
-        p.arguments = args
-        if let entorno = EntornoNuvex.entornoProceso(nil) { p.environment = entorno }
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return "" }
-        let datos = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return String(data: datos, encoding: .utf8) ?? ""
+        (try? Proceso.ejecutar(ruta, args: args, limite: limiteHerramienta))?.salida ?? ""
     }
 }

@@ -7,6 +7,8 @@ struct CodigoRecibido: Equatable, Sendable {
     /// Quién lo envió, para mostrarlo ("noreply@empresa.com").
     let remitente: String
     var mensaje: MensajeCodigoGmail? = nil
+    /// Hora en que Gmail recibió el correo, para detectar un correo tardío.
+    var llegada: Date? = nil
 }
 
 /// Pide el código de verificación de una conexión. Compiten varias fuentes y
@@ -168,7 +170,7 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
 
     private func usarDelCorreo(_ recibido: CodigoRecibido) {
         let recibido = CodigoRecibido(codigo: Self.limpiar(recibido.codigo), remitente: recibido.remitente,
-                                      mensaje: recibido.mensaje)
+                                      mensaje: recibido.mensaje, llegada: recibido.llegada)
         guard ExtractorCodigo.codigoValido(recibido.codigo) else { return }
         codigo = recibido.codigo
         estadoCorreo = .encontrado(remitente: recibido.remitente)
@@ -178,7 +180,7 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         tareas.append(Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(800))
             guard let self, !Task.isCancelled, self.envioAutomatico == recibido else { return }
-            self.resolver(recibido.codigo, mensaje: recibido.mensaje)
+            self.resolver(recibido.codigo, mensaje: recibido.mensaje, llegada: recibido.llegada)
         })
     }
 
@@ -187,7 +189,8 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     func enviar() {
         let limpio = Self.limpiar(codigo)
         guard ExtractorCodigo.codigoValido(limpio) else { return }
-        resolver(limpio, mensaje: codigoDelCorreo?.codigo == limpio ? codigoDelCorreo?.mensaje : nil)
+        let delCorreo = codigoDelCorreo?.codigo == limpio ? codigoDelCorreo : nil
+        resolver(limpio, mensaje: delCorreo?.mensaje, llegada: delCorreo?.llegada)
     }
 
     func cancelar() { resolver(nil) }
@@ -204,7 +207,7 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         return true
     }
 
-    private func resolver(_ resultado: String?, mensaje: MensajeCodigoGmail? = nil) {
+    private func resolver(_ resultado: String?, mensaje: MensajeCodigoGmail? = nil, llegada: Date? = nil) {
         guard let continuacion else { return }
         self.continuacion = nil
         tareas.forEach { $0.cancel() }
@@ -219,7 +222,7 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         if Self.abiertas[perfilID] === self { Self.abiertas[perfilID] = nil }
         NotificationCenter.default.post(name: .solicitudCodigoCambio, object: perfilID)
         VentanaCodigo.cerrar(self)
-        continuacion.resume(returning: resultado.map { EntregaCodigo(codigo: $0, mensaje: mensaje) })
+        continuacion.resume(returning: resultado.map { EntregaCodigo(codigo: $0, mensaje: mensaje, llegada: llegada) })
     }
 
     /// Misma regla que el lector y la Terminal, sin alterar tokens alfanuméricos.

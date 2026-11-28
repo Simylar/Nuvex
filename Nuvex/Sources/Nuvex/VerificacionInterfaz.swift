@@ -17,6 +17,7 @@ enum VerificacionInterfaz {
                      "un intento recién guardado se muestra antes del siguiente sondeo")
         comprobarCancelacionDeRecuperacion(modelo)
         comprobarDesconexionConfirmada()
+        comprobarCancelacionSinConfirmar()
         comprobarUsoCorreoEnModelo()
         comprobarCaidasYReintentos()
         comprobarReconciliacionLlavero()
@@ -504,7 +505,7 @@ enum VerificacionInterfaz {
             VPNStatus(id: perfil.id, name: perfil.name, connected: conectada, pid: conectada ? 9 : 0, ip: "", iface: "",
                       networks: [], enabled: true, configured: true, helperReady: true)
         }
-        enum Nueva { case valida, fallida, pendiente, caida, sinTunel }
+        enum Nueva { case valida, fallida, pendiente, caida, sinTunel, cancelando }
         /// Conecta y, en la primera espera, observa el túnel y cambia la red
         /// antes de que Terminal reciba la respuesta. `nueva`: qué hace la
         /// consulta posterior, que llega en la tercera espera.
@@ -526,6 +527,7 @@ enum VerificacionInterfaz {
                 ahora = ahora.addingTimeInterval(Double(duracion.components.seconds)
                                                  + Double(duracion.components.attoseconds) / 1e18)
                 tic += 1
+                if tic == 1, nueva == .cancelando { modelo.marcarCancelacionEnCurso(perfil.id) }
                 if tic == 1, nueva != .sinTunel {
                     modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
                     if cambioDeRed { modelo.marcarReconciliacionPendiente() }
@@ -537,7 +539,7 @@ enum VerificacionInterfaz {
                     switch nueva {
                     case .valida: modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
                     case .fallida: modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .failure(.respuestaNoValida("muestra")))
-                    case .pendiente, .caida, .sinTunel: break
+                    case .pendiente, .caida, .sinTunel, .cancelando: break
                     }
                 }
             }
@@ -576,6 +578,12 @@ enum VerificacionInterfaz {
                      && caida.0.conexiones?.first?.estado == .caida && caida.avisos == 0 && caida.tic == 3
                      && caida.0.detalle?.contains("sigue intentándolo") != true,
                      "dos consultas vigentes sin túnel informan la caída sin esperar al límite ni anunciar éxito")
+
+        // Se pidió cancelar y un sondeo ve el túnel antes de que acabe la
+        // detención: nunca es un éxito ni produce aviso.
+        let cancelando = recorrido(cambioDeRed: false, nueva: .cancelando)
+        precondition(!cancelando.0.ok && cancelando.avisos == 0 && !conectada(cancelando.0),
+                     "una cancelación en curso no puede responder «conectada»")
 
         let enCurso = recorrido(cambioDeRed: false, nueva: .sinTunel)
         precondition(!enCurso.0.ok && enCurso.0.motivo == .tiempoAgotado && enCurso.0.estado == .conectando
@@ -798,6 +806,61 @@ enum VerificacionInterfaz {
         modelo.actualizarDisponibilidadRed(true)
         precondition(modelo.recuperando.isEmpty,
                      "recuperar la red no debe reconectar después de una cancelación explícita")
+    }
+
+    /// Una cancelación cuya detención no se confirmó nunca se oculta: con el
+    /// túnel caído queda en la fila; con el túnel activo, en el aviso general y
+    /// para la solicitud remota que esperaba ese intento.
+    private static func comprobarCancelacionSinConfirmar() {
+        let sinConfirmar = ErrorVPN(mensaje: Fallo.cancelacionSinConfirmar.detalle, fallo: .cancelacionSinConfirmar)
+        func json(_ conectada: Bool) -> String {
+            #"[{"id":"oficina","name":"Oficina","connected":\#(conectada),"pid":\#(conectada ? 42 : 0),"ip":"","iface":"","networks":[],"enabled":true,"configured":true,"helperReady":true}]"#
+        }
+        for conectada in [false, true] {
+            for obsoleto in [false, true] {
+                let modelo = VPNModel(muestra: ())
+                let vpn = try! JSONDecoder().decode([VPNStatus].self, from: Data(json(conectada).utf8))[0]
+                modelo.vpns = [vpn]
+                let inicio = Date()
+                modelo.inicioConexion[vpn.id] = obsoleto ? nil : inicio
+                modelo.estados[vpn.id] = .conectando
+                let uso = modelo.prepararUsoCorreo(para: vpn.id) { _ in preconditionFailure("intento cancelado") }
+                modelo.finalizarIntentoConexion(vpn, inicioIntento: inicio, resultado: .failure(sinConfirmar),
+                                                usoCorreo: uso, automaticamente: true)
+                precondition(modelo.cancelacionesSinConfirmar.contains(vpn.id),
+                             "la cancelación sin confirmar se registra también si el intento quedó obsoleto")
+                precondition(modelo.ultimoError?.contains(Fallo.cancelacionSinConfirmar.titulo) == true)
+                precondition(!modelo.canceladas.contains(vpn.id), "no se anuncia como cancelada")
+                precondition(modelo.inicioConexion[vpn.id] == nil && !modelo.conexionEnCurso(vpn.id))
+                if conectada {
+                    precondition(modelo.estado(vpn) == .conectada, "la fila muestra el estado real del túnel")
+                } else {
+                    precondition(modelo.estado(vpn) == .error(.cancelacionSinConfirmar))
+                }
+            }
+        }
+        // El resultado tardío del intento no resuelve una detención aparte
+        // que sigue en marcha; sin ella, sí.
+        for conDetencion in [true, false] {
+            let modelo = VPNModel(muestra: ())
+            let vpn = try! JSONDecoder().decode([VPNStatus].self, from: Data(json(true).utf8))[0]
+            modelo.vpns = [vpn]
+            let inicio = Date()
+            modelo.inicioConexion[vpn.id] = inicio
+            modelo.estados[vpn.id] = .conectando
+            let uso = modelo.prepararUsoCorreo(para: vpn.id) { _ in }
+            modelo.marcarCancelacionEnCurso(vpn.id, conDetencion: conDetencion)
+            modelo.finalizarIntentoConexion(vpn, inicioIntento: inicio, resultado: .success(()), usoCorreo: uso)
+            precondition(modelo.cancelando.contains(vpn.id) == conDetencion,
+                         "solo el resultado de su propio stop resuelve la cancelación")
+        }
+
+        // Una desconexión confirmada después retira el aviso pendiente.
+        let modelo = VPNModel(muestra: ())
+        modelo.vpns = try! JSONDecoder().decode([VPNStatus].self, from: Data(json(true).utf8))
+        modelo.registrarCancelacionSinConfirmar("oficina")
+        precondition(modelo.aplicarDesconexionConfirmada("oficina", consulta: .init(salida: json(false), error: "", codigo: 0)))
+        precondition(modelo.cancelacionesSinConfirmar.isEmpty)
     }
 
     private static func comprobarDesconexionConfirmada() {

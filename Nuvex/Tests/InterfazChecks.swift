@@ -68,6 +68,35 @@ struct InterfazChecks {
         precondition(!codigoTardio.seCorrige(de: VPNProfile.nuevo(), a: VPNProfile.nuevo()))
         let otpCancelado = Fallo.interpretar("NUVEX_OTP_REQUIRED\nCould not authenticate to gateway", codigoCancelado: true)
         precondition(otpCancelado.codigo == .cancelada)
+        // Con los tiempos del intento se nombra la causa: el correo llegó tarde.
+        let pedido = Date(timeIntervalSince1970: 1_000_000)
+        let correoTarde = Fallo.conCodigoTardio(codigoTardio, solicitado: pedido,
+            entregado: pedido.addingTimeInterval(229), llegadaCorreo: pedido.addingTimeInterval(227))
+        precondition(correoTarde.titulo == "El correo con el código llegó tarde")
+        precondition(correoTarde.detalle.contains("3 min 47 s"), correoTarde.detalle)
+        precondition(correoTarde.accion == .reintentar("Reintentar") && correoTarde.codigo == .verificacionIncompleta)
+        let correoATiempo = Fallo.conCodigoTardio(codigoTardio, solicitado: pedido,
+            entregado: pedido.addingTimeInterval(25), llegadaCorreo: pedido.addingTimeInterval(20))
+        precondition(correoATiempo == codigoTardio, "un correo a tiempo conserva el fallo genérico")
+        let escritoTarde = Fallo.conCodigoTardio(codigoTardio, solicitado: pedido,
+            entregado: pedido.addingTimeInterval(90), llegadaCorreo: nil)
+        precondition(escritoTarde.titulo == codigoTardio.titulo && escritoTarde.detalle.contains("1 min 30 s")
+                     && escritoTarde.detalle.contains("probablemente"), "a mano solo se conoce el tiempo transcurrido")
+        // Una hora de Gmail incoherente con los relojes locales no se usa.
+        let relojAdelantado = Fallo.conCodigoTardio(codigoTardio, solicitado: pedido,
+            entregado: pedido.addingTimeInterval(20), llegadaCorreo: pedido.addingTimeInterval(200))
+        precondition(relojAdelantado == codigoTardio, "un correo «posterior» a su uso no prueba un retraso")
+        let relojAtrasado = Fallo.conCodigoTardio(codigoTardio, solicitado: pedido,
+            entregado: pedido.addingTimeInterval(90), llegadaCorreo: pedido.addingTimeInterval(-120))
+        precondition(relojAtrasado.titulo == codigoTardio.titulo, "sin hora fiable se cae a lo transcurrido")
+        precondition(Fallo.conCodigoTardio(codigoTardio, solicitado: nil, entregado: pedido, llegadaCorreo: pedido) == codigoTardio)
+        precondition(Fallo.conCodigoTardio(credenciales, solicitado: pedido, entregado: pedido.addingTimeInterval(300),
+                                           llegadaCorreo: pedido.addingTimeInterval(300)) == credenciales,
+                     "solo se precisa una verificación incompleta")
+        precondition(Fallo.duracion(45) == "45 s" && Fallo.duracion(240) == "4 min")
+        let ocupado = Fallo.interpretar("otra operación sobre esta VPN sigue en curso")
+        precondition(ocupado.titulo == "Otra operación sigue en curso" && ocupado.accion == .reintentar("Reintentar"))
+        precondition(Fallo.cancelacionSinConfirmar.accion == .ninguna)
         let tunel = Fallo.interpretar("ERROR:  Could not authenticate to the gateway. Please make sure tunnel mode is allowed by the gateway.")
         precondition(tunel.titulo == "El servidor rechazó el túnel")
         precondition(tunel.accion == .ajustes("Revisar…"))

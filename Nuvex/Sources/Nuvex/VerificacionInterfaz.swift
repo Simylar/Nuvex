@@ -319,6 +319,7 @@ enum VerificacionInterfaz {
         modelo.profiles = [perfil]
         modelo.passwordStatuses[perfil.id] = .saved
         func espera() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        modelo.esperaComprobacionVisible = 0.02
         modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
         precondition(modelo.estadoEfectivo(modelo.vpns[0]) == .conectada(desde: nil))
 
@@ -327,9 +328,13 @@ enum VerificacionInterfaz {
         let terminadas = modelo.consultasTerminadas
         modelo.marcarReconciliacionPendiente()
         modelo.actualizarDisponibilidadRed(true)
-        precondition(modelo.estadoEfectivo(modelo.vpns[0]) == .sinComprobar(.comprobando),
-                     "tras despertar, el estado anterior no se presenta como actual")
-        precondition(modelo.estadoEfectivo(modelo.vpns[0]).accion == .ninguna)
+        // Desconectar otra VPN también cambia la red: mientras la consulta
+        // llega a tiempo, la fila conserva su estado y su botón, sin «?».
+        precondition(modelo.reconciliando && modelo.estadoEfectivo(modelo.vpns[0]) == .conectada(desde: nil)
+                     && modelo.estadoEfectivo(modelo.vpns[0]).accion == .desconectar,
+                     "un cambio de red breve no hace parpadear las demás filas")
+        precondition(modelo.estadoEfectivo(modelo.vpns[0], sinPlazo: true) == .sinComprobar(.comprobando),
+                     "Terminal no recibe el estado anterior como actual durante el plazo visual")
         let objetivo = modelo.siguienteConsulta
         modelo.aplicarRespuesta(anterior, .success([estado(false)]))
         precondition(modelo.vpns[0].connected && modelo.desconexiones.isEmpty && avisos == 0,
@@ -338,6 +343,9 @@ enum VerificacionInterfaz {
         espera()
         precondition(modelo.consultasTerminadas - terminadas <= 2,
                      "varios avisos de red seguidos se agrupan en una sola consulta nueva")
+        precondition(modelo.estadoEfectivo(modelo.vpns[0]) == .sinComprobar(.comprobando)
+                     && modelo.estadoEfectivo(modelo.vpns[0]).accion == .ninguna,
+                     "si la comprobación tarda, el estado anterior ya no se presenta como actual")
 
         // 2. La consulta nueva falla: sigue pendiente de comprobar, sin caída.
         modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .failure(.respuestaNoValida("tiempo agotado")))
@@ -347,7 +355,23 @@ enum VerificacionInterfaz {
 
         // 3. Una respuesta válida de la generación vigente confirma el estado.
         modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
-        precondition(!modelo.reconciliando && modelo.estadoEfectivo(modelo.vpns[0]) == .conectada(desde: nil))
+        precondition(!modelo.reconciliando && !modelo.comprobacionVisible
+                     && modelo.estadoEfectivo(modelo.vpns[0]) == .conectada(desde: nil))
+        // Un temporizador de un episodio anterior no muestra la comprobación
+        // de uno nuevo antes de su propio plazo.
+        modelo.esperaComprobacionVisible = 0.3
+        let anteriorEpisodio = modelo.comenzarConsulta()!
+        modelo.marcarReconciliacionPendiente()
+        modelo.aplicarRespuesta(anteriorEpisodio, .success([estado(true)]))
+        modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
+        precondition(!modelo.reconciliando)
+        modelo.esperaComprobacionVisible = 5
+        modelo.marcarReconciliacionPendiente()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        precondition(modelo.reconciliando && !modelo.comprobacionVisible,
+                     "el temporizador del episodio anterior no activa el nuevo")
+        modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
+        modelo.esperaComprobacionVisible = 0.02
 
         // 4. Orden inverso: la anterior llega antes del cambio y sí se aplica;
         //    después, el cambio vuelve a exigir una consulta nueva.

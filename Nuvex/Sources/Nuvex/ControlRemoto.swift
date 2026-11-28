@@ -566,7 +566,7 @@ final class ControlRemoto {
             var estado: EstadoConexionRemota = .desconectada
             var error: String?
             if let vpn = item.vpn {
-                let efectivo = modelo.estadoEfectivo(vpn)
+                let efectivo = modelo.estadoEfectivo(vpn, sinPlazo: true)
                 // Una desconexión pendiente no oculta lo que dijo la consulta:
                 // si el túnel ya no está, no se informa «conectada».
                 let remoto = efectivo == .desconectando && !vpn.connected

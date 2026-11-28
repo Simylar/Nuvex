@@ -68,6 +68,14 @@ final class VPNModel: ObservableObject {
     /// Tras un cambio de red o despertar, hasta recibir una respuesta válida de
     /// la generación vigente: el estado anterior no se presenta como actual.
     @Published private(set) var reconciliando = false
+    /// La comprobación solo se muestra si tarda. Desconectar una VPN cambia la
+    /// red y obliga a consultar todas; en el caso normal la respuesta llega en
+    /// un momento y las demás filas conservan su último estado confirmado y sus
+    /// botones, sin parpadear. La recuperación y Terminal siguen esperando a
+    /// la consulta vigente (`reconciliando`).
+    @Published private(set) var comprobacionVisible = false
+    var esperaComprobacionVisible: TimeInterval = 3
+    private var episodioReconciliacion = 0
     private var reconciliacionProgramada = false
     private var consultasIniciadas = 0
     /// Número de la última consulta vigente aplicada (válida o fallida).
@@ -268,7 +276,7 @@ final class VPNModel: ObservableObject {
     /// Motivo por el que el estado no está confirmado, o nil si la última
     /// consulta fue válida.
     var motivoSinComprobar: EstadoEfectivo.Motivo? {
-        guard errorConsulta != nil else { return reconciliando ? .comprobando : nil }
+        guard errorConsulta != nil else { return reconciliando && comprobacionVisible ? .comprobando : nil }
         return falloConsulta == .ayudanteNoResponde ? .ayudanteNoResponde : .consultaFallida
     }
 
@@ -286,11 +294,15 @@ final class VPNModel: ObservableObject {
     }
 
     /// Interpretación única del estado de una conexión (ver `EstadoEfectivo`).
-    func estadoEfectivo(_ vpn: VPNStatus) -> EstadoEfectivo {
-        EstadoEfectivo.calcular(.init(
+    /// `sinPlazo`: Terminal no aplica el plazo visual de `comprobacionVisible`;
+    /// durante un cambio de red ninguna conexión se le presenta con datos
+    /// anteriores.
+    func estadoEfectivo(_ vpn: VPNStatus, sinPlazo: Bool = false) -> EstadoEfectivo {
+        let consulta = sinPlazo && errorConsulta == nil && reconciliando ? .comprobando : motivoSinComprobar
+        return EstadoEfectivo.calcular(.init(
             estado: estado(vpn), configurada: vpn.configured, ayudanteListo: vpn.helperReady,
             contrasena: passwordStatuses[vpn.id], credencialVigente: credencialVigente(vpn.id),
-            consulta: motivoSinComprobar, desconectando: desconectando.contains(vpn.id),
+            consulta: consulta, desconectando: desconectando.contains(vpn.id),
             esperandoCodigo: esperandoCodigo.contains(vpn.id), recuperando: recuperando.contains(vpn.id),
             conectandoDesde: inicioConexion[vpn.id], caida: desconexiones[vpn.id], inicioTunel: vpn.inicio))
     }
@@ -366,6 +378,7 @@ final class VPNModel: ObservableObject {
             errorConsulta = nil
             falloConsulta = nil
             reconciliando = false
+            comprobacionVisible = false
             procesarTransiciones(lista, generacion: consulta.generacion)
             vpns = lista
             chequeo?.revisar(self)
@@ -491,7 +504,19 @@ final class VPNModel: ObservableObject {
     /// (red, despertar) se agrupan en una sola consulta nueva.
     func marcarReconciliacionPendiente() {
         generacionRed &+= 1
-        reconciliando = true
+        if !reconciliando {
+            // El plazo cuenta desde el primer aviso: una red que cambia sin
+            // parar no aplaza indefinidamente la comprobación visible.
+            reconciliando = true
+            episodioReconciliacion &+= 1
+            let episodio = episodioReconciliacion
+            DispatchQueue.main.asyncAfter(deadline: .now() + esperaComprobacionVisible) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.reconciliando, self.episodioReconciliacion == episodio else { return }
+                    self.comprobacionVisible = true
+                }
+            }
+        }
         guard !reconciliacionProgramada else { return }
         reconciliacionProgramada = true
         DispatchQueue.main.async { [weak self] in

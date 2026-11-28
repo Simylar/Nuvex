@@ -13,6 +13,7 @@ Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pa
 - **Permiso tras actualizar**: si macOS necesita tu permiso para usar las contraseñas, el panel y General lo explican con **Permitir…**. Mientras tanto, las conexiones indican «Esperando tu permiso» en lugar de fallar al conectar.
 
 ### Mejoras
+- **Sin parpadeos al desconectar**: al desconectar una VPN, las demás conservan su estado y sus botones mientras Nuvex vuelve a comprobar la red; «Comprobando el estado…» solo aparece si tarda más de 3 segundos.
 - Las contraseñas y la sesión de Google se guardan cifradas con una sola clave en el Llavero. Tras cada actualización, macOS pide permiso una vez para todas, en lugar de una vez por contraseña.
 - Cuenta de Google pasa a llamarse «Códigos por correo» y muestra qué conexiones la usan. En cada conexión, «Si el servidor pide un código» se elige entre «Lo escribo yo» y «Leerlo de Gmail».
 - La página de cada conexión reúne nombre, servidor, usuario y contraseña en un solo bloque, y explica el último fallo junto a su estado.

@@ -394,10 +394,11 @@ enum VerificacionInterfaz {
             let navegador: Caja<URL?>
         }
         final class Caja<T> { var valor: T; init(_ v: T) { valor = v } }
-        func escenario(_ nombre: String) -> Escenario {
+        func escenario(_ nombre: String,
+                       escritor: @escaping @MainActor (Data) async -> Bool = { _ in true }) -> Escenario {
             let navegador = Caja<URL?>(nil)
             let cuenta = CuentaGoogle(lectorLlavero: { _ in (cliente, errSecSuccess) },
-                escritorLlavero: { _ in true }, borradorLlavero: { true },
+                escritorLlavero: escritor, borradorLlavero: { true },
                 pedirTokens: { _ in ["refresh_token": "ficticio", "access_token": "ficticio", "expires_in": 3600] },
                 abrirNavegador: { navegador.valor = $0; return true }, revocarToken: { _ in nil })
             let origen = OrigenGmail(desenlaces: cuenta.$desenlace.eraseToAnyPublisher())
@@ -470,6 +471,48 @@ enum VerificacionInterfaz {
         cancelada.origen.vincular(intento: cancelada.cuenta.iniciarSesion())
         cancelada.cuenta.cancelarInicio()
         precondition(cancelada.preferencias.ajustes.correo.isEmpty && cancelada.paginas.last == .conexion("a"))
+
+        // Cancelar mientras se guarda la sesión: se deshace antes de anunciarlo
+        // y vuelve a A sin lectura ni cuenta conectada.
+        let pendienteEscritura = Caja<CheckedContinuation<Bool, Never>?>(nil)
+        let escritos = Caja<[Data]>([])
+        let guardando = escenario("guardando", escritor: { datos in
+            escritos.valor.append(datos)
+            return await withCheckedContinuation { pendienteEscritura.valor = $0 }
+        })
+        guardando.origen.configurar(desde: "a")
+        guardando.origen.vincular(intento: guardando.cuenta.iniciarSesion())
+        let limiteEscritura = Date().addingTimeInterval(5)
+        while guardando.navegador.valor == nil && Date() < limiteEscritura { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        guard let url = guardando.navegador.valor,
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let redireccion = items.first(where: { $0.name == "redirect_uri" })?.value,
+              let estado = items.first(where: { $0.name == "state" })?.value,
+              let destino = URL(string: "\(redireccion)/?code=muestra&state=\(estado)") else {
+            preconditionFailure("el inicio de sesión simulado debe abrir la autorización")
+        }
+        URLSession.shared.dataTask(with: destino).resume()
+        while pendienteEscritura.valor == nil && Date() < limiteEscritura { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        precondition(pendienteEscritura.valor != nil && guardando.cuenta.escribiendoLlavero)
+        let desenlacePrevio = guardando.cuenta.desenlace
+        guardando.cuenta.cancelarInicio()
+        precondition(guardando.cuenta.desenlace == desenlacePrevio, "la cancelación espera a la escritura")
+        pendienteEscritura.valor?.resume(returning: true)
+        pendienteEscritura.valor = nil
+        // Otra pulsación mientras se restaura la cuenta anterior.
+        while pendienteEscritura.valor == nil && Date() < limiteEscritura { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        precondition(escritos.valor.count == 2)
+        guardando.cuenta.cancelarInicio()
+        precondition(guardando.cuenta.desenlace == desenlacePrevio, "la reversión termina antes de anunciar la cancelación")
+        pendienteEscritura.valor?.resume(returning: true)
+        while guardando.cuenta.desenlace == desenlacePrevio && Date() < limiteEscritura {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        precondition(guardando.cuenta.desenlace?.resultado == .cancelado && escritos.valor.count == 2
+                     && escritos.valor.last.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })?["tokenRenovacion"] == nil
+                     && guardando.cuenta.correo == nil,
+                     "cancelar durante la escritura restaura la cuenta anterior")
+        precondition(guardando.preferencias.ajustes.correo.isEmpty && guardando.paginas.last == .conexion("a"))
 
         // Volver sin activar y autorizar después: el resultado tardío no activa nada.
         let abandonada = escenario("abandonada")
@@ -688,7 +731,7 @@ enum VerificacionInterfaz {
         precondition(!modelo.conexionEnCurso(perfil.id) && modelo.estado(id: perfil.id) == .error(.credencialDeOtroDestino),
                      "no se envía la contraseña guardada a otro servidor")
         modelo.descartarAviso(perfil.id)
-        modelo.desconexiones[perfil.id] = Date()
+        modelo.simularCaida(perfil.id)
         modelo.actualizarDisponibilidadRed(true)
         modelo.procesarTransiciones([vpn])
         precondition(modelo.recuperando.isEmpty, "la recuperación tampoco usa una contraseña de otro destino")
@@ -791,7 +834,7 @@ enum VerificacionInterfaz {
         modelo.profiles = [perfil]
         modelo.vpns = muestra.vpns.filter { $0.id == perfil.id }
         modelo.passwordStatuses[perfil.id] = .saved
-        modelo.desconexiones[perfil.id] = Date()
+        modelo.simularCaida(perfil.id)
         modelo.actualizarDisponibilidadRed(true)
         precondition(modelo.recuperando.isEmpty,
                      "al volver la red se reconcilia el estado antes de programar una recuperación")
@@ -868,7 +911,7 @@ enum VerificacionInterfaz {
         let id = "oficina"
         modelo.inicioConexion[id] = Date()
         modelo.estados[id] = .conectando
-        modelo.desconexiones[id] = Date()
+        modelo.simularCaida(id)
         let salida = #"[{"id":"oficina","name":"Oficina","connected":false,"pid":0,"ip":"","iface":"","networks":[],"enabled":true,"configured":true,"helperReady":true}]"#
         precondition(!modelo.aplicarDesconexionConfirmada(id, consulta: nil))
         precondition(!modelo.aplicarDesconexionConfirmada(id,

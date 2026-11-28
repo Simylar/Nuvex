@@ -124,7 +124,8 @@ struct SecurityPreferencesChecks {
         precondition(lecturas == [false], "el arranque no solicita interacción")
         precondition(cuenta.estado == .llaveroNoDisponible(errSecInteractionNotAllowed))
         precondition(cuenta.problemaParaLeerCorreo == .llaveroNoDisponible)
-        precondition(!cuenta.guardarCliente(id: "otro.apps.googleusercontent.com", secreto: "ficticio"),
+        let guardadoCliente1 = await cuenta.guardarCliente(id: "otro.apps.googleusercontent.com", secreto: "ficticio")
+        precondition(!guardadoCliente1,
                      "una lectura bloqueada no permite reemplazar la cuenta guardada")
         do { _ = try await cuenta.tokenAcceso(); preconditionFailure("no debe contactar a Google") }
         catch let fallo as ProblemaGmail { precondition(fallo == .llaveroNoDisponible) }
@@ -201,7 +202,8 @@ struct SecurityPreferencesChecks {
             let esperarInicio: @Sendable () -> Void = { comenzo.wait() }
             await Task.detached(operation: esperarInicio).value
             precondition(cuenta.comprobandoLlavero && cuenta.correo == nil)
-            precondition(!cuenta.guardarCliente(id: "otro.apps.googleusercontent.com", secreto: "ficticio"))
+            let guardadoCliente2 = await cuenta.guardarCliente(id: "otro.apps.googleusercontent.com", secreto: "ficticio")
+            precondition(!guardadoCliente2)
             let cerrada = await cuenta.cerrarSesion()
             precondition(!cerrada)
             await cuenta.olvidarCliente()
@@ -323,7 +325,8 @@ struct SecurityPreferencesChecks {
         cuenta.iniciarSesion()
         precondition(cuenta.estado == .esperandoNavegador)
         precondition(cuenta.problemaParaLeerCorreo == .inicioPendiente)
-        precondition(cuenta.guardarCliente(id: "nueva.apps.googleusercontent.com", secreto: "ficticio"))
+        let guardadoCliente3 = await cuenta.guardarCliente(id: "nueva.apps.googleusercontent.com", secreto: "ficticio")
+        precondition(guardadoCliente3)
         for _ in 0..<20 { await Task.yield() }
         precondition(navegadores == 0 && cuenta.estado == .desconectada && cuenta.error == nil,
                      "cambiar de cliente cancela el inicio anterior antes de abrir navegador o sobrescribir el estado")
@@ -488,6 +491,36 @@ struct SecurityPreferencesChecks {
         let rechazo = await denegada.cerrarSesion()
         precondition(!rechazo && denegada.correo != nil && denegada.puedeModificarCorreo,
                      "un guardado fallido conserva la sesión y sus metadatos reales")
+
+        // La escritura se espera sin bloquear el hilo principal y, mientras
+        // dura, ninguna otra operación de la cuenta se intercala con ella.
+        var pendiente: CheckedContinuation<Bool, Never>?
+        var escrituras = 0
+        let lenta = CuentaGoogle(lectorLlavero: { _ in (original, errSecSuccess) },
+            escritorLlavero: { _ in escrituras += 1; return await withCheckedContinuation { pendiente = $0 } },
+            borradorLlavero: { preconditionFailure("no se borra durante otra escritura") },
+            pedirTokens: { _ in preconditionFailure("no se renueva con la sesión que se está cerrando") },
+            abrirNavegador: { _ in preconditionFailure("no se inicia OAuth durante una escritura") },
+            revocarToken: { _ in nil })
+        let cierre = Task { await lenta.cerrarSesion() }
+        for _ in 0..<20 where pendiente == nil { await Task.yield() }
+        precondition(pendiente != nil && lenta.escribiendoLlavero, "la escritura queda en curso sin bloquear")
+        let renovacion = Task { () -> Bool in
+            do { _ = try await lenta.tokenAcceso(); return false }
+            catch ErrorGoogle.sinSesion { return true }
+            catch { return false }
+        }
+        await Task.yield()
+        let otroCliente = await lenta.guardarCliente(id: "otro.apps.googleusercontent.com", secreto: "ficticio")
+        let otroCierre = await lenta.cerrarSesion()
+        await lenta.olvidarCliente()
+        precondition(!otroCliente && !otroCierre && lenta.iniciarSesion() == nil && escrituras == 1,
+                     "durante una escritura no empieza otra ni se inicia sesión")
+        pendiente?.resume(returning: true)
+        let cerradaLenta = await cierre.value
+        precondition(cerradaLenta && !lenta.escribiendoLlavero && lenta.estado == .desconectada)
+        let sinRenovar = await renovacion.value
+        precondition(sinRenovar, "un token pedido durante el cierre no recupera el acceso")
 
         let caducada = CuentaGoogle(lectorLlavero: { _ in (original, errSecSuccess) },
             pedirTokens: { _ in throw ErrorGoogle.respuesta("invalid_grant") })

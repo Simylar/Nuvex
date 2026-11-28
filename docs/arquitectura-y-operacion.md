@@ -20,6 +20,26 @@ La interfaz no llama directamente a operaciones privilegiadas. El ayudante no
 expone una API general y el socket de automatización no acepta binarios
 arbitrarios del mismo usuario.
 
+### Capas dentro de la app
+
+`VPNModel` publica el estado en el hilo principal y aplica efectos. Las
+decisiones viven en tipos de dominio sin AppKit ni procesos, que
+`tests/test_dominio.sh` prueba sin la Mac:
+
+- `SeguimientoCaidas` convierte consultas sucesivas en eventos: túnel activo
+  o caída confirmada. Una desconexión pedida o un intento en curso nunca
+  cuentan como caída.
+- `ResolucionIntento` decide qué significa el final de un proceso de conexión
+  según lo ocurrido mientras tanto: cancelación, intento posterior o consulta
+  que ya confirmó el túnel.
+- `CoordinadorGuardado` escribe perfiles, contraseñas y vínculos fuera del hilo
+  principal y devuelve una salida (guardado, revertido o fallido) que el
+  modelo aplica.
+
+`CuentaGoogle` escribe y borra su entrada del Llavero fuera del hilo
+principal, una operación a la vez. Mientras dura, no se inicia sesión ni se
+cambia el cliente.
+
 ## Flujo de conexión y código
 
 1. Nuvex valida que el perfil, la contraseña y el ayudante estén listos.
@@ -366,7 +386,8 @@ bloquea órdenes de detención duplicadas durante la comprobación.
 
 ## Guardado, importación y restauración
 
-`VPNModel.guardarPerfiles` devuelve un `ResultadoGuardado` propio de cada
+`VPNModel.guardarPerfiles` valida y planifica en el hilo principal, delega la
+escritura en `CoordinadorGuardado` y devuelve un `ResultadoGuardado` propio de cada
 operación, con los ID confirmados y pasos separados de perfiles, contraseñas,
 lector y ayudante. El alta inicial, Ajustes e importación esperan su propio resultado; no infieren éxito del
 estado global ni de ID que ya existían. Una carga fallida de perfiles bloquea

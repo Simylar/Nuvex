@@ -17,6 +17,7 @@ Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pa
 - La página de cada conexión reúne nombre, servidor, usuario y contraseña en un solo bloque, y explica el último fallo junto a su estado.
 - Si el archivo de contraseñas no se puede abrir, «Empezar de nuevo…» lo guarda aparte, sin borrarlo, y conserva las conexiones.
 - **Añadir conexión** queda al final de la lista de conexiones; importar perfiles se hace desde Copias de seguridad.
+- Guardar o cerrar la sesión de Google ya no bloquea la interfaz mientras macOS pide permiso para el Llavero.
 
 ### Correcciones
 - Si el servidor rechaza un código que llegó más de un minuto después de pedirlo, Nuvex lo señala como causa probable: «El correo con el código llegó tarde», con cuánto tardó, y ofrece **Reintentar**.

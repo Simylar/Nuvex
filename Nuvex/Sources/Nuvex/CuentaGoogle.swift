@@ -96,16 +96,29 @@ final class CuentaGoogle: ObservableObject {
     private var servidor: ServidorRedireccion?
     private let lectorLlavero: (@MainActor (Bool) -> (datos: Data?, estado: OSStatus))?
     private let lectorSegundoPlano: @Sendable (Bool) -> (datos: Data?, estado: OSStatus)
-    private let escritorLlavero: @MainActor (Data) -> Bool
-    private let borradorLlavero: @MainActor () -> Bool
+    /// Escriben fuera del hilo principal: un diálogo de macOS no congela la
+    /// interfaz. Las pruebas inyectan sustitutos en el hilo principal.
+    private let escritorLlavero: @MainActor (Data) async -> Bool
+    private let borradorLlavero: @MainActor () async -> Bool
+    /// Una sola escritura del Llavero a la vez: lo que cambie mientras tanto
+    /// no puede intercalarse con ella.
+    @Published private(set) var escribiendoLlavero = false
+    /// Intento cuya sesión se está escribiendo y si la persona pidió
+    /// cancelarlo mientras tanto: la cancelación espera a la escritura.
+    private var escribiendoInicio: UUID?
+    private var cancelacionDuranteEscritura = false
     private let pedirTokens: @MainActor ([String: String]) async throws -> [String: Any]
     private let abrirNavegador: @MainActor (URL) -> Bool
     private let revocarToken: @MainActor (String) async -> String?
 
     init(lectorLlavero: (@MainActor (Bool) -> (datos: Data?, estado: OSStatus))? = nil,
          lectorSegundoPlano: @escaping @Sendable (Bool) -> (datos: Data?, estado: OSStatus) = { CuentaGoogle.leerLlavero(interactivo: $0) },
-         escritorLlavero: @escaping @MainActor (Data) -> Bool = CuentaGoogle.escribirDatosLlavero,
-         borradorLlavero: @escaping @MainActor () -> Bool = CuentaGoogle.borrarLlavero,
+         escritorLlavero: @escaping @MainActor (Data) async -> Bool = { datos in
+             await Task.detached(priority: .userInitiated) { CuentaGoogle.escribirDatosLlavero(datos) }.value
+         },
+         borradorLlavero: @escaping @MainActor () async -> Bool = {
+             await Task.detached(priority: .userInitiated) { CuentaGoogle.borrarLlavero() }.value
+         },
          pedirTokens: @escaping @MainActor ([String: String]) async throws -> [String: Any] = CuentaGoogle.pedirToken,
          abrirNavegador: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) },
          revocarToken: @escaping @MainActor (String) async -> String? = CuentaGoogle.revocarEnGoogle) {
@@ -123,7 +136,7 @@ final class CuentaGoogle: ObservableObject {
     /// puede exigir autorización en algunas versiones de macOS: la espera
     /// queda fuera del actor principal y nunca equivale a «sin configurar».
     func recuperarDelLlavero(interactivo: Bool = true) {
-        guard !comprobandoLlavero else { return }
+        guard !comprobandoLlavero, !escribiendoLlavero else { return }
         cancelarInicio()
         invalidarRenovacion()
         if let lectorLlavero {
@@ -206,8 +219,8 @@ final class CuentaGoogle: ObservableObject {
 
     // MARK: Cliente OAuth
 
-    func guardarCliente(id: String, secreto: String) -> Bool {
-        guard !comprobandoLlavero else { return false }
+    func guardarCliente(id: String, secreto: String) async -> Bool {
+        guard !comprobandoLlavero, !escribiendoLlavero else { return false }
         if case .llaveroNoDisponible = estado {
             error = "Recupera primero el acceso al Llavero para conservar la cuenta guardada."
             return false
@@ -219,8 +232,8 @@ final class CuentaGoogle: ObservableObject {
             return false
         }
         let nuevo = Guardado(clienteID: id, secreto: secreto)
-        guard escribirLlavero(nuevo) else {
-            if comprobarPermisoContrasenas() {
+        guard await escribirLlavero(nuevo) else {
+            if await comprobarPermisoContrasenas() {
                 error = "macOS debe autorizar el uso de tus contraseñas guardadas. Pulsa Permitir… y vuelve a guardar el cliente."
             } else {
                 error = "No se pudo guardar el cliente en el Llavero."
@@ -246,7 +259,11 @@ final class CuentaGoogle: ObservableObject {
             error = "La cuenta cambió mientras se cerraba la sesión. Revisa la cuenta actual antes de olvidarla."
             return
         }
-        guard borradorLlavero() else {
+        guard !escribiendoLlavero else { return }
+        escribiendoLlavero = true
+        let borrado = await borradorLlavero()
+        escribiendoLlavero = false
+        guard borrado else {
             error = "No se pudo borrar el cliente del Llavero. La sesión se cerró, pero el cliente se conserva."
             return
         }
@@ -259,7 +276,7 @@ final class CuentaGoogle: ObservableObject {
     /// Devuelve el intento iniciado, o nil si no se pudo empezar.
     @discardableResult
     func iniciarSesion(modificarCorreo: Bool = false) -> UUID? {
-        guard !comprobandoLlavero else { return nil }
+        guard !comprobandoLlavero, !escribiendoLlavero else { return nil }
         guard let guardado else { error = ErrorGoogle.sinCliente.localizedDescription; return nil }
         // Lo sustituye un intento nuevo: no es una cancelación de la persona.
         cancelarInicio(publicar: false)
@@ -310,8 +327,8 @@ final class CuentaGoogle: ObservableObject {
                     throw ErrorGoogle.respuesta("Google no entregó un token de renovación. Quita el acceso de Nuvex en tu cuenta de Google y vuelve a intentarlo.")
                 }
                 let correo = (tokens["id_token"] as? String).flatMap(ExtractorCodigo.correoDeIDToken) ?? "tu cuenta"
-                self?.completarInicio(renovacion: renovacion, correo: correo, tokens: tokens,
-                                     permisosSolicitados: permisosSolicitados)
+                await self?.completarInicio(id, renovacion: renovacion, correo: correo, tokens: tokens,
+                                           permisosSolicitados: permisosSolicitados)
             } catch {
                 guard self?.idInicio == id else { return }
                 self?.fallarInicio(error)
@@ -321,6 +338,12 @@ final class CuentaGoogle: ObservableObject {
     }
 
     func cancelarInicio(publicar: Bool = true) {
+        if let escribiendo = escribiendoInicio, escribiendo == idInicio {
+            // La sesión ya se está guardando: se deshace al terminar, antes de
+            // anunciar la cancelación.
+            cancelacionDuranteEscritura = true
+            return
+        }
         if publicar, let intento = idInicio { desenlace = .init(intento: intento, resultado: .cancelado) }
         idInicio = nil
         inicio?.cancel()
@@ -330,9 +353,12 @@ final class CuentaGoogle: ObservableObject {
         if estado == .esperandoNavegador { recalcular() }
     }
 
-    private func completarInicio(renovacion: String, correo: String, tokens: [String: Any],
-                                permisosSolicitados: String) {
-        guard var guardado else { return }
+    private func completarInicio(_ id: UUID, renovacion: String, correo: String, tokens: [String: Any],
+                                permisosSolicitados: String) async {
+        guard var guardado, !escribiendoLlavero else {
+            fallarInicio(ErrorGoogle.respuesta("La cuenta guardada estaba cambiando. Vuelve a iniciar sesión."))
+            return
+        }
         guardado.tokenRenovacion = renovacion
         guardado.correo = correo
         // OAuth permite omitir scope si coincide con lo solicitado. Si Google
@@ -343,11 +369,44 @@ final class CuentaGoogle: ObservableObject {
             fallarInicio(error)
             return
         }
-        guard escribirLlavero(guardado) else {
-            fallarInicio(ErrorGoogle.respuesta("No se pudo guardar la sesión en el Llavero."))
+        let anterior = self.guardado
+        escribiendoInicio = id
+        cancelacionDuranteEscritura = false
+        let escrita = await escribirLlavero(guardado)
+        // El marcador sigue puesto hasta el desenlace final: otra pulsación de
+        // Cancelar durante la reversión tampoco se anuncia antes de tiempo.
+        func terminarEscritura() -> Bool {
+            escribiendoInicio = nil
+            defer { cancelacionDuranteEscritura = false }
+            return cancelacionDuranteEscritura
+        }
+        guard idInicio == id else { _ = terminarEscritura(); return }
+        guard escrita else {
+            if terminarEscritura() { cancelarInicio() } else {
+                fallarInicio(ErrorGoogle.respuesta("No se pudo guardar la sesión en el Llavero."))
+            }
             return
         }
         invalidarRenovacion()
+        if cancelacionDuranteEscritura {
+            // Se deshace la sesión recién escrita. Si no se puede, lo guardado
+            // es la verdad: la cuenta queda conectada y se explica.
+            if let anterior, await escribirLlavero(anterior) {
+                self.guardado = anterior
+            } else {
+                self.guardado = guardado
+                Log.escribir("cuenta de Google guardada tras cancelar el inicio")
+            }
+            invalidarRenovacion()
+            _ = terminarEscritura()
+            cancelarInicio()
+            recalcular()
+            if self.guardado == guardado {
+                error = "No se pudo deshacer el inicio de sesión: la cuenta quedó conectada. Cierra la sesión si no quieres usarla."
+            }
+            return
+        }
+        _ = terminarEscritura()
         self.guardado = guardado
         if let token = tokens["access_token"] as? String {
             acceso = (token, Date().addingTimeInterval(TimeInterval(tokens["expires_in"] as? Int ?? 3000)))
@@ -383,7 +442,7 @@ final class CuentaGoogle: ObservableObject {
     /// Revoca el acceso en Google y lo borra del Llavero. Conserva el cliente.
     @discardableResult
     func cerrarSesion() async -> Bool {
-        guard !comprobandoLlavero else { return false }
+        guard !comprobandoLlavero, !escribiendoLlavero else { return false }
         cancelarInicio()
         guard var nuevo = guardado else {
             if case .llaveroNoDisponible = estado {
@@ -397,10 +456,12 @@ final class CuentaGoogle: ObservableObject {
         nuevo.tokenRenovacion = nil
         nuevo.correo = nil
         nuevo.permisos = nil
-        guard escribirLlavero(nuevo) else {
+        guard await escribirLlavero(nuevo) else {
             error = "No se pudo cerrar la sesión guardada en el Llavero. Se conserva la cuenta; recupera el acceso y reintenta."
             return false
         }
+        // Ninguna renovación iniciada durante la escritura sobrevive al cierre.
+        invalidarRenovacion()
         guardado = nuevo
         error = nil
         recalcular()
@@ -430,7 +491,9 @@ final class CuentaGoogle: ObservableObject {
 
     /// Token de acceso vigente; lo renueva si caducó.
     func tokenAcceso() async throws -> String {
-        while comprobandoLlavero { try await Task.sleep(for: .milliseconds(100)) }
+        // Una escritura en curso (iniciar o cerrar sesión) decide la sesión
+        // vigente: no se renueva con la anterior mientras tanto.
+        while comprobandoLlavero || escribiendoLlavero { try await Task.sleep(for: .milliseconds(100)) }
         try Task.checkCancellation()
         if case .llaveroNoDisponible = estado { throw ProblemaGmail.llaveroNoDisponible }
         if let acceso, acceso.caduca > Date().addingTimeInterval(60) { return acceso.token }
@@ -551,8 +614,10 @@ final class CuentaGoogle: ObservableObject {
 
     /// Anota si la escritura falló por falta de permiso para la clave de las
     /// contraseñas (en el entorno aislado, el almacén de prueba).
-    private func comprobarPermisoContrasenas() -> Bool {
-        requierePermisoContrasenas = AlmacenSecretos.compartido.requierePermiso
+    private func comprobarPermisoContrasenas() async -> Bool {
+        requierePermisoContrasenas = await Task.detached(priority: .userInitiated) {
+            AlmacenSecretos.compartido.requierePermiso
+        }.value
         return requierePermisoContrasenas
     }
 
@@ -583,12 +648,14 @@ final class CuentaGoogle: ObservableObject {
         return (resultado as? Data, estado)
     }
 
-    private func escribirLlavero(_ guardado: Guardado) -> Bool {
-        guard let datos = try? JSONEncoder().encode(guardado) else { return false }
-        return escritorLlavero(datos)
+    private func escribirLlavero(_ guardado: Guardado) async -> Bool {
+        guard !escribiendoLlavero, let datos = try? JSONEncoder().encode(guardado) else { return false }
+        escribiendoLlavero = true
+        defer { escribiendoLlavero = false }
+        return await escritorLlavero(datos)
     }
 
-    private static func escribirDatosLlavero(_ datos: Data) -> Bool {
+    nonisolated private static func escribirDatosLlavero(_ datos: Data) -> Bool {
         let consulta: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                        kSecAttrService as String: servicio, kSecAttrAccount as String: cuenta]
         let actualizado = LlaveroSistema.actualizar(consulta, [kSecValueData as String: datos])
@@ -601,7 +668,7 @@ final class CuentaGoogle: ObservableObject {
         return actualizado == errSecSuccess
     }
 
-    private static func borrarLlavero() -> Bool {
+    nonisolated private static func borrarLlavero() -> Bool {
         let consulta: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                        kSecAttrService as String: servicio, kSecAttrAccount as String: cuenta]
         let resultado = LlaveroSistema.borrar(consulta)

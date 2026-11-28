@@ -189,7 +189,7 @@ struct AjustesCuentaGoogle: View {
                         Button("Guardar") {
                             proponerCliente(id: clienteID, secreto: secreto)
                         }
-                        .disabled(clienteID.isEmpty || secreto.isEmpty)
+                        .disabled(clienteID.isEmpty || secreto.isEmpty || cuenta.escribiendoLlavero)
                     }
                     if let errorImportacion {
                         Text(errorImportacion).foregroundStyle(Paleta.avisoTexto)
@@ -230,7 +230,7 @@ struct AjustesCuentaGoogle: View {
                         if activar && !cuenta.puedeModificarCorreo { confirmarPapelera = true }
                         else { guardarPapelera(activar) }
                     }))
-                    .disabled(preferencias.soloLectura != nil || cuenta.estado == .esperandoNavegador || cuenta.comprobandoLlavero)
+                    .disabled(preferencias.soloLectura != nil || cuenta.estado == .esperandoNavegador || cuenta.comprobandoLlavero || cuenta.escribiendoLlavero)
                 if preferencias.ajustes.enviarCorreoPapelera && !cuenta.puedeModificarCorreo {
                     Text(cuenta.mensajePapeleraPendiente)
                         .foregroundStyle(Paleta.textoSecundario)
@@ -296,8 +296,11 @@ struct AjustesCuentaGoogle: View {
     }
 
     private func guardarCliente(id: String, secreto: String) {
-        if cuenta.guardarCliente(id: id, secreto: secreto) {
-            clienteID = ""; self.secreto = ""; cambiandoCliente = false
+        Task {
+            // Los campos se conservan hasta confirmar el guardado.
+            if await cuenta.guardarCliente(id: id, secreto: secreto) {
+                clienteID = ""; self.secreto = ""; cambiandoCliente = false
+            }
         }
     }
 

@@ -18,7 +18,9 @@ final class VPNModel: ObservableObject {
     /// respuesta nueva en lugar de usar la última conocida.
     @Published private(set) var consultasTerminadas = 0
     /// VPN que se cayeron sin que el usuario lo pidiera, con la hora del aviso.
-    @Published var desconexiones: [String: Date] = [:]
+    var desconexiones: [String: Date] { caidas.desconexiones }
+    /// Ausencias, caídas y desconexiones pedidas (dominio puro).
+    @Published private(set) var caidas = SeguimientoCaidas()
     @Published var mensajeAyudante: String?
     @Published var instalandoAyudante = false
     @Published var guardandoConfiguracion = false
@@ -37,7 +39,6 @@ final class VPNModel: ObservableObject {
     private var redDisponible = false
     private let permiteRecuperacion: @MainActor () -> Bool
     private let notificarDesconexion: @MainActor (VPNStatus, Date) -> Void
-    private var caidasNotificadas: [String: Date] = [:]
     /// Los datos los guardó una versión más nueva de Nuvex: no se modifican.
     @Published private(set) var datosMasNuevos = false
     private(set) var actualizaciones: Actualizaciones?
@@ -78,13 +79,12 @@ final class VPNModel: ObservableObject {
     /// Si se pidió otra consulta mientras había una en curso, se ejecuta en
     /// cuanto termine. Es importante al confirmar un túnel recién establecido.
     private var refrescoPendiente = false
-    private var desconexionSolicitada: Set<String> = []
     /// Cambia al despertar o al cambiar la red. Una recuperación solo se programa
     /// con una consulta válida iniciada después del último cambio.
     private var generacionRed = 0
     private var generacionConsultada = 0
     private var generacionRecuperacion: [String: Int] = [:]
-    private(set) var faltas: [String: Int] = [:]
+    var faltas: [String: Int] { caidas.faltas }
     private var conexionPendiente: String?
     private var usosCorreo: [String: UsoCorreoGmail] = [:]
     /// Reconexiones pedidas desde el aviso: si fallan, el aviso lo dice.
@@ -454,41 +454,25 @@ final class VPNModel: ObservableObject {
     /// pruebas y llamadas directas usan la vigente.
     func procesarTransiciones(_ lista: [VPNStatus], generacion: Int? = nil) {
         if let generacion { generacionConsultada = generacion } else { generacionConsultada = generacionRed }
-        let anteriores = Dictionary(uniqueKeysWithValues: vpns.map { ($0.id, $0) })
-        for vpn in lista {
-            if vpn.connected {
-                faltas.removeValue(forKey: vpn.id)
-                caidasNotificadas.removeValue(forKey: vpn.id)
-                recuperando.remove(vpn.id)
-                reconexionesDesdeAviso.remove(vpn.id)
-                desconexiones.removeValue(forKey: vpn.id)
-                VPNNotifications.shared.clear(id: vpn.id)
-                continue
-            }
-            if desconexionSolicitada.remove(vpn.id) != nil {
-                faltas.removeValue(forKey: vpn.id)
-                continue
-            }
-            // Un intento nuevo no hereda una caída parcialmente observada.
-            guard !conexionEnCurso(vpn.id) else { continue }
-            if let caida = desconexiones[vpn.id] {
-                if !programarRecuperacion(vpn) { notificarCaidaSiHaceFalta(vpn, fecha: caida) }
-                continue
-            }
-            if anteriores[vpn.id]?.connected == true || faltas[vpn.id] != nil {
-                faltas[vpn.id, default: 0] += 1
-                if faltas[vpn.id] == 2 {
-                    let fecha = Date()
-                    desconexiones[vpn.id] = fecha
-                    if !programarRecuperacion(vpn) { notificarCaidaSiHaceFalta(vpn, fecha: fecha) }
-                }
+        let porID = Dictionary(uniqueKeysWithValues: lista.map { ($0.id, $0) })
+        let eventos = caidas.observar(lista.map { ($0.id, $0.connected) },
+                                      activosAntes: Set(vpns.filter(\.connected).map(\.id)),
+                                      enCurso: { self.conexionEnCurso($0) })
+        for evento in eventos {
+            switch evento {
+            case .conectada(let id):
+                recuperando.remove(id)
+                reconexionesDesdeAviso.remove(id)
+                VPNNotifications.shared.clear(id: id)
+            case .caida(let id, let fecha):
+                guard let vpn = porID[id] else { continue }
+                if !programarRecuperacion(vpn) { notificarCaidaSiHaceFalta(vpn, fecha: fecha) }
             }
         }
     }
 
     private func notificarCaidaSiHaceFalta(_ vpn: VPNStatus, fecha: Date) {
-        guard caidasNotificadas[vpn.id] != fecha else { return }
-        caidasNotificadas[vpn.id] = fecha
+        guard caidas.marcarAvisada(vpn.id, fecha: fecha) else { return }
         notificarDesconexion(vpn, fecha)
     }
 
@@ -528,7 +512,7 @@ final class VPNModel: ObservableObject {
             && configuracionCargada && errorCargaConfiguracion == nil && !cargandoConfiguracion
             && passwordStatuses[vpn.id] == .saved && credencialVigente(vpn.id)
             && !guardandoConfiguracion && !instalandoAyudante && !conexionEnCurso(vpn.id)
-            && !desconectando.contains(vpn.id) && !desconexionSolicitada.contains(vpn.id)
+            && !desconectando.contains(vpn.id) && !caidas.desconexionSolicitada(vpn.id)
         guard activada, disponible, recuperacion.puedeIntentar(vpn.id),
               !recuperando.contains(vpn.id) else { return false }
         guard let caida = desconexiones[vpn.id] else { return false }
@@ -561,7 +545,7 @@ final class VPNModel: ObservableObject {
             notificarCaidaSiHaceFalta(vpn, fecha: caida)
             return
         }
-        desconexiones.removeValue(forKey: vpn.id)
+        caidas.consumirCaida(vpn.id)
         VPNNotifications.shared.clear(id: vpn.id)
         iniciarConexion(actual, automaticamente: true)
     }
@@ -592,7 +576,7 @@ final class VPNModel: ObservableObject {
               !desconectando.contains(vpn.id), !instalandoAyudante else { return }
         recuperando.remove(vpn.id)
         recuperacion.permitirNuevoIntento(vpn.id)
-        desconexionSolicitada.remove(vpn.id)
+        caidas.retirarSolicitud(vpn.id)
         guard !guardandoConfiguracion else {
             ultimoError = "Espera a que termine de guardarse la configuración antes de conectar."
             return
@@ -608,9 +592,7 @@ final class VPNModel: ObservableObject {
             return
         }
         guard estado(vpn) != .conectando else { return }
-        desconexiones.removeValue(forKey: vpn.id)
-        faltas.removeValue(forKey: vpn.id)
-        caidasNotificadas.removeValue(forKey: vpn.id)
+        caidas.olvidar(vpn.id)
         canceladas.remove(vpn.id)
         cancelacionesSinConfirmar.remove(vpn.id)
         if !vpn.helperReady {
@@ -631,8 +613,7 @@ final class VPNModel: ObservableObject {
     private func iniciarConexion(_ vpn: VPNStatus, automaticamente: Bool = false) {
         guard estado(vpn) != .conectando else { return }
         let inicioIntento = Date()
-        faltas.removeValue(forKey: vpn.id)
-        caidasNotificadas.removeValue(forKey: vpn.id)
+        caidas.nuevoIntento(vpn.id)
         let usoCorreo = prepararUsoCorreo(para: vpn.id) { mensaje in
             Task { await CuentaGoogle.shared.moverCorreoUsado(mensaje) }
         }
@@ -659,68 +640,81 @@ final class VPNModel: ObservableObject {
     func finalizarIntentoConexion(_ vpn: VPNStatus, inicioIntento: Date,
                                   resultado: Result<Void, ErrorVPN>, usoCorreo: UsoCorreoGmail,
                                   automaticamente: Bool = false) {
-        guard self.usosCorreo[vpn.id] === usoCorreo else { usoCorreo.cancelar(); return }
+        let id = vpn.id
+        let final: ResolucionIntento.Final
+        switch resultado {
+        case .success: final = .exito
+        case .failure(let e) where e.fallo == .cancelacionSinConfirmar: final = .cancelacionSinConfirmar
+        case .failure(let e) where e.fallo?.codigo == .cancelada: final = .cancelada
+        case .failure: final = .fallo
+        }
+        func contexto() -> ResolucionIntento.Contexto {
+            .init(usoVigente: usosCorreo[id] === usoCorreo, desconectando: desconectando.contains(id),
+                  intentoVigente: VigenciaIntentoConexion.corresponde(inicioIntento, al: inicioConexion[id]),
+                  sinIntento: inicioConexion[id] == nil, conectadaConfirmada: estados[id] == .conectada,
+                  cancelada: canceladas.contains(id))
+        }
+        guard contexto().usoVigente else { usoCorreo.cancelar(); return }
         // El resultado de este intento resuelve la cancelación pedida, salvo
         // que siga en marcha una detención aparte: esa la resuelve su `stop`.
-        if !self.desconectando.contains(vpn.id) { self.cancelando.remove(vpn.id) }
+        if !desconectando.contains(id) { cancelando.remove(id) }
         if case .failure(let e) = resultado, let consulta = e.detencionConfirmada,
-           self.inicioConexion[vpn.id] == nil
-            || VigenciaIntentoConexion.corresponde(inicioIntento, al: self.inicioConexion[vpn.id]) {
+           ResolucionIntento.aplicaDetencion(contexto()) {
             // Invalida las consultas anteriores a la detención: ninguna puede
             // volver a mostrar conectado un túnel ya detenido.
-            _ = self.aplicarDesconexionConfirmada(vpn.id, consulta: .init(salida: consulta.salida, error: "",
-                                                                          codigo: consulta.codigo))
+            _ = aplicarDesconexionConfirmada(id, consulta: .init(salida: consulta.salida, error: "",
+                                                                 codigo: consulta.codigo))
         }
-        guard VigenciaIntentoConexion.corresponde(inicioIntento, al: self.inicioConexion[vpn.id]) else {
-            // `list` puede haber confirmado antes de volver el proceso.
-            if case .success = resultado, self.estados[vpn.id] == .conectada,
-               !self.canceladas.contains(vpn.id), !self.desconectando.contains(vpn.id) {
-                usoCorreo.confirmarProceso()
-                self.refrescar()
-            } else if case .failure(let e) = resultado, self.inicioConexion[vpn.id] == nil,
-                      !self.desconectando.contains(vpn.id) {
-                usoCorreo.cancelar()
-                // Una cancelación sigue siendo de esta persona aunque otra
-                // consulta haya retirado el intento: su resultado se muestra.
-                if e.fallo == .cancelacionSinConfirmar {
-                    self.registrarCancelacionSinConfirmar(vpn.id)
-                    self.refrescar()
-                } else if e.fallo?.codigo == .cancelada {
-                    self.canceladas.insert(vpn.id)
-                }
-            } else { usoCorreo.cancelar() }
+        switch ResolucionIntento.decidir(final, contexto()) {
+        case .reemplazado:
+            usoCorreo.cancelar()
             return
-        }
-        switch resultado {
-        case .success:
+        case .confirmadoAntes:
+            usoCorreo.confirmarProceso()
+            refrescar()
+            return
+        case .cancelacionSinConfirmarTardia:
+            usoCorreo.cancelar()
+            registrarCancelacionSinConfirmar(id)
+            refrescar()
+            return
+        case .canceladaTardia:
+            usoCorreo.cancelar()
+            canceladas.insert(id)
+            return
+        case .sinEfecto:
+            usoCorreo.cancelar()
+            return
+        case .esperarConfirmacion:
             usoCorreo.confirmarProceso()
             // El ayudante ya vio el túnel activo, pero el estado público
             // se confirma con `list`. Se conserva «conectando» para no
             // abrir un hueco falso de «desconectada» entre ambas cosas.
-            self.reconexionesDesdeAviso.remove(vpn.id)
-            self.agotarConfirmacionSiNoAparece(vpn, intento: inicioIntento)
-        case .failure(let e) where e.fallo == .cancelacionSinConfirmar:
+            reconexionesDesdeAviso.remove(id)
+            agotarConfirmacionSiNoAparece(vpn, intento: inicioIntento)
+        case .cancelacionSinConfirmar:
             usoCorreo.cancelar()
-            self.inicioConexion.removeValue(forKey: vpn.id)
-            self.reconexionesDesdeAviso.remove(vpn.id)
-            self.registrarCancelacionSinConfirmar(vpn.id)
-        case .failure(let e) where e.fallo?.codigo == .cancelada:
+            inicioConexion.removeValue(forKey: id)
+            reconexionesDesdeAviso.remove(id)
+            registrarCancelacionSinConfirmar(id)
+        case .cancelada:
             usoCorreo.cancelar()
-            self.inicioConexion.removeValue(forKey: vpn.id)
-            self.estados.removeValue(forKey: vpn.id)
-            self.reconexionesDesdeAviso.remove(vpn.id)
-            self.canceladas.insert(vpn.id)
-        case .failure(let e):
+            inicioConexion.removeValue(forKey: id)
+            estados.removeValue(forKey: id)
+            reconexionesDesdeAviso.remove(id)
+            canceladas.insert(id)
+        case .error:
+            guard case .failure(let e) = resultado else { return }
             usoCorreo.cancelar()
-            self.inicioConexion.removeValue(forKey: vpn.id)
-            self.estados[vpn.id] = .error(e.falloParaFila)
+            inicioConexion.removeValue(forKey: id)
+            estados[id] = .error(e.falloParaFila)
             let avisarAutomaticamente = automaticamente &&
                 (EntornoNuvex.defaults.object(forKey: "avisarDesconexion") as? Bool ?? true)
-            if self.reconexionesDesdeAviso.remove(vpn.id) != nil || avisarAutomaticamente {
-                VPNNotifications.shared.reconexionFallida(id: vpn.id, name: vpn.name, fallo: e.falloParaFila)
+            if reconexionesDesdeAviso.remove(id) != nil || avisarAutomaticamente {
+                VPNNotifications.shared.reconexionFallida(id: id, name: vpn.name, fallo: e.falloParaFila)
             }
         }
-        self.refrescar()
+        refrescar()
     }
 
     /// Un `list` normal confirma el túnel en milisegundos. Si el motor deja de
@@ -748,9 +742,7 @@ final class VPNModel: ObservableObject {
         if recuperando.remove(id) != nil {
             // La desconexión explícita debe impedir que otro cambio de red
             // vuelva a programar la recuperación de esta misma caída.
-            desconexiones.removeValue(forKey: id)
-            faltas.removeValue(forKey: id)
-            caidasNotificadas.removeValue(forKey: id)
+            caidas.olvidar(id)
             canceladas.insert(id)
             VPNNotifications.shared.clear(id: id)
             return
@@ -932,18 +924,17 @@ final class VPNModel: ObservableObject {
     }
 
     func desconectar(_ vpn: VPNStatus) {
-        guard !desconexionSolicitada.contains(vpn.id), desconectando.insert(vpn.id).inserted else { return }
+        guard !caidas.desconexionSolicitada(vpn.id), desconectando.insert(vpn.id).inserted else { return }
         usosCorreo[vpn.id]?.cancelar()
         recuperando.remove(vpn.id)
-        desconexionSolicitada.insert(vpn.id)
-        desconexiones.removeValue(forKey: vpn.id)
+        caidas.solicitarDesconexion(vpn.id)
         Task.detached(priority: .userInitiated) {
             let resultado = try? Self.ejecutar(args: ["stop", vpn.id])
             let consulta = try? Self.ejecutar(args: ["list"])
             await MainActor.run {
                 self.desconectando.remove(vpn.id)
                 if !self.aplicarDesconexionConfirmada(vpn.id, consulta: consulta) {
-                    self.desconexionSolicitada.remove(vpn.id)
+                    self.caidas.retirarSolicitud(vpn.id)
                     let detail = resultado?.error.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     self.ultimoError = detail.isEmpty ? "No se pudo confirmar la desconexión. Vuelve a intentarlo." : detail
                 }
@@ -962,10 +953,8 @@ final class VPNModel: ObservableObject {
               let estado = lista.first(where: { $0.id == id }) else { return false }
         revisionEstado += 1
         if let indice = vpns.firstIndex(where: { $0.id == id }) { vpns[indice] = estado }
-        desconexionSolicitada.remove(id)
+        caidas.confirmarDesconexion(id)
         recuperando.remove(id)
-        desconexiones.removeValue(forKey: id)
-        faltas.removeValue(forKey: id)
         inicioConexion.removeValue(forKey: id)
         cancelacionesSinConfirmar.remove(id)
         estados[id] = .desconectada
@@ -975,9 +964,7 @@ final class VPNModel: ObservableObject {
     /// Descarta el aviso de caída o el error de una fila.
     func descartarAviso(_ id: String) {
         recuperando.remove(id)
-        desconexiones.removeValue(forKey: id)
-        faltas.removeValue(forKey: id)
-        caidasNotificadas.removeValue(forKey: id)
+        caidas.olvidar(id)
         if case .error = estados[id] { estados.removeValue(forKey: id) }
     }
 
@@ -1073,6 +1060,7 @@ final class VPNModel: ObservableObject {
         cancelando.insert(id)
         if conDetencion { desconectando.insert(id) }
     }
+    func simularCaida(_ id: String, fecha: Date = Date()) { caidas.simularCaida(id, fecha: fecha) }
     func marcarDesconectandoDeMuestra(_ id: String, _ activo: Bool) {
         if activo { desconectando.insert(id) } else { desconectando.remove(id) }
     }
@@ -1195,258 +1183,78 @@ final class VPNModel: ObservableObject {
             vinculosEnCurso[profile.id] = .desconocida
         }
         let preRegistro = vinculosEnCurso
+        let coordinador = CoordinadorGuardado(
+            profiles: profiles, passwords: passwords, ajustes: ajustes, politica: politica, migrations: migrations,
+            plan: plan, vinculosPrevios: vinculosPrevios, pendientesRegistro: pendientesRegistro,
+            preRegistro: preRegistro, previousProfiles: previousProfiles, json: json, jsonAnterior: jsonAnterior,
+            shouldInstall: shouldInstall, canInstallNow: canInstallNow)
         Task.detached(priority: .userInitiated) {
-            var stagedMigrations: [VPNProfile] = []
-            var configurationSaved = false
-            var pasoAjustes: ResumenGuardado.Paso = .noAplica
-            do {
-                if preRegistro != vinculosPrevios {
-                    do { try RegistroVinculos.escribir(preRegistro, en: Self.archivoVinculos) }
-                    catch {
-                        throw ErrorVPN(mensaje: "No se pudo preparar el registro de contraseñas de Nuvex. Revisa el acceso a la carpeta de datos de Nuvex y vuelve a intentarlo.")
-                    }
-                }
-                for migration in migrations {
-                    guard Self.passwordStatus(id: migration.old.id, username: migration.new.username) == .missing else {
-                        throw ErrorVPN(mensaje: "Ya existe una contraseña para el usuario corregido de \(migration.new.name). Escribe la contraseña en Ajustes para elegir cuál conservar.")
-                    }
-                    let password = try await Self.leerDelLlavero(id: migration.old.id,
-                        name: migration.old.name,
-                        reason: "Migrar la contraseña guardada de \(migration.old.name) al usuario corregido")
-                    try Self.guardarEnLlavero(password, profile: migration.new)
-                    stagedMigrations.append(migration.new)
-                    guard Self.passwordStatus(id: migration.new.id, username: migration.new.username) == .saved else {
-                        throw ErrorVPN(mensaje: "No se pudo verificar la contraseña migrada de \(migration.new.name).")
-                    }
-                }
-                if ajustes.esRestauracion {
-                    try await PersistenciaRestauracion.aplicar(
-                        perfiles: { try Self.escribirPerfiles(json) },
-                        ajustes: {
-                            _ = try await ajustes.aplicar(en: Preferencias.shared, ids: Set(profiles.map(\.id)))
-                        },
-                        revertir: { try Self.escribirPerfiles(jsonAnterior) })
-                    pasoAjustes = .hecho
-                } else {
-                    try Self.escribirPerfiles(json)
-                }
-                configurationSaved = true
-                var keychainErrors: [String] = []
-                var savedPasswordIDs = Set(migrations.map { $0.new.id })
-                for profile in profiles {
-                    if let password = passwords[profile.id], !password.isEmpty {
-                        do {
-                            try Self.guardarEnLlavero(password, profile: profile)
-                            savedPasswordIDs.insert(profile.id)
-                        }
-                        catch { keychainErrors.append("No se guardó la contraseña de \(profile.name).") }
-                    }
-                }
-                // Un cambio de destino cuya contraseña nueva no se pudo escribir
-                // no se aplica: se recupera la conexión anterior con su acceso.
-                let destinoSinContrasena = plan.identidadCambiada.filter {
-                    !passwords[$0, default: ""].isEmpty && !savedPasswordIDs.contains($0)
-                }
-                if politica == .exigirNueva, !ajustes.esRestauracion, !destinoSinContrasena.isEmpty {
-                    var revertido = true
-                    do { try Self.escribirPerfiles(jsonAnterior) } catch { revertido = false }
-                    if revertido {
-                        // Una contraseña nueva escrita para un destino que no se
-                        // aplicó no debe quedar asociada al perfil anterior: su
-                        // vínculo queda desconocido aunque no se pueda borrar.
-                        // Con el mismo usuario reemplazó a la anterior, así que
-                        // esa contraseña hay que volver a escribirla.
-                        var vinculosRevertidos = vinculosPrevios
-                        var reescribir: [String] = []
-                        for id in savedPasswordIDs {
-                            guard let previo = previousProfiles.first(where: { $0.id == id }) else { continue }
-                            if plan.identidadCambiada.contains(id) {
-                                vinculosRevertidos[id] = .desconocida
-                                if let nuevo = profiles.first(where: { $0.id == id }) {
-                                    try? Self.eliminarDelLlavero(profile: nuevo)
-                                    if nuevo.username == previo.username { reescribir.append(previo.name) }
-                                }
-                            } else {
-                                vinculosRevertidos[id] = IdentidadCredencial(previo)
-                            }
-                        }
-                        do { try RegistroVinculos.escribir(vinculosRevertidos, en: Self.archivoVinculos) }
-                        catch { Log.escribir("credenciales estado=vinculos_no_guardados") }
-                        let nombres = profiles.filter { destinoSinContrasena.contains($0.id) }.map(\.name)
-                        let detalle = "No se aplicó el cambio de \(nombres.joined(separator: ", ")): no se pudo guardar la contraseña nueva en el Llavero. Se conserva la conexión anterior."
-                            + (reescribir.isEmpty ? "" : " Vuelve a escribir la contraseña de \(reescribir.joined(separator: ", ")).")
-                        let estadosPrevios = Dictionary(uniqueKeysWithValues: previousProfiles.map {
-                            ($0.id, Self.passwordStatus(id: $0.id, username: $0.username))
-                        })
-                        await MainActor.run {
-                            self.guardandoConfiguracion = false
-                            self.mensajeConfiguracion = nil
-                            self.passwordStatuses = estadosPrevios
-                            self.vinculos = vinculosRevertidos
-                            let resumen = ResumenGuardado(conexiones: .fallo(detalle))
-                            self.resumenGuardado = resumen
-                            self.ultimoError = detalle
-                            self.refrescar()
-                            alFinalizar?(ResultadoGuardado(id: operacion, resumen: resumen, idsConfirmados: []))
-                        }
-                        return
-                    }
-                    keychainErrors.append("No se pudo recuperar la conexión anterior; Nuvex no usará la contraseña guardada con el destino nuevo.")
-                }
-                var vinculosNuevos = vinculosPrevios
-                for previo in plan.retirar {
-                    do { try Self.eliminarDelLlavero(profile: previo) }
-                    catch {
-                        keychainErrors.append("No se pudo retirar la contraseña anterior de \(previo.name). Nuvex no la usará con el servidor nuevo.")
-                    }
-                }
-                // Mientras no haya contraseña nueva, el vínculo sigue en el destino
-                // anterior: si la entrada no se pudo retirar, no se usará.
-                for id in plan.identidadCambiada where !savedPasswordIDs.contains(id) {
-                    if vinculosNuevos[id] == nil, let previo = previousProfiles.first(where: { $0.id == id }) {
-                        vinculosNuevos[id] = IdentidadCredencial(previo)
-                    }
-                }
-                if !ajustes.esRestauracion {
-                    do { pasoAjustes = try await ajustes.aplicar(en: Preferencias.shared, ids: Set(profiles.map(\.id))) }
-                    catch { pasoAjustes = .fallo(error.localizedDescription) }
-                }
-                if keychainErrors.isEmpty {
-                    for migration in migrations {
-                        do { try Self.eliminarDelLlavero(profile: migration.old) }
-                        catch { keychainErrors.append("No se pudo retirar la entrada antigua del Llavero de \(migration.new.name).") }
-                    }
-                    for previous in previousProfiles where !profiles.contains(where: {
-                        $0.id == previous.id && $0.username == previous.username
-                    }) && !migrations.contains(where: { $0.old.id == previous.id }) {
-                        do { try Self.eliminarDelLlavero(profile: previous) }
-                        catch { keychainErrors.append(error.localizedDescription) }
-                    }
-                }
-                for profile in profiles {
-                    do { try Self.actualizarEtiquetaDelLlavero(profile: profile) }
-                    catch {
-                        // La etiqueta es metadato descriptivo: su fallo no debe
-                        // invalidar una contraseña que sigue siendo utilizable.
-                        Log.escribir("no se actualizó la etiqueta del Llavero de \(profile.id): \(error.localizedDescription)")
-                    }
-                }
-                let statuses = Dictionary(uniqueKeysWithValues: profiles.map {
-                    ($0.id, Self.passwordStatus(id: $0.id, username: $0.username))
-                })
-                for profile in profiles where savedPasswordIDs.contains(profile.id) {
-                    if statuses[profile.id] != .saved {
-                        // Se escribió una contraseña nueva que no se pudo
-                        // confirmar: nunca se restaura el destino anterior.
-                        keychainErrors.append("No se pudo confirmar la contraseña de \(profile.name) en el Llavero.")
-                        vinculosNuevos[profile.id] = .desconocida
-                    } else {
-                        vinculosNuevos[profile.id] = IdentidadCredencial(profile)
-                    }
-                }
-                vinculosNuevos = RegistroVinculos.completar(vinculosNuevos, perfiles: profiles, estados: statuses)
-                let anteriores = RegistroVinculos.completarPendientes(vinculosNuevos, pendientes: pendientesRegistro,
-                                                                      perfiles: profiles, estados: statuses)
-                vinculosNuevos = anteriores.vinculos
-                var porRegistrar: [String: IdentidadCredencial] = [:]
-                do { try RegistroVinculos.escribir(vinculosNuevos, en: Self.archivoVinculos) }
-                catch {
-                    // En disco queda el pre-registro: las contraseñas nuevas
-                    // figuran como desconocidas. La memoria aplica lo mismo y
-                    // conserva qué destino tenían para registrarlo después.
-                    Log.escribir("credenciales estado=vinculos_no_guardados")
-                    for (id, identidad) in vinculosNuevos where identidad != .desconocida
-                        && (preRegistro[id] == .desconocida || anteriores.vigentes[id] != nil) {
-                        porRegistrar[id] = identidad
-                    }
-                    vinculosNuevos = preRegistro
-                    for id in porRegistrar.keys { vinculosNuevos[id] = .desconocida }
-                }
-                let pendientes = profiles.filter { plan.pendientes.contains($0.id) && !savedPasswordIDs.contains($0.id) }
-                let sinRegistrar = profiles.filter { porRegistrar[$0.id] != nil }.map(\.name)
-                let pasoContrasenas: ResumenGuardado.Paso = !keychainErrors.isEmpty
-                    ? .fallo(keychainErrors.joined(separator: " ") + " Vuelve a pulsar Guardar para reintentarlo.")
-                    : !sinRegistrar.isEmpty
-                        ? .pendiente("La contraseña de \(sinRegistrar.joined(separator: ", ")) está en el Llavero, pero Nuvex no pudo anotar a qué servidor pertenece y no la usará hasta conseguirlo. Lo reintentará al abrir Ajustes o al guardar; si cierras Nuvex antes, vuelve a escribirla.")
-                    : !pendientes.isEmpty
-                        ? .pendiente("Añade la contraseña de \(pendientes.map(\.name).joined(separator: ", ")): cambió su servidor o usuario y Nuvex no reutiliza la anterior.")
-                    : savedPasswordIDs.isEmpty ? .noAplica : .hecho
-                let prepararAhora = canInstallNow && keychainErrors.isEmpty
-                let pasoAyudante: ResumenGuardado.Paso = !shouldInstall ? .noAplica
-                    : prepararAhora ? .enCurso
-                    : .pendiente(keychainErrors.isEmpty
-                        ? "Hay una VPN conectada; Nuvex lo preparará la próxima vez que conectes."
-                        : "Primero vuelve a guardar la contraseña; después se preparará la conexión.")
-                let resumen = ResumenGuardado(conexiones: .hecho, contrasenas: pasoContrasenas,
-                    ayudante: pasoAyudante, ajustes: pasoAjustes)
-                await MainActor.run {
-                    self.guardandoConfiguracion = false
-                    self.resumenGuardado = resumen
-                    let keychainError = keychainErrors.isEmpty ? nil :
-                        "Se guardaron las conexiones, pero hubo errores en el Llavero: \(keychainErrors.joined(separator: " "))"
-                    self.ultimoError = keychainError
-                    self.mensajeConfiguracion = keychainErrors.isEmpty ?
-                        (shouldInstall ? (canInstallNow ? "Cambios guardados. Aplicando…" :
-                            "Cambios guardados. Nuvex preparará el ayudante al volver a conectar.") :
-                            "Cambios guardados.") : nil
-                    self.mensajeAyudante = nil
-                    for previo in previousProfiles where !ajustes.esRestauracion && !profiles.contains(where: { $0.id == previo.id }) {
-                        Preferencias.shared.olvidarConexion(previo.id)
-                    }
-                    self.profiles = profiles
-                    self.passwordStatuses = statuses
-                    self.vinculos = vinculosNuevos
-                    self.vinculosPorRegistrar = porRegistrar
-                    for id in savedPasswordIDs { self.estados.removeValue(forKey: id) }
-                    for id in EstadoUI.erroresResueltos(self.estados, antes: previousProfiles, despues: profiles) {
-                        self.estados.removeValue(forKey: id)
-                    }
-                    self.refrescar()
-                    if shouldInstall && prepararAhora {
-                        self.instalarAyudante(desdeGuardado: true, errorPrevio: keychainError, alTerminar: { paso in
-                            var final = resumen
-                            final.ayudante = paso
-                            alFinalizar?(ResultadoGuardado(id: operacion, resumen: final, idsConfirmados: Set(profiles.map(\.id))))
-                        })
-                    } else {
-                        alFinalizar?(ResultadoGuardado(id: operacion, resumen: resumen, idsConfirmados: Set(profiles.map(\.id))))
-                    }
-                }
-            } catch {
-                var rollbackFailed = false
-                let recuperacionFallida = error is PersistenciaRestauracion.RecuperacionFallida
-                // Las contraseñas se escriben después de guardar las conexiones:
-                // si no se llegó ahí, los vínculos anteriores siguen siendo ciertos.
-                if !configurationSaved, preRegistro != vinculosPrevios {
-                    do { try RegistroVinculos.escribir(vinculosPrevios, en: Self.archivoVinculos) }
-                    catch { Log.escribir("credenciales estado=vinculos_no_restaurados") }
-                }
-                if !configurationSaved && !recuperacionFallida {
-                    for profile in stagedMigrations.reversed() {
-                        do { try Self.eliminarDelLlavero(profile: profile) }
-                        catch { rollbackFailed = true }
-                    }
-                }
-                let failure = error.localizedDescription + (rollbackFailed ?
-                    " También quedó una entrada nueva en el Llavero; revisa la contraseña de esta conexión antes de reintentar." : "")
-                await MainActor.run {
-                    self.guardandoConfiguracion = false
-                    self.mensajeConfiguracion = nil
-                    let resumen = ResumenGuardado(conexiones: recuperacionFallida ? .pendiente(failure) : .fallo(failure))
-                    self.resumenGuardado = resumen
-                    self.ultimoError = recuperacionFallida ? failure : "No se guardaron los cambios: \(failure)"
-                    if recuperacionFallida { self.cargarConfiguracion() }
-                    alFinalizar?(ResultadoGuardado(id: operacion, resumen: resumen, idsConfirmados: []))
-                }
+            let salida = await coordinador.ejecutar()
+            await MainActor.run {
+                self.aplicarGuardado(salida, operacion: operacion, profiles: profiles, previousProfiles: previousProfiles,
+                                     ajustes: ajustes, shouldInstall: shouldInstall, canInstallNow: canInstallNow,
+                                     alFinalizar: alFinalizar)
             }
         }
     }
 
-    nonisolated private static func escribirPerfiles(_ json: String) throws {
-        let resultado = try ejecutar(args: ["config", "set-all", json])
-        guard resultado.codigo == 0 else {
-            let detalle = resultado.error.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw ErrorVPN(mensaje: detalle.isEmpty ? "No se guardaron las conexiones (código \(resultado.codigo))." : detalle)
+    /// Aplica en el hilo principal el resultado del coordinador de guardado.
+    private func aplicarGuardado(_ salida: CoordinadorGuardado.Salida, operacion: UUID, profiles: [VPNProfile],
+                                 previousProfiles: [VPNProfile], ajustes: AjustesDelGuardado,
+                                 shouldInstall: Bool, canInstallNow: Bool,
+                                 alFinalizar: (@MainActor @Sendable (ResultadoGuardado) -> Void)?) {
+        guardandoConfiguracion = false
+        switch salida {
+        case .revertido(let estadosPrevios, let vinculosRevertidos, let detalle):
+            mensajeConfiguracion = nil
+            passwordStatuses = estadosPrevios
+            vinculos = vinculosRevertidos
+            let resumen = ResumenGuardado(conexiones: .fallo(detalle))
+            resumenGuardado = resumen
+            ultimoError = detalle
+            refrescar()
+            alFinalizar?(ResultadoGuardado(id: operacion, resumen: resumen, idsConfirmados: []))
+        case .fallido(let failure, let recuperacionFallida):
+            mensajeConfiguracion = nil
+            let resumen = ResumenGuardado(conexiones: recuperacionFallida ? .pendiente(failure) : .fallo(failure))
+            resumenGuardado = resumen
+            ultimoError = recuperacionFallida ? failure : "No se guardaron los cambios: \(failure)"
+            if recuperacionFallida { cargarConfiguracion() }
+            alFinalizar?(ResultadoGuardado(id: operacion, resumen: resumen, idsConfirmados: []))
+        case .guardado(let g):
+            let keychainErrors = g.erroresLlavero
+            let resumen = g.resumen
+            resumenGuardado = resumen
+            let keychainError = keychainErrors.isEmpty ? nil :
+                "Se guardaron las conexiones, pero hubo errores en el Llavero: \(keychainErrors.joined(separator: " "))"
+            ultimoError = keychainError
+            mensajeConfiguracion = keychainErrors.isEmpty ?
+                (shouldInstall ? (canInstallNow ? "Cambios guardados. Aplicando…" :
+                    "Cambios guardados. Nuvex preparará el ayudante al volver a conectar.") :
+                    "Cambios guardados.") : nil
+            mensajeAyudante = nil
+            for previo in previousProfiles where !ajustes.esRestauracion && !profiles.contains(where: { $0.id == previo.id }) {
+                Preferencias.shared.olvidarConexion(previo.id)
+            }
+            self.profiles = profiles
+            passwordStatuses = g.estados
+            vinculos = g.vinculos
+            vinculosPorRegistrar = g.porRegistrar
+            for id in g.contrasenasGuardadas { estados.removeValue(forKey: id) }
+            for id in EstadoUI.erroresResueltos(estados, antes: previousProfiles, despues: profiles) {
+                estados.removeValue(forKey: id)
+            }
+            refrescar()
+            if shouldInstall && g.prepararAhora {
+                instalarAyudante(desdeGuardado: true, errorPrevio: keychainError, alTerminar: { paso in
+                    var final = resumen
+                    final.ayudante = paso
+                    alFinalizar?(ResultadoGuardado(id: operacion, resumen: final, idsConfirmados: Set(profiles.map(\.id))))
+                })
+            } else {
+                alFinalizar?(ResultadoGuardado(id: operacion, resumen: resumen, idsConfirmados: Set(profiles.map(\.id))))
+            }
         }
     }
+
 }

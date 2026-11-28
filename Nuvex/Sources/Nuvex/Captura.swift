@@ -477,7 +477,7 @@ extension VPNModel {
         passwordStatuses = ["oficina": .saved, "prepa": .saved, "norte": .saved, "lab": .saved, "sur": .missing]
         estados = ["norte": .error(Fallo.interpretar("Could not authenticate to gateway")), "prepa": .conectando]
         inicioConexion = ["prepa": Date().addingTimeInterval(-14)]
-        desconexiones = ["lab": Calendar.current.date(bySettingHour: 10, minute: 31, second: 0, of: Date()) ?? Date()]
+        simularCaida("lab", fecha: Calendar.current.date(bySettingHour: 10, minute: 31, second: 0, of: Date()) ?? Date())
     }
 }
 #endif

@@ -50,12 +50,6 @@ final class BorradoresAjustes: ObservableObject {
         }
     }
 
-    func nuevaConexion() {
-        let perfil = VPNProfile.nuevo()
-        drafts.append(perfil)
-        seleccion = .conexion(perfil.id)
-    }
-
     func descartar(_ id: String) {
         drafts.removeAll { $0.id == id }
         Preferencias.shared.olvidarConexion(id)
@@ -171,21 +165,6 @@ struct ConfigurationView: View {
 
     private var barraLateral: some View {
         List(selection: $borradores.seleccion) {
-            Label { Text("General") } icon: { IconoCuadrado(simbolo: "gearshape.fill", color: Paleta.neutro) }
-                .foregroundStyle(colorTextoLateral(.general))
-                .tag(PaginaAjustes.general)
-            FilaActualizacionLateral(actualizaciones: modelo.actualizaciones,
-                                     seleccionada: borradores.seleccion == .actualizacion)
-                .tag(PaginaAjustes.actualizacion)
-            Label { Text("Ayudante de red") } icon: { IconoCuadrado(simbolo: "shield.lefthalf.filled", color: Paleta.iconoAyudante) }
-                .foregroundStyle(colorTextoLateral(.ayudante))
-                .tag(PaginaAjustes.ayudante)
-            Label { Text("Automatización") } icon: { IconoCuadrado(simbolo: "terminal.fill", color: Paleta.grafito) }
-                .foregroundStyle(colorTextoLateral(.automatizacion))
-                .tag(PaginaAjustes.automatizacion)
-            Label { Text("Cuenta de Google") } icon: { IconoCuadrado(simbolo: "envelope.fill", color: Paleta.iconoCorreo) }
-                .foregroundStyle(colorTextoLateral(.cuentaGoogle))
-                .tag(PaginaAjustes.cuentaGoogle)
             Section("Conexiones") {
                 ForEach(borradores.drafts) { perfil in
                     filaLateral(perfil)
@@ -193,11 +172,29 @@ struct ConfigurationView: View {
                         .contextMenu { menuContextual(perfil) }
                 }
             }
+            Section("Nuvex") {
+                Label { Text("General") } icon: { IconoCuadrado(simbolo: "gearshape.fill", color: Paleta.neutro) }
+                    .foregroundStyle(colorTextoLateral(.general))
+                    .tag(PaginaAjustes.general)
+                FilaActualizacionLateral(actualizaciones: modelo.actualizaciones,
+                                         seleccionada: borradores.seleccion == .actualizacion)
+                    .tag(PaginaAjustes.actualizacion)
+                Label { Text("Ayudante de red") } icon: { IconoCuadrado(simbolo: "shield.lefthalf.filled", color: Paleta.iconoAyudante) }
+                    .foregroundStyle(colorTextoLateral(.ayudante))
+                    .tag(PaginaAjustes.ayudante)
+                Label { Text("Automatización") } icon: { IconoCuadrado(simbolo: "terminal.fill", color: Paleta.grafito) }
+                    .foregroundStyle(colorTextoLateral(.automatizacion))
+                    .tag(PaginaAjustes.automatizacion)
+                Label { Text("Cuenta de Google") } icon: { IconoCuadrado(simbolo: "envelope.fill", color: Paleta.iconoCorreo) }
+                    .foregroundStyle(colorTextoLateral(.cuentaGoogle))
+                    .tag(PaginaAjustes.cuentaGoogle)
+            }
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack(spacing: Espacio.xxs) {
-                Button { borradores.nuevaConexion() } label: {
+                // Misma alta que el primer uso, el panel y ⌘N: guarda y conecta.
+                Button { Bienvenida.mostrar(modelo: modelo, nueva: true) } label: {
                     Image(systemName: "plus").frame(width: 24, height: 22).contentShape(Rectangle())
                 }
                 .help("Añadir conexión")
@@ -365,7 +362,7 @@ private struct AjustesGenerales: View {
                                 .foregroundStyle(Paleta.textoSecundario)
                         }
                         Spacer()
-                        Button("Añadir conexión") { borradores.nuevaConexion() }
+                        Button("Añadir conexión…") { Bienvenida.mostrar(modelo: modelo, nueva: true) }
                             .estiloBoton(.principal)
                     }
                     .padding(.vertical, Espacio.xs)
@@ -417,7 +414,7 @@ private struct AjustesGenerales: View {
             } header: {
                 Text("Recuperación")
             } footer: {
-                Text("Nuvex hará un solo intento cuando haya red, usando los permisos existentes. Puede pedir el código de verificación. Si falla o falta un permiso, podrás volver a conectar manualmente.")
+                Text("Un solo intento cuando vuelva la red. Si falla, conecta desde la barra de menús.")
                     .foregroundStyle(Paleta.textoSecundario)
             }
             SeccionCopias(modelo: modelo)
@@ -649,7 +646,10 @@ private struct SeccionCopias: View {
 private struct AjustesAyudante: View {
     @ObservedObject var modelo: VPNModel
 
+    private var noResponde: Bool { modelo.motivoSinComprobar == .ayudanteNoResponde }
+
     private var titulo: String {
+        if noResponde { return "El ayudante no responde" }
         switch modelo.ayudanteListo {
         case true?: return "Ayudante instalado"
         case false?: return modelo.profiles.isEmpty ? "Sin instalar" : "El ayudante necesita actualizarse"
@@ -658,6 +658,7 @@ private struct AjustesAyudante: View {
     }
 
     private var subtitulo: String {
+        if noResponde { return "macOS no permitió consultarlo. Prepáralo de nuevo; se pedirá autorización." }
         switch modelo.ayudanteListo {
         case true?:
             let n = modelo.profiles.count
@@ -677,13 +678,13 @@ private struct AjustesAyudante: View {
                     VStack(alignment: .leading, spacing: Espacio.xxs) {
                         Text(titulo).font(Tipo.titulo)
                         HStack(spacing: Espacio.s) {
-                            Indicador(color: modelo.ayudanteListo == true ? Paleta.exito : Paleta.aviso)
+                            Indicador(color: modelo.ayudanteListo == true && !noResponde ? Paleta.exito : Paleta.aviso)
                             Text(subtitulo).foregroundStyle(Paleta.textoSecundario)
                         }
                     }
                     Spacer()
-                    Button(modelo.ayudanteListo == true ? "Reinstalar…" : "Instalar…") { modelo.instalarAyudante() }
-                        .estiloBoton(modelo.ayudanteListo == true ? .secundario : .principal)
+                    Button(noResponde ? "Preparar…" : modelo.ayudanteListo == true ? "Reinstalar…" : "Instalar…") { modelo.instalarAyudante() }
+                        .estiloBoton(modelo.ayudanteListo == true && !noResponde ? .secundario : .principal)
                         .disabled(modelo.instalandoAyudante || modelo.guardandoConfiguracion || modelo.profiles.isEmpty)
                 }
                 .padding(.vertical, Espacio.xs)
@@ -748,12 +749,21 @@ private struct DetalleConexion: View {
     private var soloEspacios: Bool {
         guard let guardado, usuarioCambiado else { return false }
         return guardado.username.trimmingCharacters(in: .whitespacesAndNewlines) == perfil.username
+            && IdentidadCredencial.servidorCanonico(guardado.server) == IdentidadCredencial.servidorCanonico(perfil.server)
     }
-    private var necesitaContrasena: Bool { usuarioCambiado && !soloEspacios }
+    /// La contraseña guardada no sirve para el servidor o el usuario del
+    /// formulario (incluida una guardada para otro destino): hay que escribirla.
+    private var motivoContrasenaNueva: String? {
+        guard !esNueva, !soloEspacios else { return nil }
+        return VinculoCredencial.motivoContrasenaNueva(
+            anterior: guardado, nuevo: perfil, vinculo: modelo.vinculos[id],
+            contrasenaGuardada: modelo.passwordStatuses[id] != .missing)
+    }
+    private var necesitaContrasena: Bool { motivoContrasenaNueva != nil }
 
     private var motivo: String? {
         if let motivo = Validacion.motivo(esNueva ? perfil.conNombreSugerido : perfil) { return motivo }
-        if necesitaContrasena && password.wrappedValue.isEmpty { return "Escribe la contraseña del nuevo usuario." }
+        if password.wrappedValue.isEmpty, let motivoContrasenaNueva { return motivoContrasenaNueva }
         return bloqueoPorConexion
     }
 
@@ -819,44 +829,51 @@ private struct DetalleConexion: View {
 
     private var estadoActual: (Color, String) {
         if esNueva { return (Paleta.aviso, "Sin guardar") }
-        if modelo.errorConsulta != nil { return (Paleta.aviso, "Estado sin comprobar") }
-        if modelo.desconectando.contains(id) { return (Paleta.acento, "Desconectando…") }
-        if modelo.recuperando.contains(id) { return (Paleta.acento, "Reconectando en unos segundos…") }
-        if !perfil.enabled { return (.secondary, "Oculta en la barra de menús") }
-        guard let vpn else { return (.secondary, "Desconectada") }
-        switch modelo.estado(vpn) {
-        case .conectada:
-            return (Paleta.exito, vpn.inicio.map { "Conectada · \(Formato.duracion(desde: $0))" } ?? "Conectada")
-        case .conectando: return (Paleta.acento, "Conectando…")
-        case .error(let fallo): return (Paleta.error, fallo.titulo)
-        case .desconectada:
-            if let fecha = modelo.desconexiones[id] {
-                return (Paleta.aviso, "Se desconectó a las \(fecha.formatted(date: .omitted, time: .shortened))")
-            }
-            if modelo.passwordStatuses[id] == .missing { return (Paleta.aviso, "Falta la contraseña") }
-            return (.secondary, "Desconectada")
+        guard let vpn else {
+            if !perfil.enabled { return (.secondary, "Oculta en la barra de menús") }
+            return modelo.errorConsulta != nil ? (Paleta.aviso, "Estado sin comprobar") : (.secondary, "Desconectada")
         }
+        let efectivo = modelo.estadoEfectivo(vpn)
+        if !perfil.enabled, case .desconectada = efectivo { return (.secondary, "Oculta en la barra de menús") }
+        let color: Color
+        switch efectivo {
+        case .conectada: color = Paleta.exito
+        case .conectando, .esperandoCodigo, .recuperando, .desconectando: color = Paleta.acento
+        case .error: color = Paleta.error
+        case .sinComprobar, .caida, .faltaContrasena, .faltaConfigurar, .credencialDeOtroDestino: color = Paleta.aviso
+        case .desconectada: color = .secondary
+        }
+        return (color, efectivo.descripcion())
     }
 
+    /// Misma acción que la fila del panel; en Ajustes, Conectar exige guardar
+    /// antes los cambios y lo que se corrige en este formulario no lleva botón.
     @ViewBuilder
     private var botonConexion: some View {
-        if modelo.errorConsulta != nil {
-            Button("Comprobar estado") { modelo.refrescar() }.estiloBoton(.secundario)
-        } else if modelo.recuperando.contains(id) {
-            Button("Cancelar reconexión") { modelo.cancelarConexion(id) }.estiloBoton(.secundario)
-        } else if let vpn, !esNueva, perfil.enabled || vpn.connected {
-            switch modelo.estado(vpn) {
-            case .conectada:
-                Button(modelo.desconectando.contains(id) ? "Desconectando…" : "Desconectar") { modelo.desconectar(vpn) }
+        if let vpn, !esNueva, perfil.enabled || vpn.connected || modelo.conexionEnCurso(id) {
+            let efectivo = modelo.estadoEfectivo(vpn)
+            switch efectivo.accion {
+            case .desconectar:
+                Button("Desconectar") { modelo.desconectar(vpn) }.estiloBoton(.secundario)
+            case .ninguna:
+                Button("Desconectando…") {}.estiloBoton(.secundario).disabled(true)
+            case .cancelar:
+                Button(efectivo == .recuperando ? "Cancelar reconexión" : "Cancelar") { modelo.cancelarConexion(id) }
                     .estiloBoton(.secundario)
-                    .disabled(modelo.desconectando.contains(id))
-            case .conectando:
-                Button("Cancelar") { modelo.cancelarConexion(id) }
-                    .estiloBoton(.secundario)
-            default:
-                Button("Conectar") { modelo.conectar(vpn) }
+            case .introducirCodigo:
+                Button("Código…") { VentanaCodigo.traerAlFrente(id) }.estiloBoton(.principal)
+            case .comprobar:
+                Button("Comprobar estado") { modelo.refrescar() }.estiloBoton(.secundario)
+            case .prepararAyudante:
+                Button("Preparar ayudante…") { modelo.instalarAyudante() }.estiloBoton(.secundario)
+                    .disabled(modelo.instalandoAyudante)
+            case .ajustes, .descartar:
+                // El problema se corrige en este mismo formulario.
+                EmptyView()
+            case .conectar, .reconectar, .reintentar:
+                Button(efectivo.accion == .conectar ? "Conectar" : efectivo.accion.titulo) { modelo.conectar(vpn) }
                     .estiloBoton(.principal)
-                    .disabled(hayCambios || busy || modelo.errorConsulta != nil || !vpn.configured || modelo.passwordStatuses[id] == .missing)
+                    .disabled(hayCambios || busy || !vpn.configured || modelo.passwordStatuses[id] == .missing)
                     .help(hayCambios ? "Guarda los cambios antes de conectar." : "")
             }
         }
@@ -896,9 +913,6 @@ private struct DetalleConexion: View {
                     filaContrasena
                 } header: {
                     Text("Cuenta")
-                } footer: {
-                    Text("La contraseña se guarda en el Llavero de macOS.")
-                        .foregroundStyle(Paleta.textoSecundario)
                 }
                 SeccionCodigoCorreo(perfilID: id, perfilGuardado: !esNueva)
                 OpcionesServidor(perfil: $perfil)
@@ -953,12 +967,12 @@ private struct DetalleConexion: View {
         } else if soloEspacios {
             Label("Se quitarán los espacios del usuario y se migrará la contraseña al guardar",
                   systemImage: "arrow.right.circle").foregroundStyle(Paleta.avisoTexto)
-        } else if necesitaContrasena {
-            Label("Escribe la contraseña del nuevo usuario", systemImage: "key.fill").foregroundStyle(Paleta.avisoTexto)
+        } else if let motivoContrasenaNueva {
+            Label(motivoContrasenaNueva, systemImage: "key.fill").foregroundStyle(Paleta.avisoTexto)
         } else if !esNueva {
             switch modelo.passwordStatuses[id] {
             case .saved:
-                Label("Guardada en el Llavero", systemImage: "checkmark.circle.fill")
+                Label("En el Llavero", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(Paleta.textoSecundario)
                     .symbolRenderingMode(.multicolor)
             case .missing:

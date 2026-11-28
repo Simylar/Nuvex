@@ -212,19 +212,59 @@ enum IntegracionAsistentes {
         }
     }
 
+    /// Componentes de la automatización, en orden de dependencia. Lo ajeno se
+    /// conserva y nunca recibe permisos.
+    static func componentes() -> [PreparacionAutomatizacion.Componente] {
+        var lista = [PreparacionAutomatizacion.Componente(
+            id: "comando", nombre: "Comando nuvex",
+            omitir: {
+                switch estadoComando() {
+                case .noIncluido: return "Esta copia de Nuvex no incluye el comando."
+                case .ajeno: return "Ya hay otro archivo nuvex que no creó Nuvex; se conserva."
+                default: return nil
+                }
+            },
+            listo: { estadoComando() == .instalado },
+            aplicar: instalarComando)]
+        for destino in destinos {
+            lista.append(.init(
+                id: "habilidad.\(destino.id)", nombre: "Habilidad para \(destino.nombre)", requiere: "comando",
+                omitir: {
+                    switch estado(destino) {
+                    case .sinHerramienta: return "\(destino.nombre) no está instalado en esta Mac."
+                    case .ajena: return "Hay una habilidad que no gestiona Nuvex; se conserva."
+                    default: return nil
+                    }
+                },
+                listo: { estado(destino) == .instalada },
+                aplicar: { try instalar(destino) }))
+            lista.append(.init(
+                id: "acceso.\(destino.id)", nombre: "Acceso de \(destino.nombre) al comando",
+                requiere: "habilidad.\(destino.id)",
+                omitir: {
+                    switch estadoAutorizacion(destino) {
+                    case .noDisponible: return "\(destino.nombre) no permite configurar este acceso."
+                    case .ajena: return "Hay una regla que no gestiona Nuvex; se conserva."
+                    default: return nil
+                    }
+                },
+                listo: { estadoAutorizacion(destino) == .instalada },
+                aplicar: { try autorizar(destino) }))
+        }
+        return lista
+    }
+
+    struct PreparacionIncompleta: LocalizedError {
+        let pendientes: [String]
+        var errorDescription: String? { "Quedó pendiente: \(pendientes.joined(separator: ", "))." }
+    }
+
     /// Onboarding completo y explícito: un solo clic instala los componentes
     /// gestionados y autoriza únicamente el CLI de Nuvex para los agentes cuya
-    /// habilidad quedó instalada. Una habilidad ajena nunca recibe permisos.
+    /// habilidad quedó instalada. Un fallo no detiene el resto.
     static func configurar() throws {
-        try preparar()
-        for destino in destinos where estado(destino) == .instalada {
-            switch estadoAutorizacion(destino) {
-            case .ausente, .parcial:
-                try autorizar(destino)
-            case .noDisponible, .instalada, .ajena:
-                continue
-            }
-        }
+        let pendientes = PreparacionAutomatizacion.ejecutar(componentes()).filter(\.estado.pendiente)
+        guard pendientes.isEmpty else { throw PreparacionIncompleta(pendientes: pendientes.map(\.descripcion)) }
     }
 
     /// Al actualizar Nuvex, sincroniza solamente habilidades que la propia app
@@ -288,24 +328,72 @@ struct AjustesAutomatizacion: View {
     @State private var error: String?
     @State private var errorPreferencias: String?
     @State private var comprobando = false
+    /// Resultado por componente de la última preparación desde esta pantalla.
+    @State private var pasos: [PasoPreparacion]?
+    @State private var inicioActivo = false
+    private var hayPendiente: Bool { pasos?.contains { $0.estado.pendiente } == true }
 
-    private var automatizacionLista: Bool {
-        estadoComando == .instalado
-            && InicioDeSesion.activo
-            && IntegracionAsistentes.destinos.allSatisfy { destino in
-                let habilidad = estados[destino.id] ?? .sinHerramienta
-                let acceso = autorizaciones[destino.id] ?? .noDisponible
-                return habilidad == .sinHerramienta
-                    || (habilidad == .instalada && acceso == .instalada)
-            }
+    private var comandoResumen: ResumenAutomatizacion.Comando {
+        switch estadoComando {
+        case .instalado: return .instalado
+        case .ausente: return .ausente
+        case .otraCopia: return .otraCopia
+        case .noIncluido: return .noIncluido
+        case .ajeno: return .ajeno
+        }
     }
+
+    /// La muestra de depuración no depende del registro real de inicio de sesión.
+    private var inicioResumen: ResumenAutomatizacion.Inicio {
+        if ModoDemostracion.activo || InicioDeSesion.activo { return .activo }
+        return InicioDeSesion.requiereAprobacion ? .requiereAprobacion : .inactivo
+    }
+
+    private var asistentesResumen: [ResumenAutomatizacion.Asistente] {
+        IntegracionAsistentes.destinos.map { destino in
+            let habilidad = estados[destino.id] ?? .sinHerramienta
+            let acceso = autorizaciones[destino.id] ?? .noDisponible
+            return .init(nombre: destino.nombre, detectado: habilidad != .sinHerramienta,
+                         preparado: habilidad == .instalada && acceso == .instalada,
+                         ajeno: habilidad == .ajena || acceso == .ajena)
+        }
+    }
+
+    /// Lo primero que falta, con la acción que lo resuelve; nil si está lista.
+    private var pendienteAutomatizacion: String? {
+        ResumenAutomatizacion.pendiente(comando: comandoResumen, asistentes: asistentesResumen)
+    }
+
+    /// Solo cuentan las conexiones activadas: Terminal no ofrece las demás.
+    private var disponibilidad: ResumenAutomatizacion.Disponibilidad {
+        let habilitadas = modelo.profiles.filter(\.enabled)
+        return ResumenAutomatizacion.disponibilidad(
+            politica: { switch preferencias.ajustes.politicaAsistentes {
+                case .noPermitir: return .noPermitir
+                case .preguntar: return .preguntar
+                case .permitir: return .permitir
+            } }(), conexiones: habilitadas.count,
+            excluidas: habilitadas.filter { preferencias.ajustes.bloqueadasParaAsistentes.contains($0.id) }.count,
+            inicio: inicioResumen)
+    }
+
+    private var resumenLista: String { ResumenAutomatizacion.lista(asistentes: asistentesResumen) }
+
+    private var automatizacionLista: Bool { pendienteAutomatizacion == nil }
 
     private var politica: Binding<PoliticaAsistentes> {
         Binding(get: { preferencias.ajustes.politicaAsistentes },
                 set: { nueva in modificarPreferencias { $0.politicaAsistentes = nueva } })
     }
 
+    private func preparable(_ destino: IntegracionAsistentes.Destino) -> Bool {
+        let habilidad = estados[destino.id] ?? .sinHerramienta
+        let acceso = autorizaciones[destino.id] ?? .noDisponible
+        return habilidad != .sinHerramienta && habilidad != .ajena && acceso != .ajena && acceso != .noDisponible
+    }
+
     private func refrescar() {
+        inicioActivo = ModoDemostracion.activo || InicioDeSesion.activo
         if ModoDemostracion.activo {
             estadoComando = .instalado
             estados = ["codex": .instalada, "claude": .instalada]
@@ -338,31 +426,31 @@ struct AjustesAutomatizacion: View {
             comprobaciones = [Comprobacion(nombre: "Integraciones", ok: true, detalle: "Configuradas para esta muestra.")]
             return
         }
-        var resultado = modelo.control?.diagnostico() ?? [
+        let base = modelo.control?.diagnostico() ?? ControlRemoto.porAreas([(.automatizacion,
             Comprobacion(nombre: "Control remoto", ok: false,
-                         detalle: "El servicio de automatización todavía no está disponible."),
-        ]
-        resultado.append(await IntegracionAsistentes.comprobarComando())
-        resultado.append(contentsOf: IntegracionAsistentes.destinos.compactMap(comprobacionHabilidad))
-        resultado.append(contentsOf: IntegracionAsistentes.destinos.compactMap(comprobacionAutorizacion))
-        resultado.append(Comprobacion(
+                         detalle: "El servicio de automatización todavía no está disponible."))])
+        var extras: [Comprobacion] = [await IntegracionAsistentes.comprobarComando()]
+        extras.append(contentsOf: IntegracionAsistentes.destinos.compactMap(comprobacionHabilidad))
+        extras.append(contentsOf: IntegracionAsistentes.destinos.compactMap(comprobacionAutorizacion))
+        extras.append(Comprobacion(
             nombre: "Abrir al iniciar sesión", ok: InicioDeSesion.activo,
             detalle: InicioDeSesion.activo ? "Activado" : InicioDeSesion.requiereAprobacion
                 ? "Pendiente de aprobación en Ajustes del Sistema" : "Desactivado"
         ))
-        comprobaciones = resultado
+        comprobaciones = ControlRemoto.ordenarPorArea(base + ControlRemoto.porAreas(extras.map { (.automatizacion, $0) }))
     }
 
-    private func configurarAutomaticamente() {
-        do {
-            try IntegracionAsistentes.configurar()
-            if !InicioDeSesion.activo && !InicioDeSesion.requiereAprobacion {
-                try InicioDeSesion.cambiar(true)
-            }
-            error = nil
-        } catch {
-            self.error = "No se pudo completar la configuración: \(error.localizedDescription)"
-        }
+    /// Una sola acción: aplica cada componente por separado y, al repetirla,
+    /// solo lo que quedó pendiente. `solo`: preparar una integración concreta.
+    /// Abrir al iniciar sesión es una elección aparte y no se incluye.
+    private func configurarAutomaticamente(solo elegido: Set<String>? = nil) {
+        // Con pendientes, el botón es «Reintentar lo pendiente»: solo eso.
+        let reintento = elegido ?? (hayPendiente ? Set(pasos?.filter(\.estado.pendiente).map(\.id) ?? []) : nil)
+        let resultado = PreparacionAutomatizacion.ejecutar(IntegracionAsistentes.componentes(), solo: reintento)
+        pasos = resultado
+        let pendientes = resultado.filter(\.estado.pendiente)
+        error = pendientes.isEmpty ? nil
+            : "Quedó pendiente: \(pendientes.map(\.nombre).joined(separator: ", ")). Lo demás se aplicó; pulsa «Reintentar lo pendiente»."
         refrescar()
         Task { await comprobarPreparacion() }
     }
@@ -377,20 +465,35 @@ struct AjustesAutomatizacion: View {
                     IconoCuadrado(simbolo: "wand.and.stars", color: Paleta.acento,
                                   lado: Tamano.iconoCabecera)
                     VStack(alignment: .leading, spacing: Espacio.xxs) {
-                        Text(automatizacionLista ? "Automatización lista" : "Configura la automatización")
+                        // Primero lo que falta instalar; si está instalada, lo
+                        // que los asistentes pueden hacer ahora mismo.
+                        Text(automatizacionLista ? disponibilidad.titulo : "Configura la automatización")
                             .font(Tipo.encabezado)
-                        Text("Nuvex prepara Codex y Claude Code, limita su acceso al comando oficial y se abre con tu sesión.")
+                        Text(pendienteAutomatizacion.map { $0 } ?? "\(disponibilidad.detalle) \(resumenLista)")
                             .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
-                    Button(automatizacionLista ? "Actualizar" : "Configurar") {
+                    Button(hayPendiente ? "Reintentar lo pendiente" : automatizacionLista ? "Actualizar" : "Configurar") {
                         configurarAutomaticamente()
                     }
-                        .estiloBoton(.principal)
+                        // Con tinte solo si falta algo; si ya está lista, una acción secundaria.
+                        .estiloBoton(automatizacionLista && !hayPendiente ? .secundario : .principal)
                         .disabled(comprobando || estadoComando == .noIncluido || estadoComando == .ajeno)
                 }
                 .padding(.vertical, Espacio.xs)
+                if let pasos {
+                    ForEach(pasos) { paso in ResultadoPaso(paso: paso) }
+                }
+                Toggle(isOn: Binding(get: { inicioActivo },
+                                     set: { valor in intentar { try InicioDeSesion.cambiar(valor) } })) {
+                    VStack(alignment: .leading, spacing: Espacio.xxs) {
+                        Text("Abrir Nuvex al iniciar sesión")
+                        Text("Opcional. Sin ella, los asistentes solo pueden usar Nuvex mientras esté abierta.")
+                            .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                    }
+                }
+                .disabled(ModoDemostracion.activo)
                 if InicioDeSesion.requiereAprobacion {
                     LabeledContent {
                         Button("Abrir Ajustes del Sistema…") { InicioDeSesion.abrirAjustesDelSistema() }
@@ -400,7 +503,7 @@ struct AjustesAutomatizacion: View {
                     }
                 }
             } footer: {
-                Text("Instala las integraciones de los asistentes detectados y abre Nuvex con tu sesión. Solo les permite usar el comando oficial. Puedes retirar ese acceso cuando quieras.")
+                Text("Los asistentes solo pueden usar el comando oficial. Puedes retirar su acceso cuando quieras.")
                     .foregroundStyle(Paleta.textoSecundario)
             }
             Section {
@@ -419,7 +522,7 @@ struct AjustesAutomatizacion: View {
             } header: {
                 Text("Permisos")
             } footer: {
-                Text("Con «Conectar sin preguntar», Claude Code o Codex pueden conectar tus VPN aunque no estés frente a la Mac. Consultar el estado siempre está permitido y no muestra servidores, usuarios ni contraseñas.")
+                Text("Con «Conectar sin preguntar», un asistente puede conectar tus VPN aunque no estés frente a la Mac.")
                     .foregroundStyle(Paleta.textoSecundario)
             }
             .disabled(preferencias.soloLectura != nil)
@@ -455,6 +558,11 @@ struct AjustesAutomatizacion: View {
                     LabeledContent {
                         if autorizaciones[destino.id] == .instalada {
                             Button("Revocar") { intentar { try IntegracionAsistentes.revocar(destino) } }
+                        } else if preparable(destino) {
+                            // Prepara solo esta integración (y el comando si falta).
+                            Button("Preparar") { configurarAutomaticamente(solo: ["acceso.\(destino.id)"]) }
+                                .accessibilityLabel("Preparar \(destino.nombre)")
+                                .disabled(comprobando || estadoComando == .noIncluido || estadoComando == .ajeno)
                         }
                     } label: {
                         VStack(alignment: .leading, spacing: Espacio.xxs) {
@@ -482,10 +590,18 @@ struct AjustesAutomatizacion: View {
                     }
                     .disabled(comprobando)
                     if let comprobaciones {
-                        ForEach(Array(comprobaciones.enumerated()), id: \.offset) { _, comprobacion in
+                        ForEach(Array(comprobaciones.enumerated()), id: \.offset) { indice, comprobacion in
+                            // Un título por área; el nombre se muestra sin repetirla.
+                            let partes = comprobacion.nombre.components(separatedBy: " · ")
+                            let area = partes.count > 1 ? partes[0] : nil
+                            let previa = indice > 0 ? comprobaciones[indice - 1].nombre.components(separatedBy: " · ").first : nil
+                            if let area, area != previa {
+                                Text(area).font(Tipo.cuerpoEnfasis).accessibilityAddTraits(.isHeader)
+                                    .padding(.top, Espacio.s)
+                            }
                             Label {
                                 VStack(alignment: .leading, spacing: Espacio.xxs) {
-                                    Text(comprobacion.nombre)
+                                    Text(area == nil ? comprobacion.nombre : partes.dropFirst().joined(separator: " · "))
                                     Text(comprobacion.detalle).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
                                 }
                             } icon: {
@@ -576,5 +692,49 @@ struct AjustesAutomatizacion: View {
         guard estado != .noDisponible else { return nil }
         return Comprobacion(nombre: "Acceso persistente para \(destino.nombre)", ok: estado == .instalada,
                             detalle: descripcion(estado, destino))
+    }
+}
+
+/// Una línea por componente tras preparar la automatización.
+private struct ResultadoPaso: View {
+    let paso: PasoPreparacion
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: Espacio.xxs) {
+                Text(paso.nombre)
+                Text(detalle).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        } icon: {
+            Image(systemName: simbolo).foregroundStyle(color)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var detalle: String {
+        switch paso.estado {
+        case .hecho: return "Aplicado ahora"
+        case .listo: return "Ya estaba listo"
+        case .omitido(let motivo), .bloqueado(let motivo): return motivo
+        case .fallo(let motivo): return "No se pudo aplicar: \(motivo)"
+        }
+    }
+
+    private var simbolo: String {
+        switch paso.estado {
+        case .hecho, .listo: return "checkmark.circle.fill"
+        case .omitido: return "minus.circle"
+        case .fallo, .bloqueado: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private var color: Color {
+        switch paso.estado {
+        case .hecho, .listo: return Paleta.exito
+        case .omitido: return .secondary
+        case .fallo, .bloqueado: return Paleta.aviso
+        }
     }
 }

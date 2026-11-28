@@ -54,12 +54,14 @@ struct SeccionPermisosNuvex: View {
     private var trabajando: Bool { comprobandoContrasenas || autorizacion.trabajando }
 
     private var pendientes: [PendienteCapacidad] {
-        EstadoCapacidades(perfiles: modelo.profiles, ayudanteListo: modelo.ayudanteListo,
+        EstadoCapacidades(perfiles: modelo.profiles,
+                          ayudanteListo: modelo.motivoSinComprobar == .ayudanteNoResponde ? false : modelo.ayudanteListo,
             contrasenas: modelo.passwordStatuses, accesos: accesos, correo: preferencias.ajustes.correo,
             problemaCuenta: cuenta.problemaParaLeerCorreo, confirmacionPendiente: confirmar && !usoAutorizado,
             automatizacionSolicitada: preferencias.ajustes.politicaAsistentes != .noPermitir
                 && (preferencias.ajustes.politicaAsistentes == .permitir || comandoListo),
-            comandoListo: integracionesComprobadas ? comandoListo : nil, agentes: agentes).pendientes
+            comandoListo: integracionesComprobadas ? comandoListo : nil, agentes: agentes,
+            credencialesDeOtroDestino: Set(modelo.profiles.map(\.id).filter { !modelo.credencialVigente($0) })).pendientes
     }
 
     var body: some View {
@@ -87,7 +89,12 @@ struct SeccionPermisosNuvex: View {
                 Text(mensaje).foregroundStyle(Paleta.avisoTexto).textSelection(.enabled)
             }
             if !comprobandoEstado {
-                ForEach(pendientes.prefix(detalleExpandido ? pendientes.count : 3)) { pendiente in
+                let visibles = Array(pendientes.prefix(detalleExpandido ? pendientes.count : 3))
+                ForEach(Array(visibles.enumerated()), id: \.element.id) { indice, pendiente in
+                    if indice == 0 || visibles[indice - 1].tarea != pendiente.tarea {
+                        Text(pendiente.tarea.titulo).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                            .accessibilityAddTraits(.isHeader)
+                    }
                     LabeledContent {
                         Button(pendiente.accion) { resolver(pendiente.destino) }
                             .disabled(trabajando)
@@ -105,55 +112,16 @@ struct SeccionPermisosNuvex: View {
                         .buttonStyle(.link)
                 }
             }
+            // Agrupado por tarea: conectar, recibir códigos y automatizar;
+            // la autorización conjunta, que abarca varias, va al final.
             DisclosureGroup("Todas las capacidades y autorización conjunta", isExpanded: $detalleExpandido) {
-                VStack(alignment: .leading, spacing: Espacio.m) {
-                    Text(estadoGlobal).font(Tipo.cuerpoEnfasis)
-                    Text("Autoriza el uso habitual de contraseñas y permite conectar y desconectar desde la Terminal y los asistentes sin confirmar cada operación. Configura el comando y los agentes detectados; conserva las conexiones excluidas en Automatización.")
-                        .foregroundStyle(Paleta.textoSecundario)
-                    HStack {
-                        Button("Autorizar todas las capacidades de Nuvex…") { confirmarAutorizacion = true }
-                            .estiloBoton(.secundario)
-                            .disabled(autorizacion.trabajando)
-                        Button("Revocar…", role: .destructive) { confirmarRevocacion = true }
-                            .estiloBoton(.destructivo)
-                    }
-                    .disabled(comprobandoContrasenas || preferencias.soloLectura != nil)
-                    if let aviso = preferencias.soloLectura {
-                        Text(aviso).foregroundStyle(Paleta.avisoTexto)
-                    }
-                    if let resultado = autorizacion.mensaje {
-                        Text(resultado).foregroundStyle(Paleta.avisoTexto).textSelection(.enabled)
-                    }
-                }
-                LabeledContent("Confirmación inicial", value: confirmar ? (usoAutorizado ? "Sin confirmación pendiente" : "Pendiente") : "Desactivada por ti")
-                Toggle("Confirmar con Touch ID la primera vez", isOn: $confirmar)
-                LabeledContent {
-                    Button("Revisar…") { abrir(.automatizacion) }
-                } label: {
-                    VStack(alignment: .leading, spacing: Espacio.xxs) {
-                        Text("Terminal y asistentes")
-                        Text(estadoAsistentes).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
-                    }
-                }
-                ForEach(IntegracionAsistentes.destinos) { destino in
-                    if let listo = agentes[destino.id] {
-                        LabeledContent(destino.nombre, value: listo ? "Integración configurada" : "Revisar en Automatización")
-                    }
-                }
+                TituloGrupoPermisos("Conectar")
                 LabeledContent {
                     Button("Revisar…") { abrir(.ayudante) }
                 } label: {
                     VStack(alignment: .leading, spacing: Espacio.xxs) {
                         Text("Ayudante de red")
                         Text(estadoAyudante).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
-                    }
-                }
-                LabeledContent {
-                    Button("Revisar cuenta…") { abrir(.cuentaGoogle) }
-                } label: {
-                    VStack(alignment: .leading, spacing: Espacio.xxs) {
-                        Text("Códigos desde Gmail")
-                        Text(estadoGoogle).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
                     }
                 }
                 ForEach(modelo.profiles) { perfil in
@@ -174,11 +142,56 @@ struct SeccionPermisosNuvex: View {
                 .disabled(trabajando)
                 Text("El acceso al Llavero se comprueba por contraseña y puede cambiar al bloquearlo. «Comprobar acceso» puede mostrar diálogos de macOS. Si ofrece «Permitir siempre», elige esa opción para conservar el acceso de esta copia firmada de Nuvex.")
                     .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                LabeledContent("Confirmación inicial", value: confirmar ? (usoAutorizado ? "Sin confirmación pendiente" : "Pendiente") : "Desactivada por ti")
+                Toggle("Confirmar con Touch ID la primera vez", isOn: $confirmar)
+                TituloGrupoPermisos("Recibir códigos")
+                LabeledContent {
+                    Button("Revisar cuenta…") { abrir(.cuentaGoogle) }
+                } label: {
+                    VStack(alignment: .leading, spacing: Espacio.xxs) {
+                        Text("Códigos desde Gmail")
+                        Text(estadoGoogle).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                    }
+                }
+                TituloGrupoPermisos("Terminal y asistentes")
+                LabeledContent {
+                    Button("Revisar…") { abrir(.automatizacion) }
+                } label: {
+                    VStack(alignment: .leading, spacing: Espacio.xxs) {
+                        Text("Operaciones sin confirmar")
+                        Text(estadoAsistentes).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                    }
+                }
+                ForEach(IntegracionAsistentes.destinos) { destino in
+                    if let listo = agentes[destino.id] {
+                        LabeledContent(destino.nombre, value: listo ? "Integración configurada" : "Revisar en Automatización")
+                    }
+                }
+                TituloGrupoPermisos("Autorización conjunta")
+                VStack(alignment: .leading, spacing: Espacio.m) {
+                    Text(estadoGlobal).font(Tipo.cuerpoEnfasis)
+                    Text("Autoriza el uso habitual de contraseñas y permite conectar y desconectar desde la Terminal y los asistentes sin confirmar cada operación. Configura el comando y los agentes detectados; conserva las conexiones excluidas en Automatización.")
+                        .foregroundStyle(Paleta.textoSecundario)
+                    HStack {
+                        Button("Autorizar todas las capacidades de Nuvex…") { confirmarAutorizacion = true }
+                            .estiloBoton(.secundario)
+                            .disabled(autorizacion.trabajando)
+                        Button("Revocar…", role: .destructive) { confirmarRevocacion = true }
+                            .estiloBoton(.destructivo)
+                    }
+                    .disabled(comprobandoContrasenas || preferencias.soloLectura != nil)
+                    if let aviso = preferencias.soloLectura {
+                        Text(aviso).foregroundStyle(Paleta.avisoTexto)
+                    }
+                    if let resultado = autorizacion.mensaje {
+                        Text(resultado).foregroundStyle(Paleta.avisoTexto).textSelection(.enabled)
+                    }
+                }
             }
         } header: {
             Text("Permisos y capacidades")
         } footer: {
-            Text("La decisión se conserva al volver a abrir, reiniciar y actualizar. Las capacidades nuevas requieren otra decisión. macOS administra el Llavero, el ayudante, los avisos y el inicio de sesión; Google administra Gmail. Revocar aquí bloquea la automatización y restablece la confirmación inicial; los permisos externos se revocan en su servicio.")
+            Text("Tu decisión se conserva al reiniciar y actualizar. Los permisos de macOS y de Google se retiran en su propio servicio.")
                 .foregroundStyle(Paleta.textoSecundario)
         }
         .confirmationDialog("¿Autorizar las capacidades actuales de Nuvex?", isPresented: $confirmarAutorizacion) {
@@ -238,6 +251,7 @@ struct SeccionPermisosNuvex: View {
 
     private var estadoAyudante: String {
         if modelo.profiles.isEmpty { return "No se necesita hasta añadir una conexión" }
+        if modelo.motivoSinComprobar == .ayudanteNoResponde { return "No responde; prepáralo de nuevo con la autorización de macOS" }
         switch modelo.ayudanteListo {
         case true?: return "Instalado y vigente"
         case false?: return "No está vigente; revisa la instalación o configuración"
@@ -344,5 +358,17 @@ struct SeccionPermisosNuvex: View {
                 await refrescar()
             }
         }
+    }
+}
+
+/// Título de un grupo de capacidades dentro del detalle, alineado con las filas.
+private struct TituloGrupoPermisos: View {
+    let texto: String
+    init(_ texto: String) { self.texto = texto }
+    var body: some View {
+        Text(texto).font(Tipo.cuerpoEnfasis)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, Espacio.s)
+            .accessibilityAddTraits(.isHeader)
     }
 }

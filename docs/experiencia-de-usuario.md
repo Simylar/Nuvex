@@ -1,5 +1,389 @@
 # Experiencia de usuario: revisión e implementación
 
+La [auditoría Calm Security](calm-security.md) documenta la exploración anterior
+del panel, la verificación y Ajustes.
+
+## Mejora integral de estado, alta y automatización — noviembre de 2026
+
+Trabajo local en cuatro fases, cada una integrada, probada y revisada por un
+segundo agente antes de la siguiente. No se instaló, publicó ni distribuyó una
+versión, no se cambió ninguna VPN real y no se tocaron cuentas ni contraseñas
+de la persona.
+
+### Cambios por fase
+
+| Fase | Tarea de la persona | Cambio |
+| --- | --- | --- |
+| 1. Estado y credenciales | Saber si está conectada y no enviar su contraseña a otro servidor | `nuvexctl list` distingue consulta fallida (código 4), lista vacía válida y primer uso. Una sola interpretación del estado (`EstadoEfectivo`) para panel, Ajustes y Terminal; las respuestas antiguas o vencidas se presentan como «estado sin comprobar» (`estado_no_confirmado` en el protocolo 2, sin valores nuevos). Cada contraseña queda vinculada a servidor canónico y usuario (`credenciales.json`, sin secretos); si cambia el destino se pide antes de aplicar y, si falla la escritura, se conserva el acceso anterior. La recuperación optativa hace un intento y reconcilia el estado tras reanudar |
+| 2. Alta, barra de menús y Ajustes | Añadir una conexión y entender qué falla | Un solo formulario de alta desde el panel, ⌘N y Ajustes, con el error junto a cada campo y foco en el primero. El panel antepone los avisos que bloquean (código, ayudante, consulta) y relega los informativos; una acción por fila; búsqueda con más de ocho conexiones conservando los atajos. Permisos agrupados por tarea: Conectar, Recibir códigos, Terminal y asistentes. Reapertura según el criterio documentado en `ReaperturaNuvex` |
+| 3. Gmail, códigos y Automatización | Recibir el código del intento correcto y preparar asistentes en una acción | La lectura se liga al intento. Si el código puede ser de otro intento o de otra conexión del mismo remitente, no se rellena ni se envía: se explica y la entrada manual sigue disponible. Se mantienen límites, backoff y papelera. Automatización prepara cada componente por separado, muestra el resultado de cada uno y «Reintentar lo pendiente» aplica solo lo pendiente y sus requisitos, sin restaurar accesos revocados después |
+| 4. Importación, diagnóstico y actualización | Traer conexiones compartidas y pedir ayuda sin exponer datos | Vista previa por perfil: qué se aplica, qué pasa con la contraseña y qué queda pendiente, con «Añadir contraseña…» o «Abrir conexión» al terminar. La exportación compartida no lleva secretos, y la que incluye contraseñas omite las que no constan de su servidor y usuario. «Importación completa» solo si cada conexión puede conectar ya. Diagnóstico agrupado por áreas (red, conexiones, contraseñas, automatización, app) y redactado en nombres, detalles y conexiones: correos, direcciones IP, tokens largos y carpetas de usuario. Sparkle explica cuándo se instala y que un fallo de descarga o verificación no instala nada |
+
+### Métricas antes y después
+
+| Medida | Antes | Después |
+| --- | --- | --- |
+| Campos obligatorios para una conexión | 3 (servidor, usuario, contraseña) | 3, sin cambio |
+| Acciones para conectar una conexión nueva desde Ajustes | 2 (guardar y después conectar) | 1 (Conectar, en el mismo formulario del primer uso) |
+| Errores de alta visibles a la vez | Uno global en la barra inferior | Cada uno junto a su campo, y el recuento si hay más de uno |
+| Ayudante que no responde | Comprobar en cada fila y averiguar la causa | Un aviso prioritario con una acción: Preparar… |
+| Código de correo ambiguo | Podía rellenarse el código de otro intento | Ninguno enviado; entrada manual inmediata con el motivo |
+| Importación que cambia servidor o usuario | La contraseña anterior podía reutilizarse para el nuevo destino | Se aplica sin la contraseña y queda pendiente; un clic en «Añadir contraseña…» |
+| Automatización con un componente fallido | Repetir la configuración completa | «Reintentar lo pendiente», sin tocar lo ya listo ni lo revocado |
+
+### Verificación
+
+- Pruebas automáticas: todas las suites de `tests/*.sh` y 45 pruebas de Python.
+  Regresiones nuevas para el estado no confirmado, el plan y el registro de
+  credenciales (migración, huérfanas, registro dañado), la alta por campo, la
+  reapertura y la búsqueda, la atribución de códigos, la redacción, la
+  preparación por componente y el reintento acotado, y la vista previa de
+  importación. `bash tests/test_interaccion.sh` comprobó eventos locales en
+  ventanas de muestra.
+- Inspección de renderizados: `bash Nuvex/scripts/capturas.sh` antes y
+  después (95 y 99 vistas, en claro y oscuro, tamaños mínimo y amplio). Se
+  añadieron la alta con errores por campo y el código ambiguo.
+- Revisión: tras cada fase, un segundo agente hizo una revisión adversaria en
+  solo lectura. Se contrastaron y corrigieron sus hallazgos, entre ellos
+  carreras entre la comprobación de ambigüedad y la reserva del correo, filtros
+  de Gmail que se solapaban por asunto, un reintento que podía restaurar un
+  acceso revocado, una exportación que podía trasladar una contraseña a otro
+  destino y textos de Sparkle que prometían una reversión no comprobada.
+
+### Límites y validación pendiente
+
+- VoiceOver, el foco con teclado en las ventanas reales, los diálogos de macOS
+  y una conexión VPN real requieren una prueba manual.
+- `nuvexctl connect` usado directamente, sin la app, no consulta los vínculos de
+  contraseña.
+- La redacción es conservadora: una versión con cuatro números (1.2.3.4) se
+  muestra como dirección IP y una huella SHA-256 como dato oculto.
+- La atribución de códigos agrupa por remitente: dos conexiones del mismo
+  remitente que esperan a la vez reciben ambas la entrada manual.
+
+### Segunda ronda: coherencia, estado y reparación del ayudante
+
+Una revisión integral detectó seis problemas. Cada uno se confirmó en el código
+antes de corregirlo.
+
+| Hallazgo | Corrección | Evidencia |
+| --- | --- | --- |
+| 1. Exportación con contraseñas | La contraseña exportada y la identidad de su perfil se leen de una misma instantánea. Si un guardado está en curso o algo cambia durante la lectura, no se escribe ningún archivo, se conserva la selección y el botón pasa a «Reintentar». Se mantienen la confirmación única, el cifrado y la exportación sin contraseñas | Lector falso que se detiene a mitad de la lectura, junto con el caso normal (`test_configuracion.sh`) |
+| 2. Consultas de estado antiguas | Cada consulta lleva su revisión y su generación de red. Un cambio de red o una reanudación invalidan las anteriores y muestran «Comprobando el estado…» hasta que llega una respuesta vigente. Una respuesta antigua no cambia filas, avisos, caídas, confirmación del túnel ni uso del correo, y tampoco responde a Terminal. Los disparadores duplicados se agrupan en una consulta. Cancelar e Introducir código siguen disponibles | `--verificar-interfaz`: respuesta retrasada, cambio de red o reanudación, consulta posterior en ambos órdenes, consulta nueva fallida y recuperación ya cancelada |
+| 3. Reparación del ayudante | `install-helper` establece primero el estado. Si la consulta de túneles responde, se reinstala o, con túneles activos, solo se repara la autorización. Si falla y los componentes están al día, también se repara solo la autorización. Si no se puede comprobar y hay un motor activo o indeterminado, se detiene y lo explica sin reemplazar motor, bibliotecas ni configuración protegida | Ocho casos con sustitutos y rutas temporales (`--dry-run`, sin el instalador real): ayudante ausente, consulta fallida, lista vacía válida y túnel activo |
+| 4. Vínculo pendiente | Si falla la escritura final de `credenciales.json`, el resultado del guardado lo indica, la memoria y el disco aplican la misma política y el vínculo se completa al recargar o guardar, sin volver a pedir la contraseña mientras siga en el Llavero | Por separado: fallo de preparación, fallo de la escritura final y recarga posterior |
+| 5. Automatización | La cabecera muestra el permiso efectivo (bloqueada, con confirmación o sin intervención) y cuántas conexiones están excluidas. «Abrir Nuvex al iniciar sesión» es una opción independiente y cada asistente se puede preparar por separado. Se conservan «Reintentar lo pendiente», las revocaciones y la configuración ajena | Política bloqueada, confirmación, conexiones excluidas, inicio desactivado y reintento tras revocar |
+| 6. Gmail por conexión | Desde la conexión o el panel de código se abre Cuenta de Google con «Volver a «X»». Al autorizar vuelve con la lectura activada; al cancelar o resolver el error, vuelve sin cambios. FortiToken sigue siendo la opción sencilla y el remitente y el formato quedan en «Personalizar remitente y formato…». Una edición no válida no se guarda. La prueba usa la configuración guardada de esa conexión | OAuth simulado y validación de campos (`test_correo.sh`) |
+
+En la misma ronda también se corrigió lo siguiente:
+
+- La alta desde «+» ya no da por cumplido el formulario con una conexión
+  anterior.
+- La lectura de Gmail considera las solicitudes abiertas de otras conexiones.
+- Terminal no informa «desconectando» como conectada.
+- `ControlRemoto` tiene ahora una prueba con motor y reloj controlables:
+  consulta vencida, respuesta antigua, estado conectado previo y confirmación
+  válida posterior.
+- La prueba Python del estado JSON usa una ruta temporal, con un caso aparte
+  para un ayudante instalado que no responde.
+
+Una revisión adversaria posterior encontró siete puntos y se corrigieron seis:
+
+- `engine_processes` ya no usa una tubería. Con `pipefail`, una lista de
+  procesos larga podía leerse como «sin motor». La regresión con 6000
+  procesos falla con la versión anterior.
+- Una contraseña nueva que no se pudo confirmar en el Llavero queda con su
+  vínculo desconocido y no recupera el destino anterior.
+- Terminal no da por vigente una respuesta si la red cambió antes de
+  consumirla. Se espera a la consulta nueva y, si no llega, el estado queda sin
+  confirmar.
+- Si al volver de Google no se puede activar la lectura, Nuvex sigue en la
+  cuenta con el motivo y «Reintentar».
+- Cancelar en Google vuelve a la conexión en lugar de presentarse como un
+  problema.
+- La cabecera de Automatización solo cuenta las conexiones activadas, como
+  Terminal.
+
+No se cambió un punto: las consultas que siguen a detener o cancelar. Esas
+consultas confirman una detención pedida por la persona, y un cambio de red no
+reactiva un túnel detenido, porque la recuperación solo actúa sobre caídas
+observadas.
+
+Verificación de esta ronda:
+
+- Pruebas automáticas: compilación, las 47 pruebas de Python, las suites de
+  `tests/*.sh`, `bash tests/test_interaccion.sh` y `git diff --check`.
+- Inspección de renderizados: 103 vistas en claro y oscuro, comparadas con las
+  anteriores. Se añadieron la cabecera de Automatización con su permiso, el
+  editor con remitente personalizado y Cuenta de Google abierta desde una
+  conexión.
+- Sin validación real: no se probaron VoiceOver, el foco en las ventanas
+  reales, los diálogos de macOS, una autorización real en Google ni una
+  reparación del ayudante sobre la instalación de la persona.
+
+### Tercera ronda: intentos en curso, éxito remoto y regreso de Google
+
+Una revisión independiente dejó tres casos abiertos. Se confirmaron en el
+código vigente y se corrigieron.
+
+| Caso | Corrección | Evidencia |
+| --- | --- | --- |
+| Reparar el ayudante con una VPN arrancando | `list-status` solo cuenta túneles establecidos, así que una lista vacía ya no basta. La instalación completa exige también que no haya ningún `openfortivpn` en marcha. Con un intento en curso solo se repara el ayudante si los componentes están al día; si no, se detiene y explica cómo continuar. Ya con la autorización de macOS, el instalador aparta las reglas de sudo de Nuvex de todas las cuentas, porque el motor es compartido. Después comprueba de nuevo el motor y cualquier arranque de un ayudante, y repone las reglas si hay algo en marcha o no se puede comprobar. Root avisa a `nuvexctl` mediante el error de la autorización, sin escribir en la carpeta temporal de la cuenta | `tests/test_nuvexconfig.py` con rutas y procesos ficticios: lista vacía con motor arrancando, ausencia confirmada, procesos ilegibles y un intento que empieza entre la comprobación inicial y el reemplazo. La comprobación privilegiada se ejecuta con un `sudoers.d` de dos cuentas y un `ps` temporales, e incluye el arranque de otra cuenta; nunca corre el instalador real |
+| `nuvex conectar` con un estado invalidado | La espera de `conectar` solo informa éxito y solo avisa con una observación vigente: sin fallo de consulta y sin un cambio de red o reanudación pendiente. Al vencer, distingue un intento que sigue en curso (`tiempo_agotado`) de un túnel que quedó sin confirmar (`estado_no_confirmado`). Conserva el plazo, la cancelación y la entrada del código, y no añade valores al protocolo 2 | `--verificar-interfaz` con motor y reloj controlados: éxito normal, cambio de red antes de responder con consulta nueva válida, fallida o pendiente. Con la condición anterior, la prueba falla |
+| Regreso de Google a otra VPN | Cada inicio de sesión tiene su intento. `CuentaGoogle` publica cómo terminó (autorizado, cancelado o fallido) y `OrigenGmail` solo atiende al intento lanzado desde su recorrido. Abrir la configuración desde otra conexión, volver sin activar o eliminar la conexión deja sin efecto el resultado tardío. Solo se activa la lectura en una conexión que sigue guardada. El consentimiento de Google se conserva aparte | OAuth simulado con la redirección local real de Nuvex y Llavero y tokens ficticios: éxito normal, A → B durante la espera, eliminación de A, cancelación en Google y en Nuvex, abandono del recorrido y reintento cuando no se puede guardar. Si no se desvincula el intento al cambiar de conexión, la prueba falla |
+
+Verificación de esta ronda:
+
+- Pruebas automáticas: compilación de depuración, las 49 pruebas de Python,
+  las suites de `tests/*.sh`, `bash tests/test_interaccion.sh` y
+  `git diff --check`.
+- Inspección de renderizados: Cuenta de Google abierta desde una conexión, en
+  claro y oscuro. No cambió ninguna otra pantalla.
+- Revisión adversaria: la de esta ronda encontró dos puntos en la comprobación
+  privilegiada, y ambos se corrigieron: los arranques de otras cuentas y el aviso de root a través
+  de la carpeta temporal. No encontró fallos en `conectar` ni en el regreso de
+  Google.
+- Validación simulada, no real: no se reparó el ayudante instalado, no se
+  conectó una VPN real ni se autorizó una cuenta de Google real.
+
+### Cierre de la reparación concurrente y la caída en Terminal
+
+- La instalación completa y la reparación limitada comparten un bloqueo de
+  la Mac, adquirido después de la autorización de macOS. Si otra operación
+  está en curso, Nuvex pide esperar. La instalación completa sigue comprobando
+  los arranques, incluidos los ayudantes anteriores. Solo aparta reglas con
+  el formato y permisos que instala Nuvex. Las reglas apartadas y la marca
+  de instalación pendiente sobreviven a una interrupción abrupta. Al volver
+  a preparar el ayudante, Nuvex completa o verifica los componentes antes de
+  restaurar esas reglas, incluso si el ayudante de la cuenta actual ya responde.
+- Cuando dos consultas vigentes confirman una caída y el intento terminó,
+  `nuvex conectar` devuelve `caida` con motivo `desconectada`, sin esperar a
+  que venza el plazo ni avisar de éxito. Si el intento sigue en curso al vencer,
+  conserva la indicación de espera. Si terminó sin un resultado concluyente,
+  devuelve `estado_no_confirmado`. El protocolo 2 conserva sus valores.
+- Las regresiones del instalador usan dos cuentas ficticias y archivos
+  temporales. Comprueban exclusión mutua, interrupción, recuperación de la
+  otra cuenta y conservación de una regla ajena. La prueba de Terminal usa
+  motor y reloj simulados. Pasaron las 51 pruebas de Python, `test_control.sh`,
+  `test_interaccion.sh`, la compilación de depuración y `git diff --check`.
+  La instalación real y macOS 14 siguen pendientes de comprobación en equipo
+  de prueba.
+- Si una preparación anterior quedó a medias y hay una VPN de Nuvex en
+  marcha, sus reglas siguen apartadas y no se puede desconectar desde Nuvex.
+  El instalador lo distingue y Nuvex pide reiniciar la Mac en lugar de
+  «termina o cancela ese intento».
+- La regla de sudo de cada cuenta se llama ahora `nuvex-<uid>`. sudo ignora
+  los archivos de `sudoers.d` con un punto, así que una cuenta como
+  `juan.perez` nunca quedaba autorizada con `nuvex-<cuenta>`. Al preparar el
+  ayudante se sustituye la regla anterior de la cuenta. Las de otras cuentas
+  conservan su nombre, salvo las que llevan un punto, que vuelven con el
+  nombre por uid. Solo cuentan como reglas de Nuvex las que autorizan el
+  ayudante del mismo uid o de la misma cuenta que indica su nombre.
+- Evidencia: pruebas con `write_rule` real, un `sudoers.d` temporal con
+  cuentas con y sin punto, una regla falsificada que se conserva y una
+  instalación pendiente con el motor en uso. `visudo -c` valida la regla sin
+  privilegios. Pasaron las 53 pruebas de Python, las suites de `tests/*.sh`,
+  `test_interaccion.sh` y `git diff --check`.
+- Antes de publicar una regla nueva o recuperada, el instalador comprueba
+  con macOS que la cuenta corresponda al UID del ayudante. Solo se archivan
+  las reglas apartadas cuya identidad macOS contradice: la cuenta tiene otro
+  UID o el UID pertenece a otra cuenta. Si la consulta falla (`id` no
+  distingue una cuenta eliminada de un directorio de red sin respuesta), la
+  regla queda inactiva en espera con un nombre único (`.nuvex.espera.*`), que
+  no sustituye a otra regla en espera ni cuenta como instalación a medias. Se
+  vuelve a comprobar en cada preparación y, una vez confirmada, se repone con
+  el nombre por UID; si macOS contradice su identidad, se archiva. Una regla
+  vigente y verificada para ese UID
+  sustituye a la apartada. Se reponen las reglas verificadas de otras cuentas
+  y el aviso distingue las reglas archivadas de las que esperan confirmación.
+  El instalador emite esos avisos también por la salida de errores, que es lo
+  único que macOS entrega si falla, y Nuvex los añade al error de la
+  preparación. Una cuenta cuya regla quedó archivada o en espera ve al abrir
+  Nuvex que el ayudante no responde y la acción «Preparar…», que repone solo
+  su regla.
+- La comprobación inicial y la privilegiada comparten el mensaje cuando
+  una instalación pendiente bloquea la reparación. Con un motor detectado
+  que Nuvex no puede detener, se pide reiniciar antes de preparar de nuevo.
+  Si el estado no se pudo comprobar, se indica esa incertidumbre y se ofrece
+  reintentar primero. Las regresiones usan identidades, procesos y rutas
+  ficticias, sin instalar el ayudante real.
+
+## Revisión nativa de macOS 27
+
+La primera versión configurable (`21822ce`) ya usaba `MenuBarExtra`, una lista
+lateral con `Label`, formularios y botones estándar. El primer panel de código
+(`9069083`) usaba una composición centrada y un `TextField` redondeado.
+Se recuperó esa composición a partir del panel anterior a las exploraciones
+(`1d5f804)), con los controles estándar y las mejoras vigentes de
+solicitudes simultáneas, recuperación de foco y un
+marco limitado a la pantalla. La referencia de diseño es macOS. Enlace,
+Selector y Trayecto quedan como exploraciones cerradas.
+[Diseñar para macOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos) ·
+[Modernize your AppKit app](https://developer.apple.com/videos/play/wwdc2026/289/).
+
+| Superficie | Conservar | Sustituir o simplificar |
+| --- | --- | --- |
+| Ventanas y diálogos | `Settings`, `NSWindow`, `NSPanel` y confirmaciones del sistema. El panel flotante conserva la solicitud al cambiar de app y ofrece volver a ella por perfil. | Usar fondo y controles estándar en el panel de código, con una sola cabecera de tarea. |
+| Barra lateral y listas | `NavigationSplitView`, `List(.sidebar)`, selección y acciones de cada conexión. | Los iconos cuadrados tintados y el color manual de selección pueden delegarse a `Label`, SF Symbols y la barra lateral del sistema. |
+| Formularios | `Form`, `Section`, `DisclosureGroup`, `SecureField` y validaciones en contexto. | Usar el fondo del sistema donde el formulario lo permita. El campo de código ya delega borde, foco y tipografía a macOS. |
+| Barra de menús | `MenuBarExtra(.window)` permite mostrar a la vez acciones y estados de varias VPN. El icono identifica a Nuvex. | Evaluar botones estándar para comandos y un `ProgressView` para el anillo animado. La fila compuesta sigue teniendo sentido cuando combina estado, acción y detalles de una VPN. |
+| Botones, color y materiales | Roles de botones, atajos, color de acento del sistema, etiquetas semánticas y estilo de sistema en la navegación. | Evitar imponer una cápsula de vidrio a cada acción. En el panel de código la acción por omisión y el fondo los proporciona el sistema. |
+
+La intervención se limita a la verificación. `Enviar código` entrega el mismo
+valor al intento vigente y `Cancelar` conserva su acción. SwiftUI mide el bloque
+del campo, el mensaje y los botones. AppKit ajusta la altura y la limita a la
+pantalla. Si el bloque no cabe, puede desplazarse. Los avisos de correo describen
+el problema y permiten seguir introduciendo el código a mano. Los diagnósticos
+técnicos conservan su contexto en Ajustes.
+[TextField](https://developer.apple.com/documentation/swiftui/textfield) ·
+[NSHostingController.sizingOptions](https://developer.apple.com/documentation/swiftui/nshostingcontroller/sizingoptions).
+
+En macOS 27.2 se capturó directamente el panel compilado, en claro y oscuro.
+A 360 pt de ancho abrió con 180 pt de alto para entrada manual, 208 pt
+durante la búsqueda y 269 pt con un aviso de sesión caducada. Un nombre
+largo y un aviso se ajustaron a 300 × 301 pt. La prueba gráfica verificó
+que un aviso amplía el panel y, al desaparecer, recupera su altura y conserva
+el foco. También se probaron Retorno vacío, un código alfanumérico y Escape
+con datos ficticios. Quedan pendientes VoiceOver y la revisión en macOS 14.
+
+### Fases 0 y 1: SDK de macOS 27 y controles del sistema
+
+**Fase 0.** `build.sh`, `capturas.sh` y las pruebas compilaban con el SDK de
+macOS 26.5 aunque la Mac de desarrollo tiene macOS 27.2. Ahora usan el SDK de
+las herramientas seleccionadas (`xcrun --sdk macosx --show-sdk-path`, 27.2) y
+`SDKROOT` lo sigue sustituyendo. El binario declara `minos 14.0` y `sdk 27.2`.
+El motor se reutilizó de la caché sin recompilar, así que el ayudante instalado
+sigue siendo válido. La publicación en GitHub Actions usaba entonces el SDK del
+ejecutor `macos-26`. Desde la preparación de 3.5.0 usa la imagen `xcode-27` con
+el Xcode y el SDK fijados en `Nuvex/TOOLCHAIN`.
+
+**Fase 1.** `estiloBoton` usa `.borderedProminent` y `.bordered` en lugar de
+`.glassProminent` y `.glass`. El sistema elige la forma según el tamaño y los
+botones del contenido dejan de ser vidrio sobre el vidrio del panel. Ventanas y
+formularios usan el fondo del sistema en lugar del grafito `#16171A` y la
+niebla `#F5F5F7`: desaparecen `Paleta.fondo`, `Paleta.fondoFormulario` y
+`fondoVentana()`. `Paleta.ventana` queda como referencia para medir contraste.
+
+Superficies medidas en macOS 27.2: ventana `#FFFFFF` / `#1E1E1E`; formulario
+agrupado `#FFFFFF` con secciones `#F9F9F9` en claro y `#282828` con secciones
+`#313131` en oscuro. Los textos informativos superan 4,5:1 en todas; el mínimo
+es `infoTexto` sobre una sección oscura (4,59:1). La prueba de interfaz añade el
+fondo de formulario del sistema (`underPageBackgroundColor`).
+
+Las capturas dibujan solo la vista, sin la ventana. Por eso el panel del código
+salía sin fondo en oscuro. `Captura.guardar` pinta ahora el fondo de ventana del
+sistema detrás de cada vista.
+
+### Fase 2: panel de la barra de menús
+
+El nombre de cada fila pasa de `cuerpoEnfasis` a `cuerpo` y el estado, de
+`apoyo` (12 pt) a `Tipo.estadoFila` (`.subheadline`, 11 pt), la densidad de los
+módulos del Centro de control. El panel mide 340 pt en lugar de 360: los
+botones de fila caben en una línea. La cabecera resume el conjunto con
+`Formato.resumenPanel`. Antes, una VPN conectando ocultaba la activa
+(«Conectando…»); ahora dice «1 conectada · 1 conectando». Cada VPN cuenta una
+sola vez (`Formato.conteoPanel`). El orden de prioridad es desconectando,
+conectando y conectada. Una cancelación conserva `.conectando` hasta
+confirmarse y no debe sumar dos veces. La descripción del icono para VoiceOver
+usa el mismo conteo, por ejemplo «Nuvex, 1 conectada, 1 conectando». Antes
+decía solo «conectando» aunque hubiera otra activa. La prueba de interfaz cubre
+estas combinaciones. La revisión de Codex detectó el doble conteo y la
+diferencia entre la cabecera y el icono.
+
+La navegación con flechas por «Añadir conexión…», «Ajustes de Nuvex…» y «Salir
+de Nuvex» queda pendiente. Con eventos locales, la ventana de prueba no llega a
+ser la ventana activa, y sin ella SwiftUI no entrega el foco. No se pudo
+comprobar si un cambio funcionaba, así que no se añadió. Hay que revisarlo a mano
+en el panel real, con «Navegación con teclado» activada y desactivada.
+
+### Fase 3: Ajustes
+
+La barra lateral empieza por las conexiones, que son la tarea diaria; General,
+Actualización, Ayudante de red, Automatización y Cuenta de Google pasan a una
+sección «Nuvex» debajo. Todas las conexiones usan el mismo tono
+(`Paleta.conexion`, azul del sistema). Antes, uno de diez tonos elegido por el
+identificador podía coincidir con el verde de «conectada» o el naranja de
+aviso; ahora el color queda para el estado.
+
+Los pies de sección dicen lo indispensable. La contraseña guardada se lee
+«En el Llavero» y desaparece el pie que lo repetía. El pie de recuperación
+pasa a «Un solo intento cuando vuelva la red. Si falla, conecta desde la barra
+de menús.» y el de permisos, a «Tu decisión se conserva al reiniciar y
+actualizar. Los permisos de macOS y de Google se retiran en su propio
+servicio.». En Automatización, el subtítulo dice lo primero que falta y cómo
+resolverlo: instalar el comando, un comando ajeno o de otra copia, una
+compilación sin comando, permitir Nuvex en los ítems de inicio, abrirlo con la
+sesión o preparar un asistente concreto (o revisar su configuración ajena).
+Cuando está lista nombra solo los asistentes detectados, por ejemplo «Codex y
+Claude Code pueden usar el comando oficial.». «Actualizar» deja de ser la
+acción con tinte cuando ya no falta nada. La muestra de depuración simula el
+inicio de sesión para no depender del registro real de macOS. Los textos salen de
+`ResumenAutomatizacion` (`Modelos.swift`), y la prueba de interfaz cubre cada
+caso: comando ausente, ajeno, de otra copia o no incluido; inicio de sesión
+inactivo o pendiente de permiso; asistente sin preparar o con configuración
+ajena, y el estado listo con dos, uno o ningún asistente detectado.
+
+La revisión de Codex detectó que el primer texto pedía instalar el comando
+aunque no se pudiera (compilación sin comando o comando ajeno) y que el estado
+listo nombraba asistentes no instalados. Ambos casos se corrigieron. El orden
+de la barra lateral, la selección guardada y el icono no tuvieron hallazgos.
+Quedan para revisión manual el foco con teclado en la barra lateral, VoiceOver
+y «Aumentar contraste». En las capturas fuera de pantalla, el título de sección
+de la barra lateral sale muy oscuro en modo oscuro, como ya pasaba antes. Hay
+que comprobarlo en la ventana real.
+
+### Fase 5: icono de la barra de menús
+
+Todos los estados son imágenes de plantilla y macOS las tiñe según la barra,
+como los iconos del sistema. Conectada es el hexágono relleno con la marca
+recortada; conectando, el contorno tenue con un tramo opaco que avanza; y
+atención, una insignia rellena con la exclamación recortada. Antes, conectada
+y conectando eran verdes y atención usaba una insignia naranja, que no se
+adaptaban a una barra tintada ni a «Aumentar contraste».
+
+### Fase 4: alta
+
+Al pulsar **Conectar**, el formulario sigue a la vista y desactivado, así que
+la persona ve qué datos se están usando. La barra inferior muestra el paso en
+curso y su resultado: «Guardando la conexión…», «Autoriza la conexión en
+macOS», «Conectando con <servidor>…», el código, un error, una cancelación o
+una conexión guardada sin conectar, con sus acciones (Cancelar, Introducir
+código, Revisar datos, Reintentar, Conectar, Editar datos o Cerrar). Solo una
+conexión confirmada, con el estado comprobado y sin autorización pendiente,
+conserva la pantalla de confirmación. Antes, una pantalla centrada sustituía
+el formulario desde el primer momento y un error obligaba a volver a él para
+ver los datos. La ventana del código no cambia en esta fase.
+
+La prueba de interacción abre el alta con un intento de muestra. Comprueba que
+el servidor sigue visible y desactivado mientras conecta, con el indicador de
+progreso, que un error mantiene los datos y que Retorno («Revisar datos») los
+vuelve editables. También comprueba que una conexión confirmada muestra su
+pantalla y Retorno la cierra. Espera cada condición con un plazo máximo en
+lugar de pausas fijas. Con la versión anterior, la prueba falla. No pulsa
+Cancelar: sin un intento real, cancelar pediría al ayudante detener un túnel.
+SwiftUI dibuja los textos de la barra sin vistas de AppKit, así que su
+redacción se revisa en las capturas. El foco al volver a los datos tampoco se
+comprueba, porque la ventana de prueba no llega a ser la activa.
+
+La revisión de Codex detectó que, mientras conectaba, «Conectando con…» tapaba
+un estado sin comprobar. Ahora la autorización pendiente y el estado sin
+comprobar tienen prioridad, como en la pantalla de resultado. Quedan para
+revisión manual VoiceOver, que no anuncia los cambios de la barra (tampoco lo
+hacía antes), el foco tras «Revisar datos» y textos muy largos a 520 pt.
+
+### Fase 6: limpieza del sistema de diseño
+
+Se retiró lo que ninguna pantalla usaba y solo aparecía en la referencia
+visual: la escala `Elevacion`, `Sombra`, el modificador `.superficie(_:)`, el
+vidrio a medida (`NivelVidrio`, `.vidrio` y `.grupoVidrio`), `EstiloPresion` y
+los colores `superficieElevada`, `superficieFlotante`, `brillo` y `bordeLuz`.
+La referencia visual pierde las secciones «Profundidad» y «Liquid Glass», y
+sus muestras usan un fondo propio. `STYLE_GUIDE.md` describe solo lo que
+existe: la profundidad y el vidrio los aportan los componentes del sistema. Las
+pantallas de la app no cambian.
+
+## Revisión de octubre de 2026
+
 Revisión y refinamiento del 28–29 de octubre de 2026. No se instaló, publicó ni
 distribuyó una versión. La prueba VPN autorizada se realizó con la copia
 instalada, 3.3.0 (159); los cambios locales se comprobaron por separado.

@@ -59,7 +59,9 @@ final class CicloVidaMac {
         let sufijo = duracion.map { " suspension_s=\($0)" } ?? ""
         Log.escribir("ciclo estado=\(origen)\(sufijo)")
         modelo?.control?.reanudarSiHaceFalta()
-        modelo?.refrescar()
+        // Tras dormir o recuperar la red, una recuperación pendiente espera a
+        // una consulta iniciada después de este momento.
+        modelo?.marcarReconciliacionPendiente()
         if reiniciarCorreo { SolicitudCodigo.reanudarLecturasInterrumpidas() }
     }
 }

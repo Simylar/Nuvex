@@ -224,6 +224,5 @@ struct NovedadesView: View {
                 .keyboardShortcut(.defaultAction)
         }
         .frame(width: 480, height: 540)
-        .fondoVentana()
     }
 }

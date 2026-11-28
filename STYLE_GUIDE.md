@@ -1,12 +1,14 @@
 # Guía de estilo de Nuvex
 
-Esta guía documenta el lenguaje visual de Nuvex tal como está implementado. Es la referencia para cualquier pantalla nueva: si un valor no aparece aquí, no debería aparecer en el código.
+Esta guía documenta la interfaz de Nuvex. Para una pantalla nueva, parte del control estándar de SwiftUI o AppKit y conserva sus estados y dimensiones. Usa los tokens de Nuvex para la composición y para la semántica propia de una conexión.
 
-- **Tokens y componentes:** [`Nuvex/Sources/Nuvex/Diseno.swift`](Nuvex/Sources/Nuvex/Diseno.swift). Es la única fuente de colores, tipografía, espaciado, radios, materiales, sombras y movimiento.
+- **Referencia principal:** [Diseñar para macOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos) y los [recursos oficiales de Apple](https://developer.apple.com/design/resources/).
+- **Exploración anterior:** [Calm Security](docs/calm-security.md) conserva la auditoría y la evidencia de aquella iteración aislada.
+- **Tokens y componentes:** [`Nuvex/Sources/Nuvex/Diseno.swift`](Nuvex/Sources/Nuvex/Diseno.swift). Es la única fuente de colores, tipografía, espaciado, radios y movimiento.
 - **Referencia visual interactiva:** [`Nuvex/Sources/Nuvex/GuiaEstilo.swift`](Nuvex/Sources/Nuvex/GuiaEstilo.swift), solo en compilaciones de depuración (ver [Cómo verla](#cómo-ver-la-referencia-visual)).
 - **Capturas de referencia:** [`docs/guia-estilo/`](docs/guia-estilo/).
 
-> Nuvex es una app nativa en SwiftUI, no una web. Los *design tokens* son constantes de Swift (`Paleta`, `Tipo`, `Espacio`, `Radio`, `Borde`, `Sombra`, `Elevacion`, `NivelVidrio`, `Movimiento`, `Tamano`) en lugar de variables CSS. Cumplen la misma función: cada valor tiene un nombre semántico y se define una sola vez.
+> Nuvex es una app nativa en SwiftUI, no una web. Los *design tokens* son constantes de Swift (`Paleta`, `Tipo`, `Espacio`, `Radio`, `Borde`, `Movimiento`, `Tamano`) en lugar de variables CSS. Cumplen la misma función: cada valor tiene un nombre semántico y se define una sola vez.
 
 | Claro | Oscuro |
 | --- | --- |
@@ -21,7 +23,7 @@ Esta guía documenta el lenguaje visual de Nuvex tal como está implementado. Es
 4. [Espaciado y dimensiones](#4-espaciado-y-dimensiones)
 5. [Bordes y geometría](#5-bordes-y-geometría)
 6. [Materiales Liquid Glass](#6-materiales-liquid-glass)
-7. [Profundidad y sombras](#7-profundidad-y-sombras)
+7. [Profundidad](#7-profundidad)
 8. [Componentes](#8-componentes)
 9. [Estados interactivos](#9-estados-interactivos)
 10. [Iconografía](#10-iconografía)
@@ -59,8 +61,9 @@ Estas referencias orientan las decisiones de producto. Las API y los respaldos d
 | Pantalla | Estructura | Vidrio | Contenido |
 | --- | --- | --- | --- |
 | Panel de la barra de menús | Menú transitorio con lista de VPN | La ventana `MenuBarExtra` (del sistema) | Filas, avisos y elementos de menú, planos |
-| Ajustes | `NavigationSplitView`: barra lateral + detalle | Barra lateral, barra de acciones y botones (sistema) | `Form` agrupado del sistema |
-| Bienvenida, código, novedades, exportar, importar | Ventanas auxiliares | Solo los botones | Texto y controles sobre `fondo` |
+| Ajustes | `NavigationSplitView`: barra lateral + detalle | Barra lateral y barra de acciones (sistema) | `Form` agrupado del sistema |
+| Bienvenida, novedades, exportar, importar | Ventanas auxiliares | Ninguno propio | Texto y controles sobre el fondo de ventana del sistema |
+| Código de verificación | `NSPanel` flotante con altura según el contenido | Apariencia estándar del sistema | Cabecera centrada, campo redondeado y botones estándar junto a la tarea |
 
 **Auditoría de contenedores**
 
@@ -78,13 +81,13 @@ Estas referencias orientan las decisiones de producto. Las API y los respaldos d
 | Novedades entre dos separadores | Cabecera y notas en un solo desplazamiento; «Continuar» en la barra de acciones | Menos líneas; el texto se funde bajo la barra del sistema |
 | Estados vacíos del panel compuestos a mano | Componente `EstadoVacio` | Misma jerarquía en los tres casos |
 | Secciones de la guía separadas por líneas | Número, título y 64 pt de aire (`Espacio.seccion`) | Aspecto editorial, sin divisores |
+| Botones de vidrio (`.glass`, `.glassProminent`) en formularios, filas y diálogos | Botones estándar (`.bordered`, `.borderedProminent`) con la forma que elige macOS | El vidrio es para lo que flota; los botones del contenido son los de Ajustes del Sistema |
+| Fondo grafito propio (`#16171A`) y niebla `#F5F5F7` | Fondo de ventana y de formulario del sistema | Coincide con Ajustes del Sistema y sigue Aumentar contraste sin código propio |
 
 **Fase de pulido** (esta versión). Lo que impedía el nivel premium y cómo se resolvió:
 
 | Problema | Decisión |
 | --- | --- |
-| En claro, superficie, superficie elevada y flotante eran el mismo blanco sin regla que las distinguiera | Escala `Elevacion` (base, contenido, elevado, flotante): cada plano fija a la vez superficie, borde y sombra. Nuevo `superficieFlotante` (`#313236` en oscuro) |
-| Sombras cortas (r 6–18) que se leían como borde gris | Dos capas: contacto nítida y ambiental amplia (r 10–28) y más tenue |
 | `textoTerciario` en claro daba 3,0:1 y se veía apagado | `#838388` (3,5:1) y `#808085` en oscuro (4,6:1): supera 3:1 en todas las superficies |
 | Salto pequeño entre el título de portada y los de sección; entradillas al tamaño del cuerpo | `Tipo.portada` (26 pt) y `Tipo.entradilla` (15 pt) |
 | Botón destructivo gris, igual que los demás | `estiloBoton(.destructivo)`: texto `errorTexto` con el borde del sistema |
@@ -98,7 +101,7 @@ Estas referencias orientan las decisiones de producto. Las API y los respaldos d
 
 **Principios**
 
-1. **Nativo primero.** Controles, formularios, menús, diálogos, la barra lateral y las barras son los del sistema. Solo se dibuja a medida lo que el sistema no ofrece: la fila de una VPN, el campo del código y los iconos de Ajustes.
+1. **Nativo primero.** Usa los controles, formularios, menús, diálogos, barras y materiales del sistema. Compón lo específico de una VPN a partir de esos elementos y deja a macOS el foco y los estados de interacción.
 2. **Composición antes que efectos.** La jerarquía la dan la alineación, el espacio, la tipografía y el peso; no los bordes ni las sombras.
 3. **Vidrio para el cromo; opaco para el contenido.**
 4. **El estado es lo primero.** En cada pantalla se entiende de un vistazo qué está conectado, qué falla y qué hacer.
@@ -106,16 +109,16 @@ Estas referencias orientan las decisiones de producto. Las API y los respaldos d
 
 **Identidad propia de Nuvex**
 
-- Grafito en oscuro (`#16171A`), nunca negro puro.
+- Fondos, materiales y forma de los controles del sistema: Nuvex no fija un fondo propio.
 - Círculos de estado al estilo del Centro de control, con el acento al conectar.
-- Iconos de Ajustes en cuadrados de color con reflejo superior; cada conexión conserva su tono.
+- Iconos de Ajustes en cuadrados de color con reflejo superior; todas las conexiones comparten un tono.
 - El logotipo hexagonal en degradado cian–índigo, reservado para los momentos de marca: bienvenida, novedades, actualización y estado vacío.
 
 ## 2. Paleta de colores
 
 Todos los colores están en `Paleta`. Los de superficie y borde se resuelven según la apariencia y se refuerzan con **Aumentar contraste**. Los de estado son los colores del sistema; los valores de las tablas son los que resuelve macOS 27.
 
-Claro y oscuro **no son una inversión**. En claro, todas las superficies son blancas sobre la niebla `#F5F5F7` y la profundidad la dan las sombras. En oscuro la dan la luminosidad (cada plano sube unos 9 puntos: `#16171A` → `#1F2023` → `#28292D` → `#313236`) y una línea de luz en el borde superior; la sombra solo asienta el borde.
+Las ventanas y los formularios usan el fondo del sistema (`#FFFFFF` y `#1E1E1E` en macOS 27). La única superficie propia, `superficie`, solo aparece en las muestras de la referencia visual (`#FFFFFF` y `#1F2023`). La profundidad la dan el sistema y las secciones del `Form`.
 
 ### Marca
 
@@ -125,18 +128,14 @@ Solo para la marca. Nunca para indicar estados.
 | --- | --- | --- |
 | `Paleta.marcaCian` | `#35C5FA` | Inicio del degradado del logotipo |
 | `Paleta.marcaAzul` | `#5278F7` | Centro del degradado |
-| `Paleta.marcaIndigo` | `#7650EC` | Final del degradado; décimo tono de conexión |
+| `Paleta.marcaIndigo` | `#7650EC` | Final del degradado |
 
 ### Superficies
 
 | Token | Claro | Oscuro | Uso |
 | --- | --- | --- | --- |
-| `Paleta.fondo` | `#F5F5F7` | `#16171A` | Ventanas propias (`fondoVentana()`) |
-| `Paleta.fondoFormulario` | fondo de ventana del sistema (`#FFFFFF` en macOS 27) | `#16171A` | Formularios agrupados (`formularioNuvex()`). En claro es el del sistema: las secciones ya contrastan con él |
-| `Paleta.superficie` | `#FFFFFF` | `#1F2023` | Plano 1 · contenido (`.superficie(.contenido)`) |
-| `Paleta.superficieElevada` | `#FFFFFF` | `#28292D` | Plano 2 · elevado; vidrio regular con «Reducir transparencia» |
-| `Paleta.superficieFlotante` | `#FFFFFF` | `#313236` | Plano 3 · flotante sin vidrio; vidrio flotante con «Reducir transparencia» |
-| `Paleta.campo` | `#FFFFFF` | `#FFFFFF` 6 % | Fondo del campo destacado (blanco en claro, como los campos de macOS) |
+| Fondo de ventana del sistema | `#FFFFFF` | `#1E1E1E` | Ventanas propias y formularios agrupados (`formularioNuvex()`). Lo pone macOS; Nuvex no lo sustituye |
+| `Paleta.superficie` | `#FFFFFF` | `#1F2023` | Muestras de la referencia visual |
 | `Paleta.relleno` | `#000000` 5 % | `#FFFFFF` 7 % | Fila bajo el puntero, fichas |
 | `Paleta.rellenoIntenso` | `#000000` 9 % | `#FFFFFF` 12 % | Fila pulsada, círculo neutro, pista de progreso |
 
@@ -146,11 +145,7 @@ Solo para la marca. Nunca para indicar estados.
 | --- | --- | --- | --- |
 | `Paleta.borde` | `#000000` 8 % | `#FFFFFF` 9 % | ×2,5 |
 | `Paleta.bordeFuerte` | `#000000` 14 % | `#FFFFFF` 16 % | ×2 |
-| `Paleta.bordeLuz` | `#000000` 8 % | `#FFFFFF` 14 % | ×2 |
-| `Paleta.brillo` | `#FFFFFF` 70 % | `#FFFFFF` 18 % | — |
 
-- `bordeLuz` es el borde superior de una superficie elevada. En oscuro es una línea de luz que la separa del fondo; en claro coincide con `borde`.
-- `brillo` es el reflejo del vidrio de respaldo (macOS 14 y 15).
 
 ### Acento y estados (símbolos, indicadores, rellenos)
 
@@ -172,8 +167,8 @@ Sobre **vidrio** (panel de la barra de menús, barra lateral), el texto usa los 
 | Token | Claro | Oscuro | Contraste (claro / oscuro) | Uso |
 | --- | --- | --- | --- | --- |
 | `.primary` | — | — | — | Títulos, nombres, valores |
-| `Paleta.textoSecundario` | `#6E6E73` | `#A1A1A6` | 4,7:1 / 7,0:1 sobre `fondo`; 5,0:1 en oscuro sobre `superficieFlotante` | Descripciones, pies de sección, metadatos |
-| `Paleta.textoTerciario` | `#838388` | `#808085` | 3,5:1 / 4,6:1 sobre `fondo` | Solo lo que repite algo visible: atajos, números de sección, «Sin cambios». Nunca información nueva |
+| `Paleta.textoSecundario` | `#6E6E73` | `#A1A1A6` | 5,1:1 / 6,5:1 sobre la ventana; 4,8:1 / 5,1:1 sobre las secciones de un formulario | Descripciones, pies de sección, metadatos |
+| `Paleta.textoTerciario` | `#838388` | `#808085` | 3,8:1 / 4,2:1 sobre la ventana; 3,3:1 como mínimo en secciones oscuras | Solo lo que repite algo visible: atajos, números de sección, «Sin cambios». Nunca información nueva |
 | `Paleta.exitoTexto` | `#1E7B34` | `#30DB5B` | 5,3:1 / 8,9:1 sobre `superficie` | Texto de éxito |
 | `Paleta.avisoTexto` | `#B25000` | `#FFB340` | 5,2:1 / 9,1:1 | Texto de atención |
 | `Paleta.errorTexto` | `#D70015` | `#FF6961` | 5,4:1 / 5,8:1 | Texto de error |
@@ -189,7 +184,7 @@ Sobre **vidrio** (panel de la barra de menús, barra lateral), el texto usa los 
 | `Paleta.grafito` | `#3A3B40` | `#4A4B50` | Automatización |
 | `Paleta.iconoAyudante` | índigo del sistema | índigo del sistema | Ayudante de red |
 | `Paleta.iconoCorreo` | rojo del sistema | rojo del sistema | Cuenta de Google |
-| `Paleta.conexiones` | azul, verde azulado, índigo, morado, rosa, naranja, verde, cian, menta y `marcaIndigo` | | Tono estable por conexión (`ColorConexion.para(id)`) |
+| `Paleta.conexion` | azul del sistema | azul del sistema | Todas las conexiones (`ColorConexion.para(id)`); el color queda para el estado |
 
 ## 3. Tipografía
 
@@ -202,13 +197,13 @@ SF Pro, mediante los estilos de texto del sistema (`Tipo`). Respetan el tamaño 
 | `Tipo.entradilla` | `.title3` | 15 pt | 20 pt | Regular | Una o dos frases bajo el título de una pantalla, siempre en `textoSecundario` |
 | `Tipo.titulo` | `.title2` | 17 pt | 22 pt | Semibold | Cabecera de un detalle (conexión, Ayudante, Cuenta de Google, actualización) |
 | `Tipo.encabezado` | `.headline` | 13 pt | 16 pt | Bold | Título del panel y de diálogos; secciones de notas |
-| `Tipo.cuerpoEnfasis` | `.body` | 13 pt | 16 pt | Medium | Nombre de una conexión, título de un paso |
-| `Tipo.cuerpo` | `.body` | 13 pt | 16 pt | Regular | Texto general |
+| `Tipo.cuerpoEnfasis` | `.body` | 13 pt | 16 pt | Medium | Título de un paso, función en Permisos, mensaje del panel del código |
+| `Tipo.cuerpo` | `.body` | 13 pt | 16 pt | Regular | Texto general; nombre de una conexión en el panel |
 | `Tipo.apoyo` | `.callout` | 12 pt | 15 pt | Regular | Explicaciones, detalle de un paso, barra de acciones |
-| `Tipo.nota` | `.caption` | 10 pt | 13 pt | Regular | Estado de una fila, subtítulos |
+| `Tipo.estadoFila` | `.subheadline` | 11 pt | 14 pt | Regular | Estado bajo el nombre de una fila del panel, con la densidad del Centro de control |
+| `Tipo.nota` | `.caption` | 10 pt | 13 pt | Regular | Detalles del túnel, avisos del panel, subtítulos |
 | `Tipo.etiqueta` | `.caption2` | 10 pt | 13 pt | Semibold | Pastillas, rótulos en mayúsculas |
 | `Tipo.mono` / `Tipo.monoNota` | `.body` / `.caption` monoespaciada | 13 / 10 pt | 16 / 13 pt | Regular | Servidores, comandos, huellas |
-| `Tipo.codigo` | `.title2` monoespaciada | 17 pt | 22 pt | Semibold | Código de verificación |
 | `Tipo.simboloVacio` | `.title2` | 17 pt | — | — | Símbolo de un estado vacío |
 
 **Jerarquía.**
@@ -240,28 +235,27 @@ Retícula de 2 pt (`Espacio`):
 
 - **Panel:** el margen exterior `s` más el margen de fila `m` suman 14 pt. El título, los círculos, los símbolos de los avisos y los elementos de menú comparten ese borde izquierdo. El texto de los avisos se alinea con los nombres: `m + circuloEstado + l`.
 - **Ajustes:** la cabecera de la conexión es la primera sección del formulario, así que su icono se alinea con el texto de las secciones. Los extremos de la barra de acciones coinciden con los bordes de las secciones. Esto se cumple hasta los 704 pt de `columnaFormulario` (con margen `xxl`) y también cuando el formulario se centra en ventanas anchas.
-- **Primer uso:** cabecera, campos y opciones pertenecen al mismo `Form`. La acción principal permanece en la barra inferior y el contenido se desplaza al abrir opciones avanzadas.
+- **Primer uso:** cabecera, campos y opciones pertenecen al mismo `Form`. La acción principal permanece en la barra inferior y el contenido se desplaza al abrir opciones avanzadas. Al conectar, el formulario sigue a la vista y desactivado; el progreso, el resultado y sus acciones ocupan la barra inferior. Solo una conexión confirmada muestra la pantalla de confirmación.
 
 ### Tamaños de componentes (`Tamano`)
 
 | Token | Valor | Uso |
 | --- | --- | --- |
-| `Tamano.panel` | 360 | Ancho del panel: espacio para estado legible y acciones explícitas |
+| `Tamano.panel` | 340 | Ancho del panel: estado legible y acciones explícitas («Desconectar», «Reconectar») en una línea |
 | `Tamano.codigoAnchoIdeal` / `codigoAnchoMinimo` | 360 / 300 | Ventana del código: ancho normal y mínimo en pantallas estrechas |
-| `Tamano.codigoAltoIdeal` / `codigoAltoMinimo` / `codigoAltoMaximo` | 340 / 280 / 560 | Inicia a 340 pt, solo se reduce si la pantalla no permite los márgenes y admite redimensionarse hasta 560 pt; el contenido se desplaza si hace falta |
+| `Tamano.codigoAltoIdeal` | 340 | Tamaño provisional antes de medir el contenido real. El panel se ajusta al mensaje y al área visible |
 | `Tamano.columnaFormulario` | 704 | Ancho máximo de las secciones de un `Form` agrupado en macOS 27 (medido). La barra de acciones usa la misma columna |
 | `Tamano.filaPanel` | 40 | Alto mínimo de una fila del panel |
 | `Tamano.circuloEstado` | 28 | Círculo de cada VPN; columna de símbolos de los avisos |
 | `Tamano.iconoLista` | 22 | Icono de la barra lateral y de listas |
 | `Tamano.iconoCabecera` | 40 | Icono de la cabecera de un detalle |
-| `Tamano.iconoDestacado` | 52 | Icono de un diálogo (código) |
 | `Tamano.logoTarjeta` / `logoPantalla` | 56 / 72 | Logotipo en la actualización / en pantallas completas |
 | `Tamano.indicador` | 7 | Punto de estado |
 | `Tamano.pastilla` / `puntoPastilla` | 18 / 6 | Alto mínimo de una pastilla y su punto |
 | `Tamano.botonIcono` | 18 | Área de un botón de solo icono sin borde (copiar) |
 | `Tamano.simboloPequeno` / `simboloCirculo` / `simboloDestacado` | 10 / 12 / 44 | Chevron, símbolo del círculo, símbolo de resultado |
 
-Ventanas: añadir conexión, 520 × 620 ideal y mínimo 520 × 520, redimensionable; código, 360 × 340 ideal con rango 300 × 280–560 y límites del `visibleFrame`; novedades, 480 × 540; exportar, 520 × 600; importar, 540 × 560; Ajustes, mínimo 780 × 580. La ventana del código usa nivel flotante, por debajo de menús y alertas, se centra en la pantalla activa, escalona solicitudes simultáneas y vuelve a ajustarse al cambiar de monitor.
+Ventanas: añadir conexión, 520 × 620 ideal y mínimo 520 × 520, redimensionable; código, 360 pt de ancho inicial y altura según el contenido; novedades, 480 × 540; exportar, 520 × 600; importar, 540 × 560; Ajustes, mínimo 780 × 580. La ventana del código usa nivel flotante, por debajo de menús y alertas. Al abrir se centra en el área visible, escalona solicitudes simultáneas y ajusta la altura sin mover el borde superior cuando hay espacio.
 
 ## 5. Bordes y geometría
 
@@ -271,15 +265,15 @@ Todas las esquinas son continuas (`RoundedRectangle.nuvex(_:)`).
 | --- | --- | --- |
 | `Radio.xs` | 4 | Barras pequeñas |
 | `Radio.s` | 6 | Elementos de menú (alto ≤ 24 pt) |
-| `Radio.m` | 10 | Filas del panel, campo destacado (alto 28–44 pt) |
-| `Radio.l` | 14 | Superficies (`.superficie`) y muestras |
+| `Radio.m` | 10 | Filas del panel |
+| `Radio.l` | 14 | Muestras de la referencia visual |
 | `Radio.xl` | 20 | Contenedores grandes (reservado) |
 | `Radio.xxl` | 26 | Hojas propias (reservado) |
 | `Radio.icono(lado)` | lado × 0,2237 | Iconos cuadrados, en la proporción de los iconos de macOS |
 | `Capsule()` | — | Botones y pastillas |
 
 - **Concentricidad:** radio interior = radio exterior − margen. Si unas esquinas anidadas se ven pellizcadas o abiertas, la interior no es concéntrica.
-- **Grosores (`Borde`):** `fino` 0,5 pt (un píxel en Retina), `regular` 1 pt (campo con foco o error), `foco` 3 pt (halo del campo destacado).
+- **Grosores (`Borde`):** `fino` 0,5 pt (un píxel en Retina) y `regular` 1 pt.
 - **Trazo de las superficies:** centrado (`stroke`), no `strokeBorder`. Con radios grandes, la forma interior continua deja muescas de un píxel en los lados.
 
 ## 6. Materiales Liquid Glass
@@ -291,55 +285,23 @@ Todas las esquinas son continuas (`RoundedRectangle.nuvex(_:)`).
 | Ventana del panel de la barra de menús | Liquid Glass | macOS (`MenuBarExtra` `.window`) |
 | Barra lateral de Ajustes | Liquid Glass (grande, no cambia de claro a oscuro) | macOS (`NavigationSplitView`) |
 | Barra de acciones de una conexión | Efecto de borde de desplazamiento | macOS (`safeAreaBar`, a través de `.barraAcciones`) |
-| Botones | `.glassProminent` (principal) / `.glass` | macOS (`estiloBoton`) |
+| Botones del contenido | Sin vidrio propio: `.borderedProminent` (principal) / `.bordered` | macOS (`estiloBoton`) |
 | Menús, popovers, diálogos | Liquid Glass | macOS |
 | Filas, círculos, avisos, formularios, textos | **Opacos** | — |
 
-`.vidrio(_:en:tinte:interactivo:respaldo:)` existe solo para un **control flotante a medida** que el sistema no ofrezca. Hoy ninguna pantalla lo necesita; la referencia visual lo muestra como especificación.
-
-| Nivel | macOS 26+ | Respaldo en 14–15 | Sombra |
-| --- | --- | --- | --- |
-| `.sutil` | Glass regular | `.ultraThinMaterial` + borde con `brillo` | ninguna |
-| `.regular` | Glass regular | `.thinMaterial` + borde con `brillo` | `sutil` |
-| `.flotante` | Glass regular | `.regularMaterial` + borde con `brillo` | `flotante` |
+Nuvex no define vidrio propio: todo el Liquid Glass lo aporta un componente del sistema. Si alguna vez hiciera falta un control flotante a medida, se añadiría junto con la pantalla que lo use.
 
 **Reglas de uso**
 
 - Nunca vidrio sobre vidrio. Dentro de una superficie de vidrio, los controles son opacos (los círculos del panel) o botones del sistema.
-- Varios vidrios cercanos van en un solo `.grupoVidrio()`.
 - El tinte se reserva para la acción principal o un elemento con función distinta, y usa colores del sistema.
 - No se usa la variante `clear`: Nuvex no pone vidrio sobre fotografías ni vídeo.
 - No se fuerzan fondos propios en barras o barras de herramientas: bloquean el vidrio y el efecto de borde.
 - En macOS el vidrio se atenúa cuando la ventana pierde el foco. Es el comportamiento esperado, no un fallo.
 
-## 7. Profundidad y sombras
+## 7. Profundidad
 
-La profundidad es una escala de cuatro planos (`Elevacion`). Cada plano fija **a la vez** su superficie, su borde y su sombra, para que nunca se combinen por separado:
-
-```swift
-resumen.superficie(.elevado)               // superficieElevada + línea de luz + Sombra.sutil
-popoverPropio.superficie(.flotante, radio: Radio.xl)
-```
-
-| Plano | Superficie | Borde | Sombra | Ejemplo |
-| --- | --- | --- | --- | --- |
-| 0 · `base` | `fondo` `#F5F5F7` / `#16171A` | ninguno | ninguna | Ventanas propias (`fondoVentana()`) |
-| 1 · `contenido` | `superficie` `#FFFFFF` / `#1F2023` | `borde` | ninguna | Muestras, estado vacío fuera de una lista. Las secciones de un `Form` son el plano 1 del sistema |
-| 2 · `elevado` | `superficieElevada` `#FFFFFF` / `#28292D` | `bordeLuz` → `borde` | `sutil` | Una unidad que se lee sola sobre el contenido; `GroupBox` es su equivalente nativo |
-| 3 · `flotante` | `superficieFlotante` `#FFFFFF` / `#313236` | `bordeLuz` → `borde` | `flotante` | Respaldo opaco de lo que flota. Lo normal es el vidrio del sistema (barras, menús, panel) |
-
-**Criterios.**
-- Sube un plano solo si el elemento se mueve o se lee por encima de lo que tiene debajo. Agrupar no es elevar: para agrupar basta el espacio.
-- Un plano nunca contiene otro plano más alto que él mismo más uno.
-- El vidrio no forma parte de esta escala: es el material de lo que navega o flota (sección 6).
-
-`.sombra(_:)` usa dos capas, como la luz real: una de contacto corta y nítida que asienta el borde, y una ambiental amplia y muy tenue que da la altura. En oscuro, la opacidad se multiplica por 3.
-
-| Nivel | Contacto | Ambiental | Uso |
-| --- | --- | --- | --- |
-| `Sombra.sutil` | negro 5 %, r 1, y 0,5 | negro 5 %, r 10, y 3 | Plano elevado, vidrio regular |
-| `Sombra.media` | negro 5 %, r 1, y 0,5 | negro 8 %, r 18, y 6 | Reservado |
-| `Sombra.flotante` | negro 6 %, r 1,5, y 1 | negro 10 %, r 28, y 12 | Plano flotante, vidrio flotante a medida |
+Nuvex no define planos ni sombras propios. La profundidad la dan el sistema (ventanas, menús, popovers y el vidrio del cromo) y las secciones del `Form` agrupado. Para agrupar un resumen se usa `GroupBox`.
 
 ## 8. Componentes
 
@@ -347,11 +309,11 @@ popoverPropio.superficie(.flotante, radio: Radio.xl)
 
 ```swift
 Button("Guardar", action: guardar)
-    .estiloBoton(.principal)             // cápsula con tinte (glassProminent)
+    .estiloBoton(.principal)             // botón con tinte del sistema (borderedProminent)
     .keyboardShortcut("s", modifiers: .command)
 
 Button("Revertir", action: revertir)
-    .estiloBoton(.secundario)            // cápsula neutra (glass)
+    .estiloBoton(.secundario)            // botón con borde del sistema (bordered)
 
 Button("Ahora no", action: cerrar)
     .buttonStyle(.link)
@@ -379,15 +341,12 @@ formulario
     }
 ```
 
-En macOS 26 o posterior es `safeAreaBar(edge: .bottom)`: el formulario se desvanece bajo la barra y los botones son el único vidrio. En macOS 14 y 15 es una barra con `.bar` y un separador.
+En macOS 26 o posterior es `safeAreaBar(edge: .bottom)`: el formulario se desvanece bajo la barra y los botones son los estándar del sistema. En macOS 14 y 15 es una barra con `.bar` y un separador.
 
 ### Campos
 
 - En formularios: `TextField`/`SecureField` del sistema, con `prompt:` de ejemplo.
-- Campo destacado (un solo dato protagonista): `.campoDestacado(enfocado:error:)`.
-  - En reposo: fondo `campo` y borde `bordeFuerte`.
-  - Con foco: borde de acento de 1 pt y halo de 3 pt al 28 %.
-  - Con error: lo mismo en `error`.
+- En un panel auxiliar, el código de verificación usa `TextField` con `.roundedBorder` y el anillo de foco del sistema. `@FocusState` indica qué campo recibe el foco inicial.
 - La validación va debajo del campo, con un `Label` en `Paleta.avisoTexto`, y solo después de escribir o de intentar guardar.
 
 ### Selects, interruptores y segmentos
@@ -420,7 +379,7 @@ Label {
 
 ### Agrupar un resumen
 
-`GroupBox` del sistema; por ejemplo, un resumen con varios resultados independientes. `.superficie(_:)` solo para muestras y casos en que el límite sea información.
+`GroupBox` del sistema; por ejemplo, un resumen con varios resultados independientes.
 
 ### Onboarding de automatización
 
@@ -466,20 +425,20 @@ IconoCuadrado(simbolo: "shield.lefthalf.filled", color: Paleta.iconoAyudante,
 
 `FilaVPN` tiene:
 - un círculo opaco de 28 pt: `rellenoIntenso` en neutro, acento al conectar y el color del estado al 16 % cuando requiere atención;
-- el nombre en `cuerpoEnfasis` y el estado en `apoyo` con cifras tabulares, para dar legibilidad a la información principal;
+- el nombre en `cuerpo` y el estado en `estadoFila` con cifras tabulares: la densidad de los módulos del Centro de control;
 - un accesorio a la derecha con la acción explícita y un botón de detalles cuando corresponde. Los atajos `⌘1…⌘9` siguen disponibles.
 
 Cuando está desconectada, toda la fila es un botón con `EstiloFila` y el texto «Conectar». En los demás estados, la acción tiene un botón explícito: Desconectar, Reconectar, Cancelar, Añadir o Completar. El círculo es un indicador decorativo y no duplica controles para VoiceOver. «Código…» trae al frente la ventana de verificación existente. Los detalles se abren con un botón accesible, sin depender de un gesto sobre el texto.
 
 ### Navegación
 
-- **Barra lateral:** `List` con `.listStyle(.sidebar)`, iconos cuadrados de 22 pt y, al pie, «+ −» y «⋯» como botones sin borde.
+- **Barra lateral:** `List` con `.listStyle(.sidebar)`: primero la sección «Conexiones» y debajo «Nuvex» (General, Actualización, Ayudante de red, Automatización y Cuenta de Google); iconos cuadrados de 22 pt y, al pie, «+ −» y «⋯» como botones sin borde.
 - **Elementos de menú del panel:** `ElementoMenu`, con resaltado de acento en `Radio.s` y atajo alineado a la derecha.
 
 ### Diálogos, menús, popovers y tooltips
 
 - Confirmaciones con `confirmationDialog`: el título es una pregunta y el mensaje explica la consecuencia.
-- Las ventanas propias usan `fondoVentana()` y siguen el orden icono o logotipo, título, contenido y botones al pie (`.large`, el principal a la derecha).
+- Las ventanas propias usan el fondo de ventana del sistema y siguen el orden icono o logotipo, título, contenido y botones al pie (`.large`, el principal a la derecha).
 - Menús, popovers y tooltips (`.help`) son los del sistema.
 
 ### Copiar
@@ -491,10 +450,10 @@ Cuando está desconectada, toda la fila es un botón con `EstiloFila` y el texto
 | Estado | Tratamiento |
 | --- | --- |
 | **Hover** | Filas del panel: `relleno` en `Radio.m` (`EstiloFila`, animación `rapida`). Elementos de menú: acento con texto blanco. Botones del sistema: su propio brillo |
-| **Active / pulsado** | `EstiloFila`: `rellenoIntenso`. `EstiloPresion`: escala 0,92 y −6 % de brillo (solo brillo con «Reducir movimiento»). Botones del sistema: compresión del vidrio |
-| **Focus** | Anillo del sistema con «Acceso total con teclado». Campo destacado: borde y halo de acento |
+| **Active / pulsado** | `EstiloFila`: `rellenoIntenso`. Botones del sistema: compresión del vidrio |
+| **Focus** | Anillo del sistema con «Acceso total con teclado» |
 | **Seleccionado** | Selección del sistema en la barra lateral |
-| **Disabled** | Controles del sistema: atenuación nativa. `EstiloFila`: 45 %. `EstiloPresion`: 50 %. El motivo se explica con `.help` |
+| **Disabled** | Controles del sistema: atenuación nativa. `EstiloFila`: 45 %. El motivo se explica con `.help` |
 | **Loading** | `ProgressView` pequeño y un texto en gerundio; el botón que lo inició queda desactivado |
 | **Error** | Símbolo en `error` y texto en `errorTexto`, seleccionable |
 | **Success** | Símbolo en `exito` y confirmación en `exitoTexto` o `textoSecundario` |
@@ -536,12 +495,12 @@ Cuando está desconectada, toda la fila es un botón con `EstiloFila` y el texto
 
 ## 12. Diseño adaptable
 
-- **Panel:** 320 pt de ancho; con más de 8 conexiones, la lista se desplaza dentro de 8 filas de alto.
+- **Panel:** 340 pt de ancho; la cabecera resume el conjunto («1 conectada · 1 conectando») sin ocultar las VPN activas; con más de 8 conexiones, la lista se desplaza dentro de 8 filas de alto.
 - **Ajustes:** barra lateral de 210–300 pt y detalle flexible; mínimo 780 × 580. Revisado a 780 × 580, 820 × 640 y 1180 × 820. Las secciones crecen hasta 704 pt y después se centran; la barra de acciones sigue la misma columna.
 - **Permisos en General:** resumen de acciones para funciones utilizadas; hasta tres filas con función, motivo y acción concreta. El despliegue nativo muestra las restantes y la autorización conjunta. Una función opcional sin configurar no se marca como permiso faltante; un estado desconocido conserva esa incertidumbre.
-- **Diálogos:** ancho fijo y alto según el contenido. La ventana del código inicia compacta a 360 × 340 pt y permanece en el nivel flotante estándar mientras la operación esté activa; los textos largos envuelven (`.fixedSize(horizontal: false, vertical: true)`).
+- **Diálogos:** altura según el contenido. La ventana del código permanece en el nivel flotante estándar mientras la operación esté activa. Los textos largos envuelven y el contenido se desplaza cuando no cabe en la pantalla. Los botones quedan junto al campo y al mensaje vigente.
 - **Truncado:** nombres y servidores en una línea; valores técnicos largos con truncado central.
-- **Versiones:** macOS 14 o posterior. Las API de macOS 26 (vidrio, `safeAreaBar`, botones de vidrio) se comprueban solo en `Diseno.swift`, con respaldo en 14 y 15.
+- **Versiones:** macOS 14 o posterior. Las API de macOS 26 (vidrio y `safeAreaBar`) se comprueban solo en `Diseno.swift`, con respaldo en 14 y 15. La app se compila con el SDK de las herramientas seleccionadas (macOS 27.2 en la Mac de desarrollo); `SDKROOT` lo sustituye.
 
 ## 13. Accesibilidad
 
@@ -552,17 +511,17 @@ Cuando está desconectada, toda la fila es un botón con `EstiloFila` y el texto
 - **VoiceOver:**
   - los botones de solo icono tienen `.accessibilityLabel`, y los iconos decorativos se ocultan;
   - cada fila de VPN expone su nombre y su estado;
-  - los resultados del primer uso tienen un encabezado semántico; la etiqueta de la barra distingue un estado sin comprobar de una conexión confirmada.
-- **Reducir movimiento:** `.animacion`, `Movimiento.aparicion` y `EstiloPresion` cambian a fundidos.
-- **Reducir transparencia:** el vidrio del sistema se vuelve más opaco; el de respaldo usa `superficieElevada` o `superficieFlotante` según su nivel. El contenido ya es opaco, así que la jerarquía no cambia.
+  - la confirmación del primer uso tiene un encabezado semántico; la etiqueta de la barra distingue un estado sin comprobar de una conexión confirmada.
+- **Reducir movimiento:** `.animacion` y `Movimiento.aparicion` cambian a fundidos.
+- **Reducir transparencia:** el vidrio del sistema se vuelve más opaco. El contenido ya es opaco, así que la jerarquía no cambia.
 
 ## 14. Reglas para pantallas nuevas
 
 1. Antes de dibujar, escribe el mapa de paneles: qué es navegación, qué es contenido y qué es transitorio.
 2. **Presupuesto de tarjetas: cero.** Antes de añadir un rectángulo, pregúntate si quitarle relleno, borde, sombra y radio cambiaría la información. Si no, quítalo.
 3. Usa componentes nativos (`Form`, `List`, `GroupBox`, `Picker`, `Toggle`, barras y menús). Dibuja a medida solo lo que no existe.
-4. Vidrio solo a través de componentes del sistema; `.vidrio` solo para un control flotante a medida. Nunca vidrio sobre vidrio ni vidrio en filas o tarjetas.
-5. Usa los valores de `Diseno.swift`; la profundidad, solo con `.superficie(_:)`. Prohibido en las vistas: colores literales, tamaños de letra fuera de símbolos en formas fijas, radios y márgenes numéricos, `.buttonStyle(.borderedProminent)`, `.formStyle(.grouped)` y `glassEffect` directos.
+4. Vidrio solo a través de componentes del sistema. Nunca vidrio sobre vidrio ni vidrio en filas o tarjetas.
+5. Usa los valores de `Diseno.swift`; la profundidad la dan los componentes del sistema. Prohibido en las vistas: colores literales, tamaños de letra fuera de símbolos en formas fijas, radios y márgenes numéricos, `.buttonStyle(.borderedProminent)`, `.formStyle(.grouped)` y `glassEffect` directos.
 6. Texto sobre superficies opacas: `textoSecundario` y los tonos `*Texto`. Sobre vidrio: estilos jerárquicos.
 7. Una sola acción con tinte por vista.
 8. Define todos los estados: default, hover, pressed, focus, disabled, loading, error, success y atención.
@@ -574,7 +533,7 @@ Antes de dar por terminada una pantalla:
 
 1. `bash Nuvex/scripts/capturas.sh` y revisa **ambas apariencias** de las pantallas reales, no solo la referencia. Incluye Ajustes a 780 × 580 y 1180 × 820.
 2. Comprueba alineaciones (bordes izquierdos compartidos), márgenes de la retícula, radios concéntricos y jerarquía tipográfica.
-3. Abre la referencia visual (`--guia-estilo`) y verifica sobre la ventana real el vidrio, el hover, la pulsación, el desactivado, la barra de acciones y la confirmación de copiar. En las capturas, el vidrio se dibuja con su respaldo porque se renderizan fuera de pantalla.
+3. Abre la referencia visual (`--guia-estilo`) y verifica sobre la ventana real el hover, la pulsación, el desactivado, la barra de acciones y la confirmación de copiar. En las capturas, la barra de acciones se dibuja con su respaldo porque se renderizan fuera de pantalla.
 4. Revisa «Texto y contraste»: ninguna fila informativa por debajo de AA.
 5. Repite con la ventana inactiva y con «Reducir transparencia», «Aumentar contraste» y «Reducir movimiento».
 6. Ejecuta las pruebas del repositorio: ningún cambio visual debe alterar el comportamiento.
@@ -606,7 +565,7 @@ cd Nuvex && swift build --build-system native --disable-sandbox
 
 ## 16. Flujos y complejidad progresiva
 
-- **Añadir conexión:** formulario directo con servidor, usuario y contraseña. Nombre opcional derivado del servidor válido. Importar es una alternativa en la barra de acciones. **Conectar** guarda, prepara e inicia en una sola acción. El resultado y los errores permanecen en la misma ventana. No hay portada o tutorial obligatorio.
+- **Añadir conexión:** formulario directo con servidor, usuario y contraseña. Nombre opcional derivado del servidor válido. Importar es una alternativa en la barra de acciones. **Conectar** guarda, prepara e inicia en una sola acción. El progreso, el resultado y los errores aparecen en la barra inferior, con los datos a la vista. No hay portada o tutorial obligatorio.
 - **Opciones del servidor:** el mismo componente `OpcionesServidor` en el alta y Ajustes. Certificado automático por defecto; huella, certificado incluido, grupo de acceso, rutas y DNS disponibles en un desplegable. Una configuración ya personalizada se presenta abierta. No se cambia un certificado o una ruta por inferencia.
 - **Guardar y conectar:** resultado de la operación concreta. Un error de Llavero conserva la contraseña y detiene la preparación del ayudante. Cancelar el permiso no provoca otro diálogo automático. Tras guardar, se muestra Conectando, código pendiente, cancelación, error o conexión confirmada. Un rechazo de credenciales ofrece Revisar datos; no un reintento automático. No usar «Todo listo» ni «Conectada» como sinónimos de guardado.
 - **Uso cotidiano:** acciones explícitas en la fila; progreso y cancelación durante conexión y reconexión. Mientras se desconecta, el control permanece bloqueado. Un error al consultar el estado se comunica como «Estado sin comprobar» y ofrece reintento.

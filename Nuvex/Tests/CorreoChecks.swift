@@ -4,9 +4,104 @@ import Foundation
 @main
 struct CorreoChecks {
     @MainActor
+    /// Los detalles de diagnóstico se pueden compartir sin direcciones ni secretos.
+    static func comprobarRedaccion() {
+        let original = "Fallo hacia 10.20.30.40:443 (ruta 172.16.0.0/12) y fe80::1 o 2001:db8:0:0:0:0:0:1; "
+            + "cuenta persona@empresa.com, token ya29.abcdefghijklmnopqrstuvwxyz0123456789ABCD en /Users/persona/Library a las 12:30:45"
+        let redactado = Redaccion.texto(original)
+        for secreto in ["10.20.30.40", "172.16.0.0", "fe80::1", "2001:db8", "persona@empresa.com",
+                        "abcdefghijklmnopqrstuvwxyz0123456789ABCD", "/Users/persona"] {
+            precondition(!redactado.contains(secreto), secreto)
+        }
+        precondition(redactado.contains("12:30:45"), "una hora no es una dirección")
+        precondition(redactado.contains("[dirección IP]") && redactado.contains("[correo]") && redactado.contains("~/Library"))
+        precondition(Redaccion.texto("No se pudo conectar con vpn.empresa.com") == "No se pudo conectar con vpn.empresa.com")
+        // IPv6 abreviada, correos con acentos y carpetas con espacios.
+        let dificil = Redaccion.texto("rutas 2001:db8:: y 2001:db8::1 y ::1, josé@empresa.com, /Users/Ana Lopez/Library/x")
+        for secreto in ["2001", "db8", "::1", "josé", "Ana", "Lopez"] {
+            precondition(!dificil.contains(secreto), secreto)
+        }
+        precondition(dificil.contains("~/Library/x"))
+        precondition(Redaccion.texto(NSHomeDirectory() + "/Library") == "~/Library")
+        precondition(Redaccion.texto("Área · Ajustes") == "Área · Ajustes")
+    }
+
+    /// Configurar Gmail desde una conexión, con un OAuth simulado: la secuencia
+    /// de estados de la cuenta decide cuándo volver a la conexión.
+    static func comprobarRecorridoGmailPorConexion() {
+        typealias R = RetornoGmail
+        let a = UUID(), b = UUID()
+        // Autorizar el intento del recorrido: vuelve y activa la lectura.
+        precondition(R.decidir(.init(intento: a, resultado: .autorizado), intentoDelRecorrido: a) == .volver(activarLectura: true))
+        // Cancelar en Google o en Nuvex: vuelve sin activarla.
+        precondition(R.decidir(.init(intento: a, resultado: .cancelado), intentoDelRecorrido: a) == .volver(activarLectura: false))
+        // Un error se queda en la cuenta para resolverlo.
+        precondition(R.decidir(.init(intento: a, resultado: .fallido), intentoDelRecorrido: a) == .quedarse)
+        // El intento de otro recorrido, o sin recorrido, no cambia nada.
+        precondition(R.decidir(.init(intento: a, resultado: .autorizado), intentoDelRecorrido: b) == .quedarse)
+        precondition(R.decidir(.init(intento: a, resultado: .autorizado), intentoDelRecorrido: nil) == .quedarse)
+
+        // Validación antes de guardar: una edición incompleta no rompe el lector.
+        typealias V = ValidacionCorreo
+        precondition(V.errores(.fortinet).isEmpty, "el formato de FortiToken es válido de serie")
+        precondition(V.errores(ConfigCorreo(remitente: "")).keys.contains(.remitente))
+        precondition(V.errores(ConfigCorreo(remitente: "noreply@")).keys.contains(.remitente),
+                     "una dirección a medio escribir no se guarda")
+        precondition(V.errores(ConfigCorreo(remitente: "noreply@empresa")).keys.contains(.remitente))
+        precondition(V.errores(ConfigCorreo(remitente: " noreply@empresa.com ")).isEmpty)
+        precondition(V.errores(ConfigCorreo(remitente: "noreply@empresa.com", patron: "(")).map(\.key) == [.patron])
+        precondition(V.errores(ConfigCorreo(remitente: "noreply@empresa.com", patron: #"Código: (\d{6})"#)).isEmpty)
+    }
+
+    /// Un OTP que no se puede atribuir al intento conserva la entrada manual.
+    static func comprobarAtribucionCodigo() {
+        let desde = Date()
+        typealias A = AtribucionCodigo
+        precondition(A.ambiguedad(codigos: [], otrosIntentosEsperando: 1, finIntentoAnterior: desde, desde: desde) == nil)
+        precondition(A.ambiguedad(codigos: ["123456"], otrosIntentosEsperando: 0, finIntentoAnterior: nil, desde: desde) == nil)
+        precondition(A.ambiguedad(codigos: ["123456", "123456"], otrosIntentosEsperando: 0,
+                                  finIntentoAnterior: nil, desde: desde) == nil, "el mismo código repetido no es ambiguo")
+        precondition(A.ambiguedad(codigos: ["123456", "654321"], otrosIntentosEsperando: 0,
+                                  finIntentoAnterior: nil, desde: desde) == .variosCodigos)
+        precondition(A.ambiguedad(codigos: ["123456"], otrosIntentosEsperando: 1,
+                                  finIntentoAnterior: nil, desde: desde) == .filtroCompartido)
+        // Entrega tardía: un intento terminado hace poco sin usar su correo.
+        precondition(A.ambiguedad(codigos: ["123456"], otrosIntentosEsperando: 0,
+                                  finIntentoAnterior: desde.addingTimeInterval(-30), desde: desde) == .intentoAnterior)
+        precondition(A.ambiguedad(codigos: ["123456"], otrosIntentosEsperando: 0,
+                                  finIntentoAnterior: desde.addingTimeInterval(-600), desde: desde) == nil)
+        // Otra conexión con el mismo filtro terminó mientras esta esperaba.
+        precondition(A.ambiguedad(codigos: ["123456"], otrosIntentosEsperando: 0,
+                                  finIntentoAnterior: desde.addingTimeInterval(40), desde: desde) == .intentoAnterior)
+        precondition(A.filtro(remitente: " NoReply@Empresa.com ") == A.filtro(remitente: "noreply@empresa.com"))
+        precondition(A.filtro(remitente: "a@empresa.com") != A.filtro(remitente: "b@empresa.com"))
+        // Un asunto vacío acepta los correos de otro asunto del mismo remitente:
+        // la clave no los separa.
+        let general = ConfigCorreo(remitente: "noreply@empresa.com", asunto: "", espera: 60)
+        precondition(SoporteGmail.coincide(remitenteCabecera: "noreply@empresa.com",
+                                           asuntoCabecera: "Acceso VPN", config: general))
+        // A agotó su búsqueda a los 60 s, pero su panel sigue esperando; B
+        // empieza a los 190 s con el mismo remitente. A sigue contando.
+        let a = desde, b = desde.addingTimeInterval(190)
+        let filtro = A.filtro(remitente: "noreply@empresa.com")
+        precondition(A.otrosIntentos(filtro: filtro, intento: b, enBusqueda: [],
+                                     abiertas: [(filtro, a), (filtro, b)]) == 1,
+                     "una solicitud abierta sin búsqueda activa también comparte el remitente")
+        precondition(A.otrosIntentos(filtro: filtro, intento: b, enBusqueda: [(filtro, a)],
+                                     abiertas: [(filtro, a)]) == 1, "el mismo intento cuenta una vez")
+        precondition(A.otrosIntentos(filtro: filtro, intento: b, enBusqueda: [],
+                                     abiertas: [(A.filtro(remitente: "otro@empresa.com"), a), (filtro, b)]) == 0)
+        for motivo in [A.Motivo.variosCodigos, .filtroCompartido, .intentoAnterior] {
+            precondition(motivo.mensaje.contains("Escribe") && !motivo.diagnostico.contains(" "))
+        }
+    }
+
     static func main() async throws {
         try comprobarPreferenciaPapelera()
         comprobarUsoCorreo()
+        comprobarAtribucionCodigo()
+        comprobarRedaccion()
+        comprobarRecorridoGmailPorConexion()
         try await comprobarPapeleraHTTP()
         // Importación del archivo de escritorio sin red ni secretos reales.
         let cliente = #"{"installed":{"client_id":"prueba.apps.googleusercontent.com","client_secret":"secreto-ficticio"}}"#

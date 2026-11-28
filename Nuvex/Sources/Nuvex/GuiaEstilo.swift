@@ -41,16 +41,16 @@ struct GuiaEstiloView: View {
 
     var body: some View {
         if desplazable {
-            ScrollView { contenido }.frame(minWidth: Pagina.ancho, minHeight: 600).fondoVentana()
+            ScrollView { contenido }.frame(minWidth: Pagina.ancho, minHeight: 600)
         } else {
-            contenido.fondoVentana()
+            contenido.background(Paleta.ventana)
         }
     }
 
     private var contenido: some View {
         VStack(alignment: .leading, spacing: Espacio.seccion) {
             Portada()
-            SeccionGuia(1, "Color", "Superficies grafito y niebla, bordes de un píxel y los colores de estado del sistema. Los valores se resuelven en esta apariencia.") {
+            SeccionGuia(1, "Color", "Fondo de ventana del sistema, superficies de las muestras, bordes de un píxel y los colores de estado del sistema. Los valores se resuelven en esta apariencia.") {
                 PaletaGuia()
             }
             SeccionGuia(2, "Texto y contraste", "Sobre vidrio, los estilos jerárquicos del sistema conservan la vibración. Sobre superficies opacas, tonos con el contraste medido aquí mismo.") {
@@ -62,28 +62,22 @@ struct GuiaEstiloView: View {
             SeccionGuia(4, "Espaciado, radios y bordes", "Retícula de 2 pt. Radios continuos y concéntricos; trazos de un píxel.") {
                 GeometriaGuia()
             }
-            SeccionGuia(5, "Profundidad", "Cuatro planos, cada uno con su superficie, borde y sombra. En claro eleva la sombra; en oscuro, la luminosidad y una línea de luz.") {
-                ProfundidadGuia()
-            }
-            SeccionGuia(6, "Liquid Glass", "Para lo que navega o flota sobre el contenido: la ventana del panel, la barra lateral, las barras de acciones, los menús y los botones. El contenido nunca es de vidrio.") {
-                VidrioGuia()
-            }
-            SeccionGuia(7, "Botones", "Cápsulas del sistema. Una sola acción con tinte por vista; lo destructivo, en rojo legible y con confirmación.") {
+            SeccionGuia(5, "Botones", "Botones estándar del sistema, sin vidrio propio. Una sola acción con tinte por vista; lo destructivo, en rojo legible y con confirmación.") {
                 BotonesGuia()
             }
-            SeccionGuia(8, "Campos y controles", "Controles del sistema en formularios. El campo destacado, solo para un dato protagonista.") {
+            SeccionGuia(6, "Campos y controles", "Controles del sistema en formularios: el sistema da el borde, el foco y la tipografía de cada campo.") {
                 ControlesGuia()
             }
-            SeccionGuia(9, "Interacción", "Respuesta inmediata y breve. En la ventana, pasa el puntero y pulsa: los estados son reales.") {
+            SeccionGuia(7, "Interacción", "Respuesta inmediata y breve. En la ventana, pasa el puntero y pulsa: los estados son reales.") {
                 InteraccionGuia()
             }
-            SeccionGuia(10, "Estados", "El color nunca va solo: siempre acompaña a un símbolo y a un texto.") {
+            SeccionGuia(8, "Estados", "El color nunca va solo: siempre acompaña a un símbolo y a un texto.") {
                 EstadosGuia()
             }
-            SeccionGuia(11, "Panel de la barra de menús", "La ventana del panel ya es vidrio del sistema. Por eso los círculos son opacos: no se apila vidrio sobre vidrio.") {
+            SeccionGuia(9, "Panel de la barra de menús", "La ventana del panel ya es vidrio del sistema. Por eso los círculos son opacos: no se apila vidrio sobre vidrio.") {
                 FilasGuia()
             }
-            SeccionGuia(12, "Iconografía", "SF Symbols en relleno y peso semibold. Los iconos de Ajustes, sobre cuadrados de color con la curvatura de macOS.") {
+            SeccionGuia(10, "Iconografía", "SF Symbols en relleno y peso semibold. Los iconos de Ajustes, sobre cuadrados de color con la curvatura de macOS.") {
                 IconografiaGuia()
             }
         }
@@ -102,7 +96,6 @@ private struct Portada: View {
     private let principios: [(String, String, String)] = [
         ("text.alignleft", "Claridad primero", "La jerarquía la dan la tipografía y el espacio, no los contenedores."),
         ("square.on.square", "Vidrio con propósito", "Solo en lo que navega o flota. El contenido es opaco y legible."),
-        ("square.stack.3d.up", "Profundidad natural", "Cuatro planos. Sombra amplia en claro; luz en oscuro."),
         ("circle.lefthalf.filled", "Calma", "Un solo tinte por vista. El color señala estado, nunca decora."),
     ]
 
@@ -214,27 +207,32 @@ private struct Damero: View {
     }
 }
 
+/// Fondo de una muestra de la guía: superficie opaca con un borde de un píxel.
+private extension View {
+    func fondoMuestra(radio: CGFloat = Radio.l) -> some View {
+        background {
+            // Trazo centrado y no `strokeBorder`: con radios grandes, la forma
+            // interior continua deja muescas en los lados.
+            let forma = RoundedRectangle.nuvex(radio)
+            forma.fill(Paleta.superficie).overlay(forma.stroke(Paleta.borde, lineWidth: Borde.fino))
+        }
+    }
+}
+
 // MARK: - Color
 
 private struct PaletaGuia: View {
     private enum Muestra {
-        case plano(Elevacion)
+        case plano
         case relleno
         case texto
     }
 
     private let grupos: [(String, [(String, Color, Muestra)])] = [
-        // De abajo arriba; el plano flotante, al final, para que su sombra
-        // amplia no caiga sobre otra muestra.
-        ("Superficies", [("fondo", Paleta.fondo, .plano(.base)),
-                         ("fondoFormulario", Paleta.fondoFormulario, .relleno),
-                         ("campo", Paleta.campo, .relleno),
-                         ("superficie", Paleta.superficie, .plano(.contenido)),
-                         ("superficieElevada", Paleta.superficieElevada, .plano(.elevado)),
-                         ("superficieFlotante", Paleta.superficieFlotante, .plano(.flotante))]),
+        ("Superficies", [("ventana", Paleta.ventana, .plano),
+                         ("superficie", Paleta.superficie, .plano)]),
         ("Rellenos y bordes", [("relleno", Paleta.relleno, .relleno), ("rellenoIntenso", Paleta.rellenoIntenso, .relleno),
-                               ("borde", Paleta.borde, .relleno), ("bordeFuerte", Paleta.bordeFuerte, .relleno),
-                               ("bordeLuz", Paleta.bordeLuz, .relleno), ("brillo", Paleta.brillo, .relleno)]),
+                               ("borde", Paleta.borde, .relleno), ("bordeFuerte", Paleta.bordeFuerte, .relleno)]),
         ("Acento y estados", [("acento", Paleta.acento, .relleno), ("exito", Paleta.exito, .relleno),
                               ("aviso", Paleta.aviso, .relleno), ("error", Paleta.error, .relleno),
                               ("precaucion", Paleta.precaucion, .relleno), ("info", Paleta.info, .relleno)]),
@@ -268,11 +266,8 @@ private struct PaletaGuia: View {
     private func muestraVisual(_ color: Color, _ muestra: Muestra) -> some View {
         let forma = RoundedRectangle.nuvex(Radio.m)
         switch muestra {
-        case .plano(let elevacion):
-            Color.clear.superficie(elevacion, radio: Radio.m)
-                .overlay {
-                    if elevacion == .base { forma.strokeBorder(Paleta.borde, lineWidth: Borde.fino) }
-                }
+        case .plano:
+            forma.fill(color).overlay(forma.strokeBorder(Paleta.borde, lineWidth: Borde.fino))
         case .relleno:
             ZStack {
                 Damero()
@@ -285,7 +280,7 @@ private struct PaletaGuia: View {
                 .font(Tipo.pantalla)
                 .foregroundStyle(color)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .superficie(.contenido, radio: Radio.m)
+                .fondoMuestra(radio: Radio.m)
         }
     }
 }
@@ -326,10 +321,9 @@ private struct ContrasteGuia: View {
     @Environment(\.self) private var entorno
 
     private let pares: [(String, Color, String, Color)] = [
-        ("textoSecundario", Paleta.textoSecundario, "fondo", Paleta.fondo),
+        ("textoSecundario", Paleta.textoSecundario, "ventana", Paleta.ventana),
         ("textoSecundario", Paleta.textoSecundario, "superficie", Paleta.superficie),
-        ("textoSecundario", Paleta.textoSecundario, "superficieFlotante", Paleta.superficieFlotante),
-        ("textoTerciario", Paleta.textoTerciario, "fondo", Paleta.fondo),
+        ("textoTerciario", Paleta.textoTerciario, "ventana", Paleta.ventana),
         ("exitoTexto", Paleta.exitoTexto, "superficie", Paleta.superficie),
         ("avisoTexto", Paleta.avisoTexto, "superficie", Paleta.superficie),
         ("errorTexto", Paleta.errorTexto, "superficie", Paleta.superficie),
@@ -398,13 +392,13 @@ private struct TipografiaGuia: View {
         ("entradilla", Tipo.entradilla, .title3, "Conecta tus VPN desde la barra de menús.", "Presenta una pantalla"),
         ("titulo", Tipo.titulo, .title2, "Oficina central", "Cabecera de un detalle"),
         ("encabezado", Tipo.encabezado, .headline, "Código de verificación", "Grupos, filas destacadas"),
-        ("cuerpoEnfasis", Tipo.cuerpoEnfasis, .body, "Añade tu servidor y usuario", "Nombre de una fila"),
-        ("cuerpo", Tipo.cuerpo, .body, "Conecta tus VPN Fortinet desde la barra de menús.", "Texto corriente"),
+        ("cuerpoEnfasis", Tipo.cuerpoEnfasis, .body, "Añade tu servidor y usuario", "Título de un paso"),
+        ("cuerpo", Tipo.cuerpo, .body, "Oficina central", "Texto corriente; nombre de una fila"),
         ("apoyo", Tipo.apoyo, .callout, "La contraseña se guarda en el Llavero.", "Explicaciones, pies"),
-        ("nota", Tipo.nota, .caption1, "Conectada · 1 h 12 min", "Estado bajo un nombre"),
+        ("estadoFila", Tipo.estadoFila, .subheadline, "Conectada · 1 h 12 min", "Estado bajo un nombre del panel"),
+        ("nota", Tipo.nota, .caption1, "IP 10.0.0.12 · 3 rutas", "Detalles, avisos y subtítulos"),
         ("etiqueta", Tipo.etiqueta, .caption2, "Sin guardar", "Pastillas"),
         ("mono", Tipo.mono, .body, "vpn.empresa.com:443", "Servidores, rutas, IP"),
-        ("codigo", Tipo.codigo, .title2, "482 913", "Códigos de verificación"),
     ]
 
     var body: some View {
@@ -478,7 +472,7 @@ private struct GeometriaGuia: View {
                         VStack(alignment: .leading, spacing: Espacio.s) {
                             // Cuadradas: con radios grandes sobre un lado corto, el
                             // trazo continuo deja marcas en los lados.
-                            Color.clear.superficie(.contenido, radio: valor).frame(width: 72, height: 72)
+                            Color.clear.fondoMuestra(radio: valor).frame(width: 72, height: 72)
                             Token("Radio.\(nombre) · \(Int(valor))")
                         }
                     }
@@ -495,7 +489,7 @@ private struct GeometriaGuia: View {
                 Rotulo("Concentricidad")
                 HStack(spacing: Espacio.bloque) {
                     // Exterior xl (20) con margen s (6): el interior usa 20 − 6 = 14 (l).
-                    Color.clear.superficie(.contenido, radio: Radio.xl)
+                    Color.clear.fondoMuestra(radio: Radio.xl)
                         .overlay(
                             RoundedRectangle.nuvex(Radio.l).fill(Paleta.acento.opacity(0.14))
                                 .overlay(RoundedRectangle.nuvex(Radio.l).strokeBorder(Paleta.acento.opacity(0.35), lineWidth: Borde.fino))
@@ -510,130 +504,6 @@ private struct GeometriaGuia: View {
                 }
             }
         }
-    }
-}
-
-// MARK: - Profundidad y vidrio
-
-private struct ProfundidadGuia: View {
-    var body: some View {
-        HStack(alignment: .top, spacing: Espacio.xxl) {
-            ForEach(Elevacion.allCases, id: \.self) { plano in
-                VStack(alignment: .leading, spacing: Espacio.l) {
-                    Color.clear.superficie(plano)
-                        .overlay {
-                            if plano == .base {
-                                RoundedRectangle.nuvex(Radio.l)
-                                    .strokeBorder(Paleta.bordeFuerte, style: StrokeStyle(lineWidth: Borde.fino, dash: [4, 3]))
-                            }
-                        }
-                        .frame(height: 96)
-                    VStack(alignment: .leading, spacing: Espacio.xxs) {
-                        Text(titulo(plano)).font(Tipo.cuerpoEnfasis)
-                        Text(detalle(plano)).font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Token(".superficie(.\(plano))").padding(.top, Espacio.xs)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // La sombra amplia de un plano no debe caer sobre el vecino:
-                // los primeros se dibujan encima.
-                .zIndex(Double(Elevacion.allCases.count - (Elevacion.allCases.firstIndex(of: plano) ?? 0)))
-            }
-        }
-    }
-
-    private func titulo(_ plano: Elevacion) -> String {
-        switch plano {
-        case .base: return "0 · Fondo"
-        case .contenido: return "1 · Contenido"
-        case .elevado: return "2 · Elevado"
-        case .flotante: return "3 · Flotante"
-        }
-    }
-
-    private func detalle(_ plano: Elevacion) -> String {
-        switch plano {
-        case .base: return "La ventana. Sin borde ni sombra."
-        case .contenido: return "Secciones y muestras. Borde de un píxel."
-        case .elevado: return "Una unidad sobre el contenido. Sombra sutil."
-        case .flotante: return "Popovers y menús sin vidrio. Sombra amplia."
-        }
-    }
-}
-
-private struct VidrioGuia: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: Espacio.l) {
-            ZStack(alignment: .top) {
-                fondo
-                VStack(spacing: 0) {
-                    // Barra de herramientas: un grupo de vidrio por función.
-                    HStack(spacing: Espacio.m) {
-                        HStack(spacing: Espacio.l) {
-                            ForEach(["sidebar.left", "plus", "slider.horizontal.3"], id: \.self) { simbolo in
-                                Image(systemName: simbolo).font(Tipo.encabezado)
-                            }
-                        }
-                        .padding(.horizontal, Espacio.l)
-                        .frame(height: Tamano.circuloEstado + Espacio.xs)
-                        .vidrio(.regular)
-                        Spacer()
-                        Text("Conectar")
-                            .font(Tipo.cuerpoEnfasis).foregroundStyle(.white)
-                            .padding(.horizontal, Espacio.xl)
-                            .frame(height: Tamano.circuloEstado + Espacio.xs)
-                            .vidrio(.regular, tinte: Paleta.acento, respaldo: Paleta.acento)
-                    }
-                    .grupoVidrio()
-                    .padding(Espacio.l)
-                    Spacer()
-                    HStack(spacing: Espacio.xxl) {
-                        muestra("sutil", .sutil)
-                        muestra("regular", .regular)
-                        muestra("flotante", .flotante)
-                    }
-                    .grupoVidrio()
-                    .padding(.bottom, Espacio.xxl)
-                }
-            }
-            .frame(height: 240)
-            .clipShape(RoundedRectangle.nuvex(Radio.xl))
-            Text("Arriba, una barra de herramientas sobre contenido que se desplaza: un grupo de vidrio por función y una sola acción con tinte. Abajo, los tres niveles de `.vidrio` para controles flotantes a medida.")
-                .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: Pagina.parrafo, alignment: .leading)
-        }
-    }
-
-    /// Contenido de muestra bajo el vidrio: colores suaves de la marca y filas
-    /// de texto simuladas, para que se aprecien la refracción y la legibilidad.
-    private var fondo: some View {
-        ZStack(alignment: .topLeading) {
-            LinearGradient(colors: [Paleta.marcaCian.opacity(0.45), Paleta.marcaAzul.opacity(0.35),
-                                    Paleta.marcaIndigo.opacity(0.45)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            VStack(alignment: .leading, spacing: Espacio.l) {
-                ForEach(0..<7, id: \.self) { i in
-                    HStack(spacing: Espacio.l) {
-                        Circle().fill(Paleta.conexiones[i].opacity(0.85)).frame(width: 20, height: 20)
-                        Capsule().fill(.primary.opacity(0.22)).frame(width: CGFloat(140 + (i * 53) % 200), height: 7)
-                        Spacer()
-                        Capsule().fill(.primary.opacity(0.12)).frame(width: 60, height: 7)
-                    }
-                }
-            }
-            .padding(.horizontal, Espacio.bloque)
-            .padding(.top, Espacio.l)
-        }
-    }
-
-    private func muestra(_ nombre: String, _ nivel: NivelVidrio) -> some View {
-        Text(nombre)
-            .font(Tipo.cuerpoEnfasis)
-            .padding(.horizontal, Espacio.xl)
-            .frame(height: Tamano.circuloEstado + Espacio.xs)
-            .vidrio(nivel, en: Capsule())
     }
 }
 
@@ -685,6 +555,7 @@ private struct BotonesGuia: View {
 }
 
 private struct ControlesGuia: View {
+    @State private var codigo = ""
     @State private var texto = "vpn.empresa.com:443"
     @State private var interruptor = true
     @State private var opcion = "system"
@@ -693,12 +564,9 @@ private struct ControlesGuia: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Espacio.bloque) {
             VStack(alignment: .leading, spacing: Espacio.l) {
-                Rotulo("Campo destacado")
-                HStack(spacing: Espacio.xl) {
-                    campo("Reposo", enfocado: false, error: false)
-                    campo("Foco", enfocado: true, error: false)
-                    campo("Error", enfocado: false, error: true)
-                }
+                Rotulo("Campo de verificación del sistema")
+                TextField("Código", text: $codigo, prompt: Text("Escribe o pega el código"))
+                    .textFieldStyle(.roundedBorder)
             }
             VStack(alignment: .leading, spacing: Espacio.l) {
                 Rotulo("Formulario del sistema con barra de acciones")
@@ -738,16 +606,6 @@ private struct ControlesGuia: View {
             }
         }
     }
-
-    private func campo(_ nombre: String, enfocado: Bool, error: Bool) -> some View {
-        VStack(alignment: .leading, spacing: Espacio.s) {
-            Text("482913")
-                .font(Tipo.codigo)
-                .frame(maxWidth: .infinity)
-                .campoDestacado(enfocado: enfocado, error: error)
-            Text(nombre).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
-        }
-    }
 }
 
 // MARK: - Interacción
@@ -772,17 +630,6 @@ private struct InteraccionGuia: View {
                         fila("Laboratorio", activa: true)
                         fila("Sucursal Sur", activa: false)
                     }
-                }
-                columna("EstiloPresion", "Se hunde al 92 %; con «Reducir movimiento», solo se oscurece.") {
-                    Button {} label: {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: Tamano.simboloCirculo, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: Tamano.circuloEstado, height: Tamano.circuloEstado)
-                            .background(Circle().fill(Paleta.acento))
-                    }
-                    .buttonStyle(EstiloPresion())
-                    .frame(height: 2 * Tamano.filaPanel, alignment: .topLeading)
                 }
                 columna("BotonCopiar", "Confirma con una marca durante 1,2 s.") {
                     HStack(spacing: Espacio.xs) {
@@ -895,7 +742,7 @@ private struct EstadosGuia: View {
                         Button("Abrir Ajustes…") {}.estiloBoton(.secundario)
                     }
                     .padding(.vertical, Espacio.xl)
-                    .superficie(.contenido)
+                    .fondoMuestra()
                 }
                 .frame(width: Tamano.panel)
             }
@@ -954,7 +801,7 @@ private struct FilasGuia: View {
             }
             .padding(Espacio.s)
             .frame(width: Tamano.panel)
-            .vidrio(.flotante, en: RoundedRectangle.nuvex(Radio.xl))
+            .background(.regularMaterial, in: RoundedRectangle.nuvex(Radio.xl))
             VStack(alignment: .leading, spacing: Espacio.l) {
                 regla("El círculo es el control", "Neutro y opaco desconectado; acento al conectar; el color de su estado, al 16 %, cuando requiere atención.")
                 regla("El texto explica", "Bajo el nombre, el estado en `Tipo.nota`. En rojo o naranja legibles solo si pide una acción.")
@@ -1001,21 +848,14 @@ private struct IconografiaGuia: View {
                         }
                     }
                     tamano("Cabecera · 40", Tamano.iconoCabecera) {
-                        IconoCuadrado(simbolo: "lock.fill", color: Paleta.conexiones[9], lado: Tamano.iconoCabecera)
-                    }
-                    tamano("Destacado · 52", Tamano.iconoDestacado) {
-                        IconoCuadrado(simbolo: "ellipsis.message.fill", color: Paleta.acento, lado: Tamano.iconoDestacado)
+                        IconoCuadrado(simbolo: "lock.fill", color: Paleta.conexion, lado: Tamano.iconoCabecera)
                     }
                 }
             }
             VStack(alignment: .leading, spacing: Espacio.l) {
-                Rotulo("Tonos de conexión")
-                HStack(spacing: Espacio.s) {
-                    ForEach(Paleta.conexiones.indices, id: \.self) { i in
-                        IconoCuadrado(simbolo: "lock.fill", color: Paleta.conexiones[i])
-                    }
-                }
-                Text("Cada conexión conserva su tono, elegido a partir de su identificador.")
+                Rotulo("Tono de conexión")
+                IconoCuadrado(simbolo: "lock.fill", color: Paleta.conexion)
+                Text("Todas las conexiones usan el mismo tono: el color queda para el estado.")
                     .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
             }
             VStack(alignment: .leading, spacing: Espacio.l) {

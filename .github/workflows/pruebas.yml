@@ -1,0 +1,48 @@
+# Pasa las pruebas de Nuvex en cada pull request y en cada cambio de main,
+# con las mismas herramientas que la publicación y sin secretos.
+name: Pruebas
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pruebas-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # El número de compilación sale del historial completo.
+          fetch-depth: 0
+
+      - name: Xcode de Nuvex/TOOLCHAIN
+        run: |
+          XCODE="$(sed -n 's/^xcode=//p' Nuvex/TOOLCHAIN)"
+          DESARROLLO="/Applications/Xcode_${XCODE}.app/Contents/Developer"
+          [ -d "$DESARROLLO" ] || { echo "La imagen no incluye Xcode $XCODE" >&2; exit 1; }
+          echo "DEVELOPER_DIR=$DESARROLLO" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$DESARROLLO" Nuvex/scripts/herramientas.sh --comprobar
+
+      - name: Herramientas
+        run: brew install autoconf automake pkgconf openssl@3
+
+      - name: Espacios y finales de línea
+        if: github.event_name == 'pull_request'
+        run: git diff --check "origin/${{ github.base_ref }}...HEAD"
+
+      - name: Compilar para preparar las bibliotecas de prueba
+        run: Nuvex/build.sh
+
+      - name: Pruebas
+        run: |
+          python3 -m unittest discover -s tests
+          for prueba in tests/test_*.sh; do bash "$prueba"; done

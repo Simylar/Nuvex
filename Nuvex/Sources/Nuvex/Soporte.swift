@@ -99,3 +99,34 @@ enum InicioDeSesion {
         SMAppService.openSystemSettingsLoginItems()
     }
 }
+
+/// Oculta datos personales o internos en textos de diagnóstico que la persona
+/// puede copiar o compartir: direcciones IP, correos, tokens y rutas de su
+/// carpeta personal. El texto sigue explicando el problema.
+enum Redaccion {
+    private static let grupo = "[0-9a-f]{1,4}"
+    private static let reglas: [(patron: String, reemplazo: String)] = [
+        // Correos antes que dominios, también con letras acentuadas.
+        (#"[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}"#, "[correo]"),
+        // IPv4, con prefijo o puerto opcionales.
+        (#"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b"#, "[dirección IP]"),
+        // IPv6 abreviada con «::» (2001:db8::, ::1, fe80::1) o con cuatro grupos
+        // o más. Una hora (12:30:45) no coincide.
+        ("(?i)(?<![0-9a-f:])(?:\(grupo)(?::\(grupo)){0,6})?::(?:\(grupo)(?::\(grupo)){0,6})?(?![0-9a-f:])(?:/\\d{1,3})?",
+         "[dirección IP]"),
+        ("(?i)(?<![0-9a-f:])(?:\(grupo):){3,7}\(grupo)(?![0-9a-f:])(?:/\\d{1,3})?", "[dirección IP]"),
+        // Tokens, códigos largos o valores codificados.
+        (#"\b[A-Za-z0-9_\-]{32,}\b"#, "[dato oculto]"),
+        // Carpeta personal de otra cuenta, aunque su nombre tenga espacios.
+        (#"/Users/[^/\n]+?(?=/)"#, "~"),
+        (#"/Users/[^/\s]+"#, "~"),
+    ]
+
+    static func texto(_ entrada: String) -> String {
+        // La carpeta personal propia primero: puede contener espacios.
+        let propia = entrada.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        return reglas.reduce(propia) { texto, regla in
+            texto.replacingOccurrences(of: regla.patron, with: regla.reemplazo, options: .regularExpression)
+        }
+    }
+}

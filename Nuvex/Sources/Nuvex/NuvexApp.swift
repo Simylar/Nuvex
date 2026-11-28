@@ -12,6 +12,9 @@ final class DelegadoApp: NSObject, NSApplicationDelegate {
         if Bienvenida.reanudarSiPendiente(modelo: modelo) { return true }
         if modelo.configuracionCargada && modelo.profiles.isEmpty {
             Bienvenida.mostrar(modelo: modelo)
+        } else if modelo.motivoSinComprobar == .ayudanteNoResponde {
+            // Sin ayudante no se puede confirmar ninguna conexión: se resuelve antes.
+            AperturaAjustes.abrir(modelo, pagina: .ayudante)
         } else {
             if let id = modelo.conexionParaReabrir {
                 AperturaAjustes.abrir(modelo, conexion: id, pagina: .conexion(id))

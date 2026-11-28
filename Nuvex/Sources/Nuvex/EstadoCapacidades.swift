@@ -9,6 +9,25 @@ struct PendienteCapacidad: Identifiable, Equatable {
     let detalle: String
     let accion: String
     let destino: Destino
+
+    /// Tarea de la persona a la que pertenece: Ajustes agrupa por ella.
+    enum Tarea: Int, CaseIterable, Comparable {
+        case conectar, codigos, automatizar
+        var titulo: String {
+            switch self {
+            case .conectar: return "Conectar"
+            case .codigos: return "Recibir códigos"
+            case .automatizar: return "Terminal y asistentes"
+            }
+        }
+        static func < (a: Tarea, b: Tarea) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    var tarea: Tarea {
+        if id == "gmail" || id.hasPrefix("remitente.") { return .codigos }
+        if id == "comando" || id.hasPrefix("agente.") { return .automatizar }
+        return .conectar
+    }
 }
 
 /// Solo las funciones configuradas generan pendientes. Una función opcional
@@ -24,6 +43,8 @@ struct EstadoCapacidades {
     var automatizacionSolicitada = false
     var comandoListo: Bool?
     var agentes: [String: Bool] = [:]
+    /// Conexiones cuya contraseña guardada se escribió para otro servidor o usuario.
+    var credencialesDeOtroDestino: Set<String> = []
 
     var pendientes: [PendienteCapacidad] {
         let visibles = perfiles.filter(\.enabled)
@@ -38,6 +59,10 @@ struct EstadoCapacidades {
             if acceso == .ausente || (acceso == nil && contrasenas[perfil.id] == .missing) {
                 lista.append(.init(id: "password.\(perfil.id)", funcion: "Conectar \(perfil.name)",
                     detalle: "No hay contraseña guardada.", accion: "Añadir contraseña…", destino: .conexion(perfil.id)))
+            } else if credencialesDeOtroDestino.contains(perfil.id) {
+                lista.append(.init(id: "password.\(perfil.id)", funcion: "Conectar \(perfil.name)",
+                    detalle: "La contraseña guardada es de otro servidor o usuario.", accion: "Añadir contraseña…",
+                    destino: .conexion(perfil.id)))
             } else if let acceso, acceso != .disponible {
                 lista.append(.init(id: "llavero.\(perfil.id)", funcion: "Usar la contraseña de \(perfil.name)",
                     detalle: acceso.descripcion, accion: "Comprobar acceso…", destino: .contrasenas(perfil.id)))
@@ -74,6 +99,7 @@ struct EstadoCapacidades {
                     accion: "Revisar integración…", destino: .automatizacion))
             }
         }
-        return lista
+        // Agrupadas por tarea; dentro de cada una se conserva el orden.
+        return lista.enumerated().sorted { ($0.element.tarea, $0.offset) < ($1.element.tarea, $1.offset) }.map(\.element)
     }
 }

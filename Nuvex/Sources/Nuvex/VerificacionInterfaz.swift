@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import SwiftUI
+import NuvexControl
 
 /// Pruebas de componentes con eventos dirigidos exclusivamente a esta ventana.
 /// No equivalen a un recorrido humano ni activan permisos de Accesibilidad.
@@ -19,6 +20,12 @@ enum VerificacionInterfaz {
         comprobarUsoCorreoEnModelo()
         comprobarCaidasYReintentos()
         comprobarReconciliacionLlavero()
+        comprobarConsultaFallidaConDatosPrevios()
+        comprobarCredencialDeOtroDestino()
+        comprobarConsultasTrasCambioDeRed()
+        comprobarEsperaDeControlRemoto()
+        comprobarConectarRemoto()
+        comprobarRetornoGmail()
         let borrador = BorradorBienvenida()
         var cierres = 0
         let vista = BienvenidaView(modelo: modelo, borrador: borrador, cerrar: { cierres += 1 })
@@ -30,7 +37,39 @@ enum VerificacionInterfaz {
         ventana.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
-        precondition(ventana.firstResponder is NSTextView, "el servidor debe recibir foco de edición")
+        // En los ejecutores de GitHub Actions nadie usa la sesión gráfica y
+        // macOS puede negarse a activar la app: sin ventana activa no hay foco
+        // ni teclado que comprobar. Solo ahí se omiten, y se dice; en cualquier
+        // otro entorno siguen siendo obligatorias.
+        let sinFoco = !NSApp.isActive && ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
+        if sinFoco {
+            print("Aviso: macOS no activó la app en GitHub Actions; el foco y el teclado se comprueban solo en local")
+        } else {
+            comprobarTecladoBienvenida(ventana, host: host, borrador: borrador, cierres: { cierres })
+        }
+        ventana.orderOut(nil)
+        comprobarAltaEnCurso()
+        var origenComprobado = false
+        Task {
+            await comprobarOrigenCodigo()
+            origenComprobado = true
+        }
+        let limite = Date().addingTimeInterval(5)
+        while !origenComprobado && Date() < limite {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        precondition(origenComprobado, "la comprobación del origen del código debe terminar")
+        if sinFoco {
+            print("Componentes de interfaz: modelo, alta y origen del código comprobados; foco y teclado omitidos en GitHub Actions")
+            return
+        }
+        comprobarTecladoCodigo()
+        print("Componentes de interfaz: foco editable, navegación, Retorno y Escape comprobados con eventos locales; sin VPN ni Llavero reales")
+    }
+
+    private static func comprobarTecladoBienvenida(_ ventana: NSWindow, host: NSView, borrador: BorradorBienvenida,
+                                                   cierres: () -> Int) {
+        precondition(ventana.firstResponder is NSTextView, "el servidor debe recibir foco de edición (activa: \(NSApp.isActive), clave: \(ventana.isKeyWindow), respondedor: \(String(describing: ventana.firstResponder.map { type(of: $0) })))")
         let inicial = (ventana.firstResponder as? NSView).map { $0.convert($0.bounds, to: host) }
         let tab = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: ventana.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t",
@@ -53,19 +92,69 @@ enum VerificacionInterfaz {
             windowNumber: ventana.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
             isARepeat: false, keyCode: 53)!
         _ = ventana.performKeyEquivalent(with: escape)
-        precondition(cierres == 1, "Escape debe ofrecer salir del formulario")
-        ventana.orderOut(nil)
-        var origenComprobado = false
-        Task {
-            await comprobarOrigenCodigo()
-            origenComprobado = true
+        precondition(cierres() == 1, "Escape debe ofrecer salir del formulario")
+    }
+
+    private static func comprobarTecladoCodigo() {
+        let id = "verificacion-teclado"
+        let nombre = "Conexión de muestra"
+        let lectorOriginal = SolicitudCodigo.lector
+        defer { SolicitudCodigo.lector = lectorOriginal }
+        for cancelar in [false, true] {
+            var mostrarAviso: (@MainActor (ProblemaGmail?) -> Void)?
+            if cancelar {
+                SolicitudCodigo.lector = { _, _, alCambiar in
+                    mostrarAviso = alCambiar
+                    return .disponible(cuenta: "muestra@example.invalid", tarea: Task {
+                        try? await Task.sleep(for: .seconds(10))
+                        return .sinCorreo
+                    })
+                }
+            }
+            var completado = false
+            var entrega: EntregaCodigo?
+            Task {
+                entrega = await SolicitudCodigo.obtener(perfilID: id, nombre: nombre, inicio: Date(), limite: .seconds(5))
+                completado = true
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            guard let ventana = NSApp.windows.first(where: { $0.isVisible && $0.title == "Código para «\(nombre)»" }) as? NSPanel,
+                  let editor = ventana.firstResponder as? NSTextView else {
+                preconditionFailure("El campo del panel de código debe recibir el foco")
+            }
+            if let mostrarAviso, let pantalla = ventana.screen {
+                let marco = ventana.frame
+                mostrarAviso(.sinRed)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                precondition(ventana.frame.height > marco.height && pantalla.visibleFrame.contains(ventana.frame),
+                             "el aviso debe ampliar el panel dentro de la pantalla")
+                precondition(ventana.firstResponder === editor, "redimensionar debe conservar el foco")
+                mostrarAviso(nil)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                precondition(ventana.frame == marco, "al quitar el aviso, el panel debe recuperar su tamaño")
+                print("Panel de código: ajuste dinámico y foco comprobados en la sesión gráfica")
+            }
+            func pulsar(_ caracter: String, codigo: UInt16) {
+                let evento = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: 0, windowNumber: ventana.windowNumber, context: nil,
+                    characters: caracter, charactersIgnoringModifiers: caracter, isARepeat: false, keyCode: codigo)!
+                _ = ventana.performKeyEquivalent(with: evento)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            }
+            pulsar("\r", codigo: 36)
+            precondition(!completado && SolicitudCodigo.abiertas[id] != nil, "Retorno vacío debe conservar la solicitud")
+            let muestra = "AB12-CD"
+            editor.insertText(muestra, replacementRange: editor.selectedRange())
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            precondition(SolicitudCodigo.abiertas[id]?.codigo == muestra)
+            if cancelar {
+                pulsar("\u{1b}", codigo: 53)
+            } else {
+                pulsar("\r", codigo: 36)
+            }
+            precondition(completado && entrega?.codigo == (cancelar ? nil : muestra))
+            precondition(SolicitudCodigo.abiertas[id] == nil && !ventana.isVisible)
         }
-        let limite = Date().addingTimeInterval(5)
-        while !origenComprobado && Date() < limite {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-        }
-        precondition(origenComprobado, "la comprobación del origen del código debe terminar")
-        print("Componentes de interfaz: foco editable, navegación, Retorno y Escape comprobados con eventos locales; sin VPN ni Llavero reales")
     }
 
     private static func comprobarOrigenCodigo() async {
@@ -164,6 +253,439 @@ enum VerificacionInterfaz {
             precondition(modelo.inicioConexion[perfil.id] != nil && modelo.desconexiones.isEmpty && avisos == 1,
                          "la espera abortada no debe haber consumido el intento")
         }
+    }
+
+    /// Una consulta fallida al ayudante con datos previos no es una caída, ni
+    /// un éxito, ni un permiso para conectar o recuperar.
+    private static func comprobarConsultaFallidaConDatosPrevios() {
+        let perfil = VPNProfile(id: "consulta-muestra", name: "Muestra", server: "vpn.example.invalid:443",
+            username: "persona", trust: "system", realm: "", manageRoutes: true, manageDNS: true, enabled: true)
+        func estado(_ conectada: Bool) -> VPNStatus {
+            VPNStatus(id: perfil.id, name: perfil.name, connected: conectada, pid: conectada ? 9 : 0, ip: "", iface: "",
+                      networks: [], enabled: true, configured: true, helperReady: true)
+        }
+        var avisos = 0
+        let modelo = VPNModel(sinArrancar: (), permiteRecuperacion: { true }, notificarDesconexion: { _, _ in avisos += 1 })
+        modelo.esMuestra = true
+        modelo.confirmarConfiguracionDeMuestra()
+        modelo.profiles = [perfil]
+        modelo.passwordStatuses[perfil.id] = .saved
+        modelo.actualizarDisponibilidadRed(true)
+        func valida(_ lista: [VPNStatus]) {
+            modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success(lista))
+        }
+        valida([estado(true)])
+        precondition(modelo.estadoEfectivo(modelo.vpns[0]) == .conectada(desde: nil))
+
+        // El ayudante deja de responder varias veces seguidas.
+        for _ in 0..<3 { modelo.aplicarConsultaFallida(.ayudanteNoResponde) }
+        precondition(modelo.vpns[0].connected, "se conservan los últimos datos conocidos")
+        precondition(modelo.estadoEfectivo(modelo.vpns[0]) == .sinComprobar(.ayudanteNoResponde),
+                     "una VPN que figuraba activa no se presenta como conectada sin confirmar")
+        precondition(modelo.desconexiones.isEmpty && avisos == 0 && modelo.recuperando.isEmpty,
+                     "una consulta fallida no cuenta como caída ni programa recuperación")
+        precondition(modelo.requiereAtencion)
+        modelo.conectar(estado(false))
+        precondition(!modelo.conexionEnCurso(perfil.id) && modelo.ultimoError != nil,
+                     "no se conecta con un estado conocido como fallido")
+
+        // Al recuperarse la consulta, una sola ausencia no basta para una caída.
+        valida([estado(false)])
+        precondition(modelo.desconexiones.isEmpty && avisos == 0)
+        modelo.aplicarConsultaFallida(.respuestaNoValida("tiempo agotado"))
+        precondition(modelo.estadoEfectivo(modelo.vpns[0]) == .sinComprobar(.consultaFallida))
+        valida([estado(false)])
+        precondition(modelo.desconexiones[perfil.id] != nil && avisos == 0 && modelo.recuperando.contains(perfil.id),
+                     "dos consultas válidas confirman la caída; la fallida intermedia no suma ni resta")
+        modelo.cancelarConexion(perfil.id)
+        precondition(modelo.recuperando.isEmpty && modelo.desconexiones.isEmpty)
+    }
+
+    /// Una consulta iniciada antes de un cambio de red o de despertar no
+    /// decide nada: ni filas, ni caídas, ni avisos, ni la respuesta a Terminal.
+    private static func comprobarConsultasTrasCambioDeRed() {
+        let perfil = VPNProfile(id: "red-muestra", name: "Muestra", server: "vpn.example.invalid:443",
+            username: "persona", trust: "system", realm: "", manageRoutes: true, manageDNS: true, enabled: true)
+        func estado(_ conectada: Bool) -> VPNStatus {
+            VPNStatus(id: perfil.id, name: perfil.name, connected: conectada, pid: conectada ? 9 : 0, ip: "", iface: "",
+                      networks: [], enabled: true, configured: true, helperReady: true)
+        }
+        var avisos = 0
+        let modelo = VPNModel(sinArrancar: (), permiteRecuperacion: { true }, notificarDesconexion: { _, _ in avisos += 1 })
+        modelo.esMuestra = true
+        modelo.confirmarConfiguracionDeMuestra()
+        modelo.profiles = [perfil]
+        modelo.passwordStatuses[perfil.id] = .saved
+        func espera() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
+        precondition(modelo.estadoEfectivo(modelo.vpns[0]) == .conectada(desde: nil))
+
+        // 1. La consulta anterior responde después del cambio: se descarta.
+        let anterior = modelo.comenzarConsulta()!
+        let terminadas = modelo.consultasTerminadas
+        modelo.marcarReconciliacionPendiente()
+        modelo.actualizarDisponibilidadRed(true)
+        precondition(modelo.estadoEfectivo(modelo.vpns[0]) == .sinComprobar(.comprobando),
+                     "tras despertar, el estado anterior no se presenta como actual")
+        precondition(modelo.estadoEfectivo(modelo.vpns[0]).accion == .ninguna)
+        let objetivo = modelo.siguienteConsulta
+        modelo.aplicarRespuesta(anterior, .success([estado(false)]))
+        precondition(modelo.vpns[0].connected && modelo.desconexiones.isEmpty && avisos == 0,
+                     "una respuesta obsoleta no cambia filas ni cuenta caídas")
+        precondition(modelo.consultaAplicada < objetivo, "una respuesta obsoleta no satisface a Terminal")
+        espera()
+        precondition(modelo.consultasTerminadas - terminadas <= 2,
+                     "varios avisos de red seguidos se agrupan en una sola consulta nueva")
+
+        // 2. La consulta nueva falla: sigue pendiente de comprobar, sin caída.
+        modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .failure(.respuestaNoValida("tiempo agotado")))
+        precondition(modelo.reconciliando && modelo.estadoEfectivo(modelo.vpns[0]) == .sinComprobar(.consultaFallida))
+        precondition(modelo.desconexiones.isEmpty && avisos == 0 && modelo.consultaAplicada >= objetivo,
+                     "Terminal recibe la respuesta fallida vigente como no confirmada")
+
+        // 3. Una respuesta válida de la generación vigente confirma el estado.
+        modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
+        precondition(!modelo.reconciliando && modelo.estadoEfectivo(modelo.vpns[0]) == .conectada(desde: nil))
+
+        // 4. Orden inverso: la anterior llega antes del cambio y sí se aplica;
+        //    después, el cambio vuelve a exigir una consulta nueva.
+        let previa = modelo.comenzarConsulta()!
+        modelo.aplicarRespuesta(previa, .success([estado(false)]))
+        precondition(modelo.faltas[perfil.id] == 1 && modelo.desconexiones.isEmpty, "una ausencia aún no es una caída")
+        let enVuelo = modelo.comenzarConsulta()!
+        modelo.marcarReconciliacionPendiente()
+        modelo.aplicarRespuesta(enVuelo, .success([estado(false)]))
+        precondition(modelo.desconexiones.isEmpty, "la segunda ausencia de una consulta obsoleta no confirma la caída")
+        modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(false)]))
+        precondition(modelo.desconexiones[perfil.id] != nil && modelo.recuperando.contains(perfil.id),
+                     "la consulta vigente sí confirma la caída y programa un solo intento")
+
+        // 5. Recuperación cancelada: una respuesta obsoleta posterior no la reactiva.
+        modelo.cancelarConexion(perfil.id)
+        precondition(modelo.recuperando.isEmpty && modelo.desconexiones.isEmpty)
+        let tardia = modelo.comenzarConsulta()!
+        modelo.marcarReconciliacionPendiente()
+        modelo.aplicarRespuesta(tardia, .success([estado(false)]))
+        modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(false)]))
+        precondition(modelo.recuperando.isEmpty && modelo.desconexiones.isEmpty,
+                     "cancelar elimina la caída; ni la consulta tardía ni la nueva la reactivan")
+        espera()
+    }
+
+    /// `nuvex estado` con motor y reloj controlados: la respuesta depende de
+    /// una consulta vigente posterior a la petición, nunca del estado previo.
+    /// El regreso de Google responde al inicio de sesión lanzado desde la
+    /// conexión. OAuth simulado: Llavero y tokens ficticios y la redirección
+    /// local real de Nuvex, sin navegador ni cuenta de Google.
+    private static func comprobarRetornoGmail() {
+        let carpeta = FileManager.default.temporaryDirectory.appendingPathComponent("nuvex-retorno-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: carpeta) }
+        try? FileManager.default.createDirectory(at: carpeta, withIntermediateDirectories: true)
+        let cliente = Data(#"{"clienteID":"muestra.apps.googleusercontent.com","secreto":"ficticio"}"#.utf8)
+
+        struct Escenario {
+            let cuenta: CuentaGoogle
+            let origen: OrigenGmail
+            let preferencias: Preferencias
+            var paginas: [PaginaAjustes] { paginasCaja.valor }
+            let paginasCaja: Caja<[PaginaAjustes]>
+            let guardados: Caja<Set<String>>
+            let navegador: Caja<URL?>
+        }
+        final class Caja<T> { var valor: T; init(_ v: T) { valor = v } }
+        func escenario(_ nombre: String) -> Escenario {
+            let navegador = Caja<URL?>(nil)
+            let cuenta = CuentaGoogle(lectorLlavero: { _ in (cliente, errSecSuccess) },
+                escritorLlavero: { _ in true }, borradorLlavero: { true },
+                pedirTokens: { _ in ["refresh_token": "ficticio", "access_token": "ficticio", "expires_in": 3600] },
+                abrirNavegador: { navegador.valor = $0; return true }, revocarToken: { _ in nil })
+            let origen = OrigenGmail(desenlaces: cuenta.$desenlace.eraseToAnyPublisher())
+            let paginas = Caja<[PaginaAjustes]>([]), guardados = Caja<Set<String>>(["a", "b"])
+            let preferencias = Preferencias(url: carpeta.appendingPathComponent("\(nombre).json"))
+            origen.abrir = { paginas.valor.append($0) }
+            origen.perfilGuardado = { guardados.valor.contains($0) }
+            origen.preferencias = { preferencias }
+            return Escenario(cuenta: cuenta, origen: origen, preferencias: preferencias,
+                             paginasCaja: paginas, guardados: guardados, navegador: navegador)
+        }
+        /// Responde en la redirección local como lo haría Google y espera el desenlace.
+        func responder(_ e: Escenario, _ parametros: String) {
+            let anterior = e.cuenta.desenlace
+            let limite = Date().addingTimeInterval(5)
+            while e.navegador.valor == nil && Date() < limite { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            guard let url = e.navegador.valor,
+                  let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                  let redireccion = items.first(where: { $0.name == "redirect_uri" })?.value,
+                  let estado = items.first(where: { $0.name == "state" })?.value,
+                  let destino = URL(string: "\(redireccion)/?\(parametros)&state=\(estado)") else {
+                preconditionFailure("el inicio de sesión simulado debe abrir la autorización")
+            }
+            URLSession.shared.dataTask(with: destino).resume()
+            while e.cuenta.desenlace == anterior && Date() < limite { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            precondition(e.cuenta.desenlace != anterior, "la redirección simulada debe terminar el intento")
+        }
+
+        // Éxito normal: vuelve a A con la lectura de FortiToken activada.
+        let normal = escenario("normal")
+        normal.origen.configurar(desde: "a")
+        normal.origen.vincular(intento: normal.cuenta.iniciarSesion())
+        responder(normal, "code=muestra")
+        precondition(normal.cuenta.desenlace?.resultado == .autorizado)
+        precondition(normal.preferencias.ajustes.correo["a"] == .fortinet && normal.paginas.last == .conexion("a")
+                     && normal.origen.perfilID == nil, "autorizar vuelve a la conexión con la lectura activada")
+
+        // A → B durante la espera: el resultado de A no activa B ni A.
+        let cambio = escenario("cambio")
+        cambio.origen.configurar(desde: "a")
+        cambio.origen.vincular(intento: cambio.cuenta.iniciarSesion())
+        cambio.origen.configurar(desde: "b")
+        responder(cambio, "code=muestra")
+        precondition(cambio.cuenta.desenlace?.resultado == .autorizado)
+        precondition(cambio.preferencias.ajustes.correo.isEmpty && cambio.origen.perfilID == "b"
+                     && cambio.paginas == [.cuentaGoogle, .cuentaGoogle],
+                     "el regreso de A no activa la lectura en B")
+
+        // A se elimina mientras espera: no se crea una configuración huérfana.
+        let eliminada = escenario("eliminada")
+        eliminada.origen.configurar(desde: "a")
+        eliminada.origen.vincular(intento: eliminada.cuenta.iniciarSesion())
+        eliminada.guardados.valor.remove("a")
+        precondition(!eliminada.origen.activo, "el aviso de la cuenta desaparece con la conexión")
+        responder(eliminada, "code=muestra")
+        precondition(eliminada.preferencias.ajustes.correo.isEmpty && eliminada.origen.perfilID == nil
+                     && eliminada.paginas == [.cuentaGoogle], "una conexión eliminada no recibe configuración")
+
+        // Cancelar en Google: vuelve a A sin activar la lectura.
+        let denegada = escenario("denegada")
+        denegada.origen.configurar(desde: "a")
+        denegada.origen.vincular(intento: denegada.cuenta.iniciarSesion())
+        responder(denegada, "error=access_denied")
+        precondition(denegada.cuenta.desenlace?.resultado == .cancelado)
+        precondition(denegada.preferencias.ajustes.correo.isEmpty && denegada.paginas.last == .conexion("a"))
+
+        // Cancelar en Nuvex: mismo regreso, sin lectura.
+        let cancelada = escenario("cancelada")
+        cancelada.origen.configurar(desde: "a")
+        cancelada.origen.vincular(intento: cancelada.cuenta.iniciarSesion())
+        cancelada.cuenta.cancelarInicio()
+        precondition(cancelada.preferencias.ajustes.correo.isEmpty && cancelada.paginas.last == .conexion("a"))
+
+        // Volver sin activar y autorizar después: el resultado tardío no activa nada.
+        let abandonada = escenario("abandonada")
+        abandonada.origen.configurar(desde: "a")
+        abandonada.origen.vincular(intento: abandonada.cuenta.iniciarSesion())
+        abandonada.origen.volver(activarLectura: false)
+        responder(abandonada, "code=muestra")
+        precondition(abandonada.preferencias.ajustes.correo.isEmpty && abandonada.paginas == [.cuentaGoogle, .conexion("a")])
+
+        // No se puede guardar la lectura: sigue en la cuenta con «Reintentar».
+        let bloqueada = escenario("bloqueada")
+        let futuro = carpeta.appendingPathComponent("futuro.json")
+        try? Data(#"{"version":\#(AjustesApp.versionActual + 1),"correo":{}}"#.utf8).write(to: futuro)
+        let soloLectura = Preferencias(url: futuro)
+        precondition(soloLectura.soloLectura != nil)
+        bloqueada.origen.preferencias = { soloLectura }
+        bloqueada.origen.configurar(desde: "a")
+        bloqueada.origen.vincular(intento: bloqueada.cuenta.iniciarSesion())
+        responder(bloqueada, "code=muestra")
+        precondition(bloqueada.origen.perfilID == "a" && bloqueada.origen.errorRetorno != nil
+                     && bloqueada.paginas == [.cuentaGoogle], "un fallo al activar la lectura se explica")
+        bloqueada.origen.volver(activarLectura: true, preferencias: bloqueada.preferencias)
+        precondition(bloqueada.origen.perfilID == nil && bloqueada.paginas.last == .conexion("a")
+                     && bloqueada.preferencias.ajustes.correo["a"] == .fortinet, "el reintento activa la lectura")
+    }
+
+    /// `nuvex conectar` solo informa éxito, y solo avisa, con una observación
+    /// vigente del túnel en el momento de responder.
+    private static func comprobarConectarRemoto() {
+        let perfil = VPNProfile(id: "conectar-muestra", name: "Muestra", server: "vpn.example.invalid:443",
+            username: "persona", trust: "system", realm: "", manageRoutes: true, manageDNS: true, enabled: true)
+        func estado(_ conectada: Bool) -> VPNStatus {
+            VPNStatus(id: perfil.id, name: perfil.name, connected: conectada, pid: conectada ? 9 : 0, ip: "", iface: "",
+                      networks: [], enabled: true, configured: true, helperReady: true)
+        }
+        enum Nueva { case valida, fallida, pendiente, caida, sinTunel }
+        /// Conecta y, en la primera espera, observa el túnel y cambia la red
+        /// antes de que Terminal reciba la respuesta. `nueva`: qué hace la
+        /// consulta posterior, que llega en la tercera espera.
+        func recorrido(cambioDeRed: Bool, nueva: Nueva) -> (Mensaje, avisos: Int, tic: Int) {
+            let modelo = VPNModel(sinArrancar: (), permiteRecuperacion: { false }, notificarDesconexion: { _, _ in })
+            modelo.esMuestra = true
+            modelo.confirmarConfiguracionDeMuestra()
+            modelo.profiles = [perfil]
+            modelo.passwordStatuses[perfil.id] = .saved
+            modelo.usarVinculosDeMuestra([perfil.id: IdentidadCredencial(perfil)])
+            modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(false)]))
+            modelo.conectar(estado(false))
+            precondition(modelo.conexionEnCurso(perfil.id), "el intento de muestra debe quedar en curso")
+            let control = ControlRemoto(modelo: modelo)
+            var ahora = Date(timeIntervalSince1970: 0)
+            var tic = 0
+            control.reloj = { ahora }
+            control.dormir = { duracion in
+                ahora = ahora.addingTimeInterval(Double(duracion.components.seconds)
+                                                 + Double(duracion.components.attoseconds) / 1e18)
+                tic += 1
+                if tic == 1, nueva != .sinTunel {
+                    modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
+                    if cambioDeRed { modelo.marcarReconciliacionPendiente() }
+                }
+                if cambioDeRed, nueva == .caida, tic == 2 || tic == 3 {
+                    modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(false)]))
+                }
+                if tic == 3, cambioDeRed {
+                    switch nueva {
+                    case .valida: modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
+                    case .fallida: modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .failure(.respuestaNoValida("muestra")))
+                    case .pendiente, .caida, .sinTunel: break
+                    }
+                }
+            }
+            var avisos = 0
+            var respuesta: Mensaje?
+            Task { @MainActor in
+                respuesta = await control.esperarConexion(estado(false), segundos: 10, enviar: { _ in }) { avisos += 1 }
+            }
+            while respuesta == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+            return (respuesta!, avisos, tic)
+        }
+        func conectada(_ m: Mensaje) -> Bool { m.conexiones?.first?.estado == .conectada }
+
+        // Éxito normal: túnel observado con una consulta vigente.
+        let normal = recorrido(cambioDeRed: false, nueva: .valida)
+        precondition(normal.0.ok && normal.0.motivo == .conectada && conectada(normal.0)
+                     && normal.avisos == 1 && normal.tic == 1)
+
+        // Red cambiada antes de responder; la consulta nueva confirma después.
+        let confirmada = recorrido(cambioDeRed: true, nueva: .valida)
+        precondition(confirmada.0.ok && conectada(confirmada.0) && confirmada.avisos == 1 && confirmada.tic == 3,
+                     "solo la consulta posterior al cambio de red permite informar éxito")
+
+        // La consulta nueva falla: al vencer, estado sin confirmar y sin aviso.
+        let fallida = recorrido(cambioDeRed: true, nueva: .fallida)
+        precondition(!fallida.0.ok && fallida.0.motivo == .estadoNoConfirmado && !conectada(fallida.0)
+                     && fallida.avisos == 0, "un sondeo fallido no confirma la conexión")
+
+        // La consulta nueva no llega: al vencer, tampoco se informa éxito.
+        let pendiente = recorrido(cambioDeRed: true, nueva: .pendiente)
+        precondition(!pendiente.0.ok && pendiente.0.motivo == .estadoNoConfirmado && !conectada(pendiente.0)
+                     && pendiente.avisos == 0, "un estado invalidado por la red no produce éxito")
+
+        let caida = recorrido(cambioDeRed: true, nueva: .caida)
+        precondition(!caida.0.ok && caida.0.motivo == .desconectada && caida.0.estado == .caida
+                     && caida.0.conexiones?.first?.estado == .caida && caida.avisos == 0 && caida.tic == 3
+                     && caida.0.detalle?.contains("sigue intentándolo") != true,
+                     "dos consultas vigentes sin túnel informan la caída sin esperar al límite ni anunciar éxito")
+
+        let enCurso = recorrido(cambioDeRed: false, nueva: .sinTunel)
+        precondition(!enCurso.0.ok && enCurso.0.motivo == .tiempoAgotado && enCurso.0.estado == .conectando
+                     && enCurso.avisos == 0, "un intento que sigue en curso conserva el resultado de espera")
+    }
+
+    private static func comprobarEsperaDeControlRemoto() {
+        let perfil = VPNProfile(id: "control-muestra", name: "Muestra", server: "vpn.example.invalid:443",
+            username: "persona", trust: "system", realm: "", manageRoutes: true, manageDNS: true, enabled: true)
+        func estado(_ conectada: Bool) -> VPNStatus {
+            VPNStatus(id: perfil.id, name: perfil.name, connected: conectada, pid: conectada ? 9 : 0, ip: "", iface: "",
+                      networks: [], enabled: true, configured: true, helperReady: true)
+        }
+        let modelo = VPNModel(sinArrancar: (), permiteRecuperacion: { false }, notificarDesconexion: { _, _ in })
+        modelo.esMuestra = true
+        modelo.confirmarConfiguracionDeMuestra()
+        modelo.profiles = [perfil]
+        modelo.passwordStatuses[perfil.id] = .saved
+        modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
+        let control = ControlRemoto(modelo: modelo)
+        var ahora = Date(timeIntervalSince1970: 0)
+        control.reloj = { ahora }
+        /// En cada espera avanza el reloj y el «motor» puede responder.
+        func preguntar(_ motor: @escaping @MainActor (Int) -> Void) -> Mensaje {
+            var tic = 0
+            control.dormir = { duracion in
+                ahora = ahora.addingTimeInterval(Double(duracion.components.attoseconds) / 1e18
+                                                 + Double(duracion.components.seconds))
+                tic += 1
+                motor(tic)
+            }
+            var respuesta: Mensaje?
+            Task { @MainActor in respuesta = await control.estado() }
+            while respuesta == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+            return respuesta!
+        }
+        func conectada(_ mensaje: Mensaje) -> Bool { mensaje.conexiones?.first?.estado == .conectada }
+
+        // 1. Consulta vencida: el motor no responde. Con un estado previo
+        //    conectado, no se informa «conectada».
+        let vencida = preguntar { _ in }
+        precondition(vencida.motivo == .estadoNoConfirmado && !conectada(vencida) && ahora.timeIntervalSince1970 >= 8,
+                     "sin respuesta a tiempo, el estado anterior no se presenta como actual")
+
+        // 2. Respuesta obsoleta: la consulta en curso al llegar la petición
+        //    termina tras un cambio de red; no satisface a Terminal.
+        let enCurso = modelo.comenzarConsulta()!
+        let obsoleta = preguntar { tic in
+            if tic == 1 {
+                modelo.marcarReconciliacionPendiente()
+                modelo.aplicarRespuesta(enCurso, .success([estado(true)]))
+            }
+        }
+        precondition(obsoleta.motivo == .estadoNoConfirmado && !conectada(obsoleta),
+                     "una respuesta obsoleta no confirma el estado para Terminal")
+
+        // 3. Confirmación válida posterior: una consulta nueva responde a tiempo.
+        let valida = preguntar { tic in
+            if tic == 3 { modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)])) }
+        }
+        precondition(valida.ok && conectada(valida), "una respuesta vigente sí confirma la conexión")
+
+        // 3b. Respuesta válida invalidada antes de consumirse: la red cambia
+        //     mientras Terminal espera y ninguna consulta nueva responde.
+        let invalidada = preguntar { tic in
+            if tic == 1 {
+                modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
+                modelo.marcarReconciliacionPendiente()
+            }
+        }
+        precondition(invalidada.motivo == .estadoNoConfirmado && !conectada(invalidada),
+                     "un cambio de red posterior a la respuesta la invalida para Terminal")
+        modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
+        precondition(!modelo.reconciliando)
+
+        // 4. Desconexión pendiente con el túnel ya detenido: no se informa «conectada».
+        modelo.marcarDesconectandoDeMuestra(perfil.id, true)
+        let deteniendo = preguntar { tic in
+            if tic == 1 { modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(false)])) }
+        }
+        precondition(deteniendo.ok && deteniendo.conexiones?.first?.estado == .desconectada)
+        modelo.marcarDesconectandoDeMuestra(perfil.id, false)
+    }
+
+    /// Una contraseña escrita para otro servidor no se usa al conectar ni al
+    /// recuperar, y el panel ofrece escribirla.
+    private static func comprobarCredencialDeOtroDestino() {
+        let perfil = VPNProfile(id: "credencial-muestra", name: "Muestra", server: "vpn.nueva.example.invalid",
+            username: "persona", trust: "system", realm: "", manageRoutes: true, manageDNS: true, enabled: true)
+        let vpn = VPNStatus(id: perfil.id, name: perfil.name, connected: false, pid: 0, ip: "", iface: "",
+                            networks: [], enabled: true, configured: true, helperReady: true)
+        let modelo = VPNModel(sinArrancar: (), permiteRecuperacion: { true }, notificarDesconexion: { _, _ in })
+        modelo.esMuestra = true
+        modelo.confirmarConfiguracionDeMuestra()
+        modelo.profiles = [perfil]
+        modelo.vpns = [vpn]
+        modelo.passwordStatuses[perfil.id] = .saved
+        modelo.usarVinculosDeMuestra([perfil.id: IdentidadCredencial(servidor: "vpn.anterior.example.invalid", usuario: "persona")])
+        precondition(!modelo.credencialVigente(perfil.id))
+        precondition(modelo.estadoEfectivo(vpn) == .credencialDeOtroDestino)
+        modelo.conectar(vpn)
+        precondition(!modelo.conexionEnCurso(perfil.id) && modelo.estado(id: perfil.id) == .error(.credencialDeOtroDestino),
+                     "no se envía la contraseña guardada a otro servidor")
+        modelo.descartarAviso(perfil.id)
+        modelo.desconexiones[perfil.id] = Date()
+        modelo.actualizarDisponibilidadRed(true)
+        modelo.procesarTransiciones([vpn])
+        precondition(modelo.recuperando.isEmpty, "la recuperación tampoco usa una contraseña de otro destino")
+        modelo.usarVinculosDeMuestra([perfil.id: IdentidadCredencial(servidor: "https://VPN.nueva.example.invalid:443/", usuario: "persona")])
+        precondition(modelo.credencialVigente(perfil.id), "una forma equivalente del servidor conserva la contraseña")
     }
 
     private static func comprobarReconciliacionLlavero() {
@@ -265,6 +787,9 @@ enum VerificacionInterfaz {
         modelo.passwordStatuses[perfil.id] = .saved
         modelo.desconexiones[perfil.id] = Date()
         modelo.actualizarDisponibilidadRed(true)
+        precondition(modelo.recuperando.isEmpty,
+                     "al volver la red se reconcilia el estado antes de programar una recuperación")
+        modelo.procesarTransiciones(modelo.vpns)
         precondition(modelo.recuperando.contains(perfil.id))
         precondition(modelo.conexionEnCurso(perfil.id),
                      "Terminal debe detectar la espera automática como operación cancelable")
@@ -296,6 +821,78 @@ enum VerificacionInterfaz {
         precondition(modelo.estado(id: id) == .desconectada && !modelo.conexionEnCurso(id))
         precondition(modelo.desconexiones[id] == nil,
                      "una detención confirmada no debe conservar una caída recuperable")
+    }
+
+    /// El alta conserva el formulario a la vista mientras conecta; el progreso,
+    /// el resultado y sus acciones ocupan la barra inferior. No pulsa Cancelar:
+    /// sin un intento real, cancelar pediría al ayudante detener el túnel.
+    /// SwiftUI dibuja los textos y botones de la barra sin vistas de AppKit,
+    /// así que se comprueban los campos, el indicador y las acciones de teclado.
+    private static func comprobarAltaEnCurso() {
+        let modelo = VPNModel(muestra: ())
+        let borrador = BorradorBienvenida()
+        borrador.perfil.server = "alta.example.invalid"
+        borrador.perfil.username = "usuario.muestra"
+        borrador.perfil.name = "Alta de muestra"
+        borrador.paso = .guardada
+        let id = borrador.perfil.id
+        modelo.estados[id] = .conectando
+        var cierres = 0
+        let host = NSHostingView(rootView: BienvenidaView(modelo: modelo, borrador: borrador, cerrar: { cierres += 1 }))
+        let ventana = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 620),
+                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        ventana.isReleasedWhenClosed = false
+        ventana.contentView = host
+        ventana.makeKeyAndOrderFront(nil)
+        defer { ventana.orderOut(nil) }
+        /// Espera a que la vista cumpla la condición, con un plazo máximo.
+        func esperar(_ condicion: () -> Bool) -> Bool {
+            let limite = Date().addingTimeInterval(3)
+            while Date() < limite {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                if condicion() { return true }
+            }
+            return false
+        }
+        /// El campo del servidor, solo si se ve dentro de la ventana.
+        func servidor() -> NSTextField? {
+            descendientes(host).compactMap { $0 as? NSTextField }.first {
+                $0.stringValue == "alta.example.invalid" && !$0.isHiddenOrHasHiddenAncestor
+                    && host.visibleRect.intersects($0.convert($0.bounds, to: host))
+            }
+        }
+        func progreso() -> Bool {
+            descendientes(host).contains { $0 is NSProgressIndicator && !$0.isHiddenOrHasHiddenAncestor }
+        }
+        func pulsar(_ caracter: String, codigo: UInt16) {
+            let evento = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: ventana.windowNumber, context: nil, characters: caracter,
+                charactersIgnoringModifiers: caracter, isARepeat: false, keyCode: codigo)!
+            _ = ventana.performKeyEquivalent(with: evento)
+        }
+
+        precondition(esperar { servidor()?.isEnabled == false && progreso() },
+                     "el formulario debe seguir a la vista, desactivado, con el progreso en la barra")
+
+        modelo.estados[id] = .error(Fallo(titulo: "Revisa el servidor", detalle: "El servidor no respondió.",
+                                          accion: .ajustes("Revisar datos")))
+        precondition(esperar { servidor()?.isEnabled == false && !progreso() },
+                     "un error mantiene los datos a la vista y retira el progreso")
+        pulsar("\r", codigo: 36)
+        // El foco no se comprueba: esta ventana de prueba no llega a ser la activa.
+        precondition(esperar { borrador.paso == .formulario && servidor()?.isEnabled == true },
+                     "Retorno debe volver a los datos, ya editables")
+
+        borrador.paso = .guardada
+        modelo.estados[id] = .conectada
+        precondition(esperar { servidor() == nil }, "una conexión confirmada conserva su pantalla de confirmación")
+        pulsar("\r", codigo: 36)
+        precondition(esperar { cierres == 1 }, "Retorno debe cerrar la confirmación")
+        print("Alta: formulario visible al conectar, error con Revisar datos y confirmación comprobados con eventos locales")
+    }
+
+    private static func descendientes(_ vista: NSView) -> [NSView] {
+        [vista] + vista.subviews.flatMap(descendientes)
     }
 }
 #endif

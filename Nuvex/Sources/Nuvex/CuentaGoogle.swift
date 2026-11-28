@@ -65,6 +65,8 @@ final class CuentaGoogle: ObservableObject {
     @Published private(set) var avisoPapelera: String?
     @Published private(set) var comprobandoLlavero = false
     @Published private var permisoPapeleraRechazado = false
+    /// Cómo terminó el último inicio de sesión, con su intento.
+    @Published private(set) var desenlace: RetornoGmail.Desenlace?
     private(set) var idSesion = UUID()
 
     private struct Guardado: Codable, Equatable {
@@ -246,10 +248,13 @@ final class CuentaGoogle: ObservableObject {
 
     // MARK: Sesión
 
-    func iniciarSesion(modificarCorreo: Bool = false) {
-        guard !comprobandoLlavero else { return }
-        guard let guardado else { error = ErrorGoogle.sinCliente.localizedDescription; return }
-        cancelarInicio()
+    /// Devuelve el intento iniciado, o nil si no se pudo empezar.
+    @discardableResult
+    func iniciarSesion(modificarCorreo: Bool = false) -> UUID? {
+        guard !comprobandoLlavero else { return nil }
+        guard let guardado else { error = ErrorGoogle.sinCliente.localizedDescription; return nil }
+        // Lo sustituye un intento nuevo: no es una cancelación de la persona.
+        cancelarInicio(publicar: false)
         let id = UUID()
         idInicio = id
         let pedirTokens = self.pedirTokens
@@ -304,9 +309,11 @@ final class CuentaGoogle: ObservableObject {
                 self?.fallarInicio(error)
             }
         }
+        return id
     }
 
-    func cancelarInicio() {
+    func cancelarInicio(publicar: Bool = true) {
+        if publicar, let intento = idInicio { desenlace = .init(intento: intento, resultado: .cancelado) }
         idInicio = nil
         inicio?.cancel()
         inicio = nil
@@ -339,10 +346,12 @@ final class CuentaGoogle: ObservableObject {
         }
         servidor = nil
         inicio = nil
+        let intento = idInicio
         idInicio = nil
         error = nil
         Log.escribir("cuenta de Google conectada para leer códigos")
         recalcular()
+        if let intento { desenlace = .init(intento: intento, resultado: .autorizado) }
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -350,11 +359,17 @@ final class CuentaGoogle: ObservableObject {
         servidor?.cerrar()
         servidor = nil
         inicio = nil
+        let intento = idInicio
         idInicio = nil
-        if fallo is CancellationError { recalcular(); return }
-        error = fallo.localizedDescription
-        Log.escribir("inicio de sesión de Google fallido: \(fallo.localizedDescription)")
-        recalcular()
+        let cancelado = fallo is CancellationError || (fallo as? ErrorGoogle) == .cancelado
+        if fallo is CancellationError {
+            recalcular()
+        } else {
+            error = fallo.localizedDescription
+            Log.escribir("inicio de sesión de Google fallido: \(fallo.localizedDescription)")
+            recalcular()
+        }
+        if let intento { desenlace = .init(intento: intento, resultado: cancelado ? .cancelado : .fallido) }
     }
 
     /// Revoca el acceso en Google y lo borra del Llavero. Conserva el cliente.

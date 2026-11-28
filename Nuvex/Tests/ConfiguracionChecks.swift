@@ -2,11 +2,81 @@ import Foundation
 
 @main
 struct ConfiguracionChecks {
+    /// Exportar con contraseñas: perfil, vínculo y contraseña salen juntos.
+    @MainActor
+    static func comprobarExportacionCoherente() async throws {
+        typealias E = ExportacionCoherente
+        var perfil = VPNProfile(id: "exp", name: "Oficina", server: "vpn-a.example.invalid:443",
+            username: "persona", trust: "system", realm: "", manageRoutes: true, manageDNS: true, enabled: true)
+        let otra = VPNProfile(id: "otra", name: "Otra", server: "vpn-c.example.invalid:443",
+            username: "persona", trust: "system", realm: "", manageRoutes: true, manageDNS: true, enabled: true)
+        var guardados = 0
+        var guardando = false
+        func instantanea() -> E.Instantanea {
+            .init(perfiles: [perfil, otra], vinculos: ["exp": IdentidadCredencial(perfil), "otra": .desconocida],
+                  guardados: guardados, guardando: guardando)
+        }
+        // Caso normal: sin cambios se exportan solo las contraseñas vigentes.
+        var leidos: [String] = []
+        let normal = try await E.leer(antes: instantanea(), actual: { instantanea() }) { lote in
+            leidos = lote.map(\.id)
+            return Dictionary(uniqueKeysWithValues: lote.map { ($0.id, "valor-ficticio") })
+        }
+        precondition(leidos == ["exp"] && normal == ["exp": "valor-ficticio"],
+                     "una contraseña sin vínculo vigente no se lee ni se exporta")
+
+        // El lector se pausa (como la autorización de macOS); entretanto otro
+        // guardado cambia el servidor conservando id y usuario.
+        let antes = instantanea()
+        var reanudar: CheckedContinuation<Void, Never>?
+        let exportacion = Task { @MainActor in
+            try await E.leer(antes: antes, actual: { instantanea() }) { lote in
+                await withCheckedContinuation { reanudar = $0 }
+                return Dictionary(uniqueKeysWithValues: lote.map { ($0.id, "valor-del-servidor-nuevo") })
+            }
+        }
+        while reanudar == nil { await Task.yield() }
+        guardados += 1
+        perfil.server = "vpn-b.example.invalid:443"
+        reanudar?.resume()
+        do {
+            _ = try await exportacion.value
+            preconditionFailure("no se exporta una contraseña con el servidor anterior")
+        } catch is E.Cambio {}
+
+        // Un guardado que empieza y aún no cambia el perfil también invalida la lectura.
+        perfil.server = "vpn-a.example.invalid:443"
+        let previo = instantanea()
+        do {
+            _ = try await E.leer(antes: previo, actual: { instantanea() }) { _ in
+                guardados += 1
+                return [:]
+            }
+            preconditionFailure("un guardado iniciado durante la lectura invalida la exportación")
+        } catch is E.Cambio {}
+        // Con un guardado en curso no se empieza a leer.
+        guardando = true
+        do {
+            _ = try await E.leer(antes: instantanea(), actual: { instantanea() }) { _ in
+                preconditionFailure("no se pide autorización durante un guardado"); }
+            preconditionFailure("la exportación espera a que termine el guardado")
+        } catch is E.Cambio {}
+    }
+
     @MainActor
     static func main() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("nuvex-configuracion-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: base) }
+        try await comprobarExportacionCoherente()
+        // «Añadir conexión» tras guardar y cancelar empieza un alta nueva; lo
+        // escrito sin guardar o una conexión que se prepara se conservan.
+        let alta = BorradorBienvenida()
+        precondition(!alta.cumplido(guardado: false, enCurso: false), "lo escrito sin guardar se conserva")
+        precondition(alta.cumplido(guardado: true, enCurso: false), "guardar → cancelar → cerrar → + abre un alta nueva")
+        precondition(!alta.cumplido(guardado: true, enCurso: true), "una conexión que se está preparando se reanuda")
+        alta.paso = .preparando
+        precondition(!alta.cumplido(guardado: true, enCurso: false))
         let perfil = VPNProfile(id: "vpn-a", name: "Oficina", server: "vpn.example.invalid:443",
             username: "persona", trust: "system", realm: "", manageRoutes: true, manageDNS: true, enabled: true)
         let preferenciasCorreo = Preferencias(url: base.appendingPathComponent("lector/ajustes.json"))
@@ -213,6 +283,17 @@ struct ConfiguracionChecks {
         estado.accesos = [perfil.id: .ausente]
         precondition(estado.pendientes.first?.destino == .conexion(perfil.id), "prevalece la lectura efectiva sobre metadatos guardados")
         estado.accesos = [perfil.id: .disponible]
+        // Contraseña de otro destino: se pide de nuevo, agrupada en Conectar.
+        estado.credencialesDeOtroDestino = [perfil.id]
+        precondition(estado.pendientes.first?.accion == "Añadir contraseña…")
+        precondition(estado.pendientes.first?.tarea == .conectar)
+        estado.credencialesDeOtroDestino = []
+        // Las acciones se agrupan por tarea aunque se detecten en otro orden.
+        var agrupado = estado
+        agrupado.correo = [perfil.id: .fortinet]; agrupado.problemaCuenta = .sinCuenta
+        agrupado.automatizacionSolicitada = true; agrupado.comandoListo = false
+        agrupado.ayudanteListo = false
+        precondition(agrupado.pendientes.map(\.tarea) == [.conectar, .codigos, .automatizar])
         var desactivado = perfil
         desactivado.enabled = false
         estado.perfiles = [desactivado]
@@ -224,6 +305,185 @@ struct ConfiguracionChecks {
         estado.comandoListo = false
         estado.agentes = ["codex": false]
         precondition(Set(estado.pendientes.map(\.id)) == ["comando", "agente.codex"])
-        print("Configuración: restauración, recuperación, permisos conservados, resultados de importación y acciones pendientes comprobados")
+        try comprobarPlanCredenciales(base: base)
+        print("Configuración: restauración, recuperación, permisos conservados, resultados de importación, acciones pendientes y credenciales por destino comprobados")
+    }
+
+    /// Cambio de destino en alta, edición, importación y restauración, con
+    /// perfiles anteriores sin vínculo y fallos parciales.
+    static func comprobarPlanCredenciales(base: URL) throws {
+        func perfil(_ id: String = "oficina", servidor: String = "vpn.empresa.com", usuario: String = "ana",
+                    nombre: String = "Oficina") -> VPNProfile {
+            VPNProfile(id: id, name: nombre, server: servidor, username: usuario, trust: "system", realm: "",
+                       manageRoutes: true, manageDNS: true, enabled: true)
+        }
+        let antes = perfil()
+        let guardada: [String: PasswordStatus] = [antes.id: .saved]
+
+        // Cambios de presentación o equivalentes del servidor: se conserva.
+        for nuevo in [perfil(nombre: "Oficina central"), perfil(servidor: "https://VPN.empresa.com:443/")] {
+            let plan = PlanCredenciales.calcular(anteriores: [antes], nuevos: [nuevo], contrasenas: [:], estados: guardada,
+                                                 vinculos: [:], politica: .exigirNueva)
+            precondition(plan.rechazo == nil && plan.retirar.isEmpty && plan.identidadCambiada.isEmpty)
+        }
+        // Edición con otro servidor y sin contraseña: se pide antes de escribir.
+        let otroServidor = perfil(servidor: "vpn.otra.com")
+        let rechazo = PlanCredenciales.calcular(anteriores: [antes], nuevos: [otroServidor], contrasenas: [:],
+                                                estados: guardada, vinculos: [:], politica: .exigirNueva)
+        precondition(rechazo.rechazo?.contains("escribe su contraseña") == true,
+                     "la contraseña guardada no se envía a otro servidor")
+        let conNueva = PlanCredenciales.calcular(anteriores: [antes], nuevos: [otroServidor], contrasenas: [antes.id: "x"],
+                                                 estados: guardada, vinculos: [:], politica: .exigirNueva)
+        precondition(conNueva.rechazo == nil && conNueva.identidadCambiada == [antes.id] && conNueva.retirar.isEmpty)
+        let otroPuerto = PlanCredenciales.calcular(anteriores: [antes], nuevos: [perfil(servidor: "vpn.empresa.com:10443")],
+                                                   contrasenas: [:], estados: guardada, vinculos: [:], politica: .exigirNueva)
+        precondition(otroPuerto.rechazo != nil, "otro puerto también es otro destino")
+        // Sin contraseña guardada no hay nada que proteger.
+        let sinClave = PlanCredenciales.calcular(anteriores: [antes], nuevos: [otroServidor], contrasenas: [:],
+                                                 estados: [antes.id: .missing], vinculos: [:], politica: .exigirNueva)
+        precondition(sinClave.rechazo == nil && sinClave.retirar.isEmpty)
+        // Llavero sin comprobar: se trata como guardada (no se arriesga el envío).
+        let destinoDesconocido = PlanCredenciales.calcular(anteriores: [antes], nuevos: [otroServidor], contrasenas: [:],
+                                                    estados: [antes.id: .error(-25308)], vinculos: [:], politica: .exigirNueva)
+        precondition(destinoDesconocido.rechazo != nil)
+
+        // Importación o restauración: se aplica, se retira la anterior y queda pendiente.
+        let importacion = PlanCredenciales.calcular(anteriores: [antes], nuevos: [otroServidor], contrasenas: [:],
+                                                    estados: guardada, vinculos: [:], politica: .retirarAnterior)
+        precondition(importacion.rechazo == nil && importacion.retirar == [antes] && importacion.pendientes == [antes.id])
+        let otroUsuario = PlanCredenciales.calcular(anteriores: [antes], nuevos: [perfil(usuario: "beto")], contrasenas: [:],
+                                                    estados: guardada, vinculos: [:], politica: .retirarAnterior)
+        precondition(otroUsuario.retirar.isEmpty && otroUsuario.pendientes == [antes.id],
+                     "con otro usuario la entrada anterior la retira la limpieza general")
+        let restauracionIgual = PlanCredenciales.calcular(anteriores: [antes], nuevos: [perfil(servidor: "VPN.EMPRESA.COM")],
+                                                          contrasenas: [:], estados: guardada, vinculos: [:], politica: .retirarAnterior)
+        precondition(restauracionIgual.retirar.isEmpty && restauracionIgual.pendientes.isEmpty,
+                     "restaurar el mismo destino conserva la contraseña")
+        // Guardado parcial anterior: el perfil ya apunta al servidor nuevo, pero
+        // el vínculo sigue en el antiguo. Guardar otra cosa no lo valida.
+        let parcial = PlanCredenciales.calcular(anteriores: [otroServidor], nuevos: [perfil(servidor: "vpn.otra.com", nombre: "Otra")],
+                                                contrasenas: [:], estados: guardada,
+                                                vinculos: [antes.id: IdentidadCredencial(antes)], politica: .exigirNueva)
+        precondition(parcial.rechazo == nil && parcial.identidadCambiada.isEmpty,
+                     "una contraseña ya bloqueada no impide guardar cambios que no tocan su destino")
+        precondition(!VinculoCredencial.vigente(perfil: perfil(servidor: "vpn.otra.com", nombre: "Otra"),
+                                                vinculo: IdentidadCredencial(antes)), "y sigue bloqueada")
+        // Cambiar el destino de una conexión con vínculo desconocido sí exige escribirla.
+        let vinculoDesconocido = PlanCredenciales.calcular(anteriores: [antes], nuevos: [otroServidor], contrasenas: [:],
+                                                    estados: guardada, vinculos: [antes.id: .desconocida], politica: .exigirNueva)
+        precondition(vinculoDesconocido.rechazo != nil)
+        // Volver al servidor para el que se guardó la contraseña la conserva.
+        let vuelta = PlanCredenciales.calcular(anteriores: [otroServidor], nuevos: [antes], contrasenas: [:],
+                                               estados: guardada, vinculos: [antes.id: IdentidadCredencial(antes)],
+                                               politica: .exigirNueva)
+        precondition(vuelta.rechazo == nil && vuelta.pendientes.isEmpty)
+        // Perfiles nuevos no tienen contraseña previa que proteger.
+        let alta = PlanCredenciales.calcular(anteriores: [antes], nuevos: [antes, perfil("nueva", servidor: "vpn.otra.com")],
+                                             contrasenas: [:], estados: guardada, vinculos: [:], politica: .exigirNueva)
+        precondition(alta.rechazo == nil && alta.identidadCambiada.isEmpty)
+
+        // Vista previa de importación: qué se aplica, qué credencial se conserva y qué queda pendiente.
+        typealias V = VistaPreviaImportacion
+        // Tras importar: «lista» solo con contraseña vigente, Llavero confirmado y ayudante preparado.
+        precondition(V.disponibilidad(estado: .saved, credencialVigente: true, ayudante: .hecho) == .lista)
+        precondition(V.disponibilidad(estado: .saved, credencialVigente: false, ayudante: .hecho) == .faltaContrasena)
+        precondition(V.disponibilidad(estado: .missing, credencialVigente: true, ayudante: .noAplica) == .faltaContrasena)
+        precondition(V.disponibilidad(estado: .error(-25308), credencialVigente: true, ayudante: .hecho) == .revisar)
+        precondition(V.disponibilidad(estado: nil, credencialVigente: true, ayudante: .hecho) == .revisar)
+        precondition(V.disponibilidad(estado: .saved, credencialVigente: true, ayudante: .fallo("cancelado")) == .revisar)
+        let igual = V.fila(perfil: perfil(nombre: "Oficina 2"), accion: .reemplazar, existente: antes, traeContrasena: false,
+                           contrasenaActual: .saved, vinculo: IdentidadCredencial(antes))
+        precondition(igual.aplicar.contains("cambia el nombre") && igual.credencial.contains("Se conserva") && igual.pendiente == nil)
+        let cambiaServidor = V.fila(perfil: otroServidor, accion: .reemplazar, existente: antes, traeContrasena: false,
+                                    contrasenaActual: .saved, vinculo: IdentidadCredencial(antes))
+        precondition(cambiaServidor.aplicar.contains("el servidor") && cambiaServidor.credencial.contains("no se usará")
+                     && cambiaServidor.pendiente != nil)
+        precondition(V.fila(perfil: otroServidor, accion: .reemplazar, existente: antes, traeContrasena: true,
+                            contrasenaActual: .saved, vinculo: nil).pendiente == nil, "el archivo trae la contraseña")
+        precondition(V.fila(perfil: antes, accion: .agregar, existente: nil, traeContrasena: false,
+                            contrasenaActual: nil, vinculo: nil).pendiente != nil)
+        precondition(V.fila(perfil: antes, accion: .copia, existente: antes, traeContrasena: true,
+                            contrasenaActual: .saved, vinculo: nil).aplicar.contains("(importada)"))
+        precondition(V.fila(perfil: antes, accion: .omitir, existente: antes, traeContrasena: false,
+                            contrasenaActual: .saved, vinculo: nil).pendiente == nil)
+        precondition(V.fila(perfil: antes, accion: .reemplazar, existente: antes, traeContrasena: false,
+                            contrasenaActual: .saved, vinculo: .desconocida).pendiente != nil,
+                     "una contraseña sin destino confirmado sigue pendiente")
+        precondition(V.cambios(de: antes, a: perfil(servidor: "https://VPN.EMPRESA.COM:443/", usuario: " ana ")).isEmpty)
+
+        // Registro: ida y vuelta sin secretos, y perfiles existentes sin vínculo.
+        let url = base.appendingPathComponent("vinculos/credenciales.json")
+        precondition(RegistroVinculos.leer(url) == nil)
+        precondition(RegistroVinculos.leerRegistro(url) == .ausente)
+        let completos = RegistroVinculos.inicial(.ausente, perfiles: [antes, perfil("sin-clave")],
+                                                 estados: [antes.id: .saved, "sin-clave": .missing])
+        precondition(completos == [antes.id: IdentidadCredencial(antes)],
+                     "al migrar, un perfil existente con contraseña queda vinculado a su destino actual")
+        // Fuera de la migración, una contraseña sin vínculo (huérfana de una
+        // conexión eliminada y restaurada) no se adjudica al destino actual.
+        let huerfana = RegistroVinculos.completar([:], perfiles: [otroServidor], estados: [otroServidor.id: .saved])
+        precondition(huerfana == [otroServidor.id: .desconocida])
+        precondition(!VinculoCredencial.vigente(perfil: otroServidor, vinculo: huerfana[otroServidor.id]))
+        precondition(RegistroVinculos.completar([:], perfiles: [otroServidor], estados: [:])[otroServidor.id] == .desconocida,
+                     "sin estado leído también puede haber una contraseña")
+        // Un registro dañado no autoriza nada.
+        precondition(RegistroVinculos.inicial(.danado, perfiles: [antes], estados: [antes.id: .saved]) == [antes.id: .desconocida])
+        precondition(VinculoCredencial.motivoContrasenaNueva(anterior: antes, nuevo: antes, vinculo: .desconocida,
+                                                              contrasenaGuardada: true) != nil)
+        let conservados = RegistroVinculos.completar([antes.id: IdentidadCredencial(antes), "borrada": IdentidadCredencial(antes)],
+                                                     perfiles: [otroServidor], estados: guardada)
+        precondition(conservados == [antes.id: IdentidadCredencial(antes)],
+                     "completar no sustituye un vínculo existente y olvida conexiones eliminadas")
+        try RegistroVinculos.escribir(completos, en: url)
+        precondition(RegistroVinculos.leer(url) == completos)
+        let atributos = try FileManager.default.attributesOfItem(atPath: url.path)
+        precondition((atributos[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        let texto = try String(contentsOf: url, encoding: .utf8)
+        precondition(texto.contains("vpn.empresa.com:443") && !texto.lowercased().contains("password"))
+        precondition(RegistroVinculos.leerRegistro(url) == .valido(completos))
+        try RegistroVinculos.escribir([antes.id: .desconocida], en: url)
+        precondition(RegistroVinculos.leer(url) == [antes.id: .desconocida], "el vínculo desconocido sobrevive al reinicio")
+        try Data("{".utf8).write(to: url)
+        precondition(RegistroVinculos.leer(url) == nil, "un registro dañado no se interpreta como vínculos válidos")
+        precondition(RegistroVinculos.leerRegistro(url) == .danado)
+        RegistroVinculos.apartar(url)
+        precondition(RegistroVinculos.leerRegistro(url) == .danado,
+                     "el original sigue hasta reemplazarlo: una interrupción no lo convierte en migración")
+        precondition(FileManager.default.fileExists(atPath: url.deletingPathExtension().appendingPathExtension("danado.json").path))
+
+        // Vínculo pendiente: la contraseña se guardó, pero el registro no.
+        // a) Fallo al preparar el registro: no se puede escribir y nada cambia.
+        let bloqueo = base.appendingPathComponent("bloqueo")
+        try Data("archivo".utf8).write(to: bloqueo)
+        let inaccesible = bloqueo.appendingPathComponent("credenciales.json")
+        do {
+            try RegistroVinculos.escribir([antes.id: .desconocida], en: inaccesible)
+            preconditionFailure("el registro no debe poder prepararse en una ruta bloqueada")
+        } catch {}
+        // b) El pre-registro sí se escribió (desconocida) y falla la escritura
+        //    final: en disco y en memoria la contraseña sigue sin destino.
+        let registro = base.appendingPathComponent("pendiente/credenciales.json")
+        try RegistroVinculos.escribir([antes.id: .desconocida], en: registro)
+        let pendiente = [antes.id: IdentidadCredencial(antes)]
+        precondition(!VinculoCredencial.vigente(perfil: antes, vinculo: RegistroVinculos.leer(registro)?[antes.id]),
+                     "sin registro final no se usa la contraseña")
+        // c) Recarga posterior: se completa sin pedir la contraseña solo si el
+        //    destino y la contraseña siguen siendo los mismos.
+        let recargado = RegistroVinculos.inicial(RegistroVinculos.leerRegistro(registro), perfiles: [antes],
+                                                 estados: [antes.id: .saved])
+        let completado = RegistroVinculos.completarPendientes(recargado, pendientes: pendiente, perfiles: [antes],
+                                                              estados: [antes.id: .saved])
+        precondition(completado.vigentes == pendiente && completado.vinculos == pendiente)
+        try RegistroVinculos.escribir(completado.vinculos, en: registro)
+        precondition(VinculoCredencial.vigente(perfil: antes, vinculo: RegistroVinculos.leer(registro)?[antes.id]))
+        let cambiado = perfil(servidor: "otro.example.invalid")
+        precondition(RegistroVinculos.completarPendientes(recargado, pendientes: pendiente, perfiles: [cambiado],
+                                                          estados: [antes.id: .saved]).vigentes.isEmpty,
+                     "si cambió el servidor, el vínculo pendiente no se aplica al nuevo destino")
+        precondition(RegistroVinculos.completarPendientes(recargado, pendientes: pendiente, perfiles: [antes],
+                                                          estados: [antes.id: .missing]).vigentes.isEmpty)
+        precondition(RegistroVinculos.completarPendientes([antes.id: IdentidadCredencial(otroServidor)], pendientes: pendiente,
+                                                          perfiles: [antes], estados: [antes.id: .saved]).vigentes.isEmpty,
+                     "solo se completa un vínculo que el registro tiene como desconocido")
     }
 }

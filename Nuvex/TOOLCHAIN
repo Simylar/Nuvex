@@ -1,0 +1,4 @@
+# Herramientas con las que se valida y se publica Nuvex.
+# Cambiarlas exige volver a revisar la app compilada (docs/publicar.md).
+xcode=27.2
+sdk=27.2

@@ -22,6 +22,9 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         case sinResultado(String)
         /// No se pudo leer el correo; la persona puede resolverlo y reintentar.
         case problema(ProblemaGmail)
+        /// Llegó un código que no se puede atribuir a este intento: no se
+        /// envía ni se rellena; la persona escribe el suyo.
+        case ambiguo(String)
     }
 
     /// Fuente automática de códigos (la añade la lectura de Gmail).
@@ -134,6 +137,8 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
                 self.estadoCorreo = .sinResultado("No llegó el correo con el código. Escríbelo a mano o vuelve a buscar.")
             case .problema(let problema):
                 self.estadoCorreo = .problema(problema)
+            case .ambiguo(let motivo):
+                self.estadoCorreo = .ambiguo(motivo.mensaje)
             }
         }
     }
@@ -147,7 +152,7 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
                 solicitud.empezarLectura()
             case .problema(let problema) where !problema.definitivo:
                 solicitud.empezarLectura()
-            case .noConfigurado, .encontrado, .problema:
+            case .noConfigurado, .encontrado, .problema, .ambiguo:
                 break
             }
         }
@@ -243,25 +248,38 @@ enum VentanaCodigo {
     /// Cerrar la ventana con el botón rojo equivale a Cancelar.
     private final class Delegado: NSObject, NSWindowDelegate {
         weak var solicitud: SolicitudCodigo?
-        init(_ solicitud: SolicitudCodigo) { self.solicitud = solicitud }
+        let indice: Int
+        private(set) var altoContenido: CGFloat?
+
+        init(_ solicitud: SolicitudCodigo, indice: Int) {
+            self.solicitud = solicitud
+            self.indice = indice
+        }
+
+        @MainActor
+        func medir(_ alto: CGFloat, panel: NSPanel) {
+            guard alto > 0, alto != altoContenido else { return }
+            let indiceInicial = altoContenido == nil ? indice : nil
+            altoContenido = alto
+            VentanaCodigo.ajustar(panel, altoContenido: alto, indice: indiceInicial)
+        }
         func windowWillClose(_ notification: Notification) {
             MainActor.assumeIsolated { solicitud?.cancelar() }
         }
 
         func windowDidChangeScreen(_ notification: Notification) {
             guard let panel = notification.object as? NSPanel else { return }
-            MainActor.assumeIsolated { VentanaCodigo.ajustar(panel) }
+            MainActor.assumeIsolated {
+                VentanaCodigo.ajustar(panel, altoContenido: altoContenido)
+            }
         }
     }
 
     static func mostrar(_ solicitud: SolicitudCodigo) {
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: Tamano.codigoAnchoIdeal,
                                                 height: Tamano.codigoAltoIdeal),
-                            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                            styleMask: [.titled, .closable, .resizable],
                             backing: .buffered, defer: false)
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
-        panel.isMovableByWindowBackground = true
         // El código pertenece a una operación en curso: debe seguir visible
         // sobre las ventanas normales aunque la persona cambie de aplicación.
         // `.floating` no invade los niveles reservados de menús y alertas de
@@ -271,40 +289,52 @@ enum VentanaCodigo {
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.isRestorable = false
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
         panel.collectionBehavior = [.moveToActiveSpace]
         panel.title = "Código para «\(solicitud.nombre)»"
-        panel.contentViewController = NSHostingController(rootView: PanelCodigoView(solicitud: solicitud))
-        let delegado = Delegado(solicitud)
+        let anterior = paneles[solicitud.perfilID]
+        let indice = paneles.count - (anterior == nil ? 0 : 1)
+        let delegado = Delegado(solicitud, indice: indice)
+        let contenido = NSHostingController(rootView: PanelCodigoView(solicitud: solicitud) { [weak panel, weak delegado] alto in
+            guard let panel else { return }
+            delegado?.medir(alto, panel: panel)
+        })
+        // El panel limita el marco a la pantalla. SwiftUI mide el contenido desplazable.
+        contenido.sizingOptions = []
+        panel.contentViewController = contenido
         panel.delegate = delegado
         delegados[solicitud.perfilID] = delegado
-        paneles[solicitud.perfilID]?.close()
+        anterior?.close()
         paneles[solicitud.perfilID] = panel
-        ajustar(panel, indice: max(0, paneles.count - 1))
+        ajustar(panel, altoContenido: delegado.altoContenido, indice: indice)
+        contenido.view.layoutSubtreeIfNeeded()
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
     }
 
-    fileprivate static func ajustar(_ panel: NSPanel, indice: Int = 0) {
+    private static func ajustar(_ panel: NSPanel, altoContenido: CGFloat?, indice: Int? = nil) {
         let punto = NSEvent.mouseLocation
         let pantalla = panel.screen
             ?? NSScreen.screens.first(where: { NSMouseInRect(punto, $0.frame, false) })
             ?? NSApp.keyWindow?.screen
             ?? NSScreen.main
         guard let area = pantalla?.visibleFrame else { return }
-        // El alto ideal ya contempla todos los estados habituales. Antes se
-        // usaba el 62 % de la pantalla y en escritorios grandes la ventana
-        // crecía hasta 560 pt aunque el contenido no lo necesitara.
-        let alto = GeometriaVentanaCodigo.altoInicial(areaVisible: area)
-        let ancho = min(Tamano.codigoAnchoIdeal, max(Tamano.codigoAnchoMinimo, area.width - Espacio.pantalla * 2))
-        panel.contentMinSize = NSSize(width: min(Tamano.codigoAnchoMinimo, ancho),
-                                      height: min(Tamano.codigoAltoMinimo, alto))
-        panel.contentMaxSize = NSSize(width: max(ancho, Tamano.codigoAnchoMinimo),
-                                      height: min(Tamano.codigoAltoMaximo, area.height - Espacio.pantalla))
-        panel.setFrame(GeometriaVentanaCodigo.marco(
+        let actual = panel.frame
+        let ancho = indice == nil ? max(Tamano.codigoAnchoMinimo, actual.width) : Tamano.codigoAnchoIdeal
+        let alto = altoContenido.map {
+            panel.frameRect(forContentRect: NSRect(x: 0, y: 0, width: ancho, height: $0)).height
+        } ?? Tamano.codigoAltoIdeal
+        let marco = GeometriaVentanaCodigo.marco(
             areaVisible: area,
             tamanoIdeal: NSSize(width: ancho, height: alto),
-            indice: indice
-        ), display: true)
+            indice: indice ?? 0,
+            esquinaSuperior: indice == nil ? NSPoint(x: actual.minX, y: actual.maxY) : nil
+        )
+        panel.minSize = NSSize(width: min(Tamano.codigoAnchoMinimo, marco.width), height: marco.height)
+        panel.maxSize = NSSize(width: max(marco.width, min(Tamano.codigoAnchoIdeal, area.width - 2 * Espacio.xxxl)),
+                               height: max(marco.height, area.height - 2 * Espacio.xxxl))
+        if marco != actual { panel.setFrame(marco, display: true) }
     }
 
     static func cerrar(_ solicitud: SolicitudCodigo) {
@@ -317,53 +347,45 @@ enum VentanaCodigo {
 
 struct PanelCodigoView: View {
     @ObservedObject var solicitud: SolicitudCodigo
+    var alMedir: (CGFloat) -> Void = { _ in }
     @FocusState private var enfocado: Bool
 
     var body: some View {
         ScrollView {
             VStack(spacing: Espacio.l) {
-                IconoCuadrado(simbolo: "ellipsis.message.fill", color: Paleta.acento, lado: Tamano.iconoDestacado)
-                    .sombra(.sutil)
                 VStack(spacing: Espacio.xs) {
-                    Text("Código para «\(solicitud.nombre)»").font(Tipo.encabezado)
+                    Text("Código para «\(solicitud.nombre)»")
+                        .font(Tipo.encabezado)
+                        .accessibilityAddTraits(.isHeader)
                     Text("El servidor pidió un código de verificación. Nuvex no lo guarda.")
-                        .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .font(Tipo.apoyo)
+                        .foregroundStyle(.secondary)
                 }
-                TextField("Código", text: $solicitud.codigo, prompt: Text("123456"))
+                .fixedSize(horizontal: false, vertical: true)
+                TextField("Código", text: $solicitud.codigo, prompt: Text("Escribe o pega el código"))
                     .textContentType(.oneTimeCode)
-                    .font(Tipo.codigo)
-                    .monospacedDigit()
+                    .textFieldStyle(.roundedBorder)
                     .multilineTextAlignment(.center)
-                    .campoDestacado(enfocado: enfocado)
                     .focused($enfocado)
                     .onSubmit { solicitud.enviar() }
                     .accessibilityLabel("Código de verificación para \(solicitud.nombre)")
                 estadoCorreo
                 HStack(spacing: Espacio.m) {
-                    Button(role: .cancel) { solicitud.cancelar() } label: {
-                        Text("Cancelar").frame(maxWidth: .infinity)
-                    }
-                    .estiloBoton(.secundario)
-                    .keyboardShortcut(.cancelAction)
-                    Button { solicitud.enviar() } label: {
-                        Text("Conectar").frame(maxWidth: .infinity)
-                    }
-                    .estiloBoton(.principal)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!ExtractorCodigo.codigoValido(SolicitudCodigo.limpiar(solicitud.codigo)))
+                    Button("Cancelar", role: .cancel) { solicitud.cancelar() }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Enviar código") { solicitud.enviar() }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!ExtractorCodigo.codigoValido(SolicitudCodigo.limpiar(solicitud.codigo)))
                 }
-                .controlSize(.large)
             }
+            .multilineTextAlignment(.center)
             .padding(.horizontal, Espacio.xxxl)
-            .padding(.top, Espacio.bloque)
+            .padding(.top, Espacio.s)
             .padding(.bottom, Espacio.xxl)
             .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self, of: { ceil($0.size.height) }, action: alMedir)
         }
-        .frame(minWidth: Tamano.codigoAnchoMinimo, idealWidth: Tamano.codigoAnchoIdeal,
-               minHeight: Tamano.codigoAltoMinimo, idealHeight: Tamano.codigoAltoIdeal)
-        .fondoVentana()
+        .frame(idealWidth: Tamano.codigoAnchoIdeal, idealHeight: Tamano.codigoAltoIdeal)
         .onAppear { enfocado = true }
     }
 
@@ -373,7 +395,7 @@ struct PanelCodigoView: View {
         case .noConfigurado:
             EmptyView()
         case .buscando(let desde, let cuenta, let aviso):
-            VStack(spacing: Espacio.xs) {
+            VStack(alignment: .leading, spacing: Espacio.xs) {
                 TimelineView(.periodic(from: desde, by: 1)) { contexto in
                     let segundos = max(0, Int(contexto.date.timeIntervalSince(desde)))
                     HStack(spacing: Espacio.s) {
@@ -381,60 +403,70 @@ struct PanelCodigoView: View {
                         Text("Buscando en \(cuenta)… \(segundos / 60):\(String(format: "%02d", segundos % 60))")
                             .monospacedDigit()
                     }
-                    .font(Tipo.nota)
-                    .foregroundStyle(Paleta.textoSecundario)
+                    .font(Tipo.apoyo)
+                    .foregroundStyle(.secondary)
                 }
                 if let aviso {
                     Text("\(aviso.titulo). Reintentando…")
-                        .font(Tipo.nota)
-                        .foregroundStyle(Paleta.avisoTexto)
-                        .help(aviso.detalle)
+                        .font(Tipo.apoyo)
                 }
             }
         case .encontrado(let remitente):
             if solicitud.envioAutomatico != nil {
-                HStack(spacing: Espacio.s) {
-                    Label("Código recibido de \(remitente). Conectando…", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(Paleta.exitoTexto)
+                VStack(spacing: Espacio.xs) {
+                    Label("Código recibido de \(remitente). Enviando…", systemImage: "checkmark.circle")
                     Button("Revisar") { solicitud.detenerEnvio() }
                         .buttonStyle(.link)
                 }
-                .font(Tipo.nota)
+                .font(Tipo.apoyo)
             } else {
-                Label("Código recibido de \(remitente)", systemImage: "checkmark.circle.fill")
-                    .font(Tipo.nota).foregroundStyle(Paleta.exitoTexto)
+                Label("Código recibido de \(remitente)", systemImage: "checkmark.circle")
+                    .font(Tipo.apoyo)
             }
         case .sinResultado(let mensaje):
             VStack(spacing: Espacio.xs) {
                 Label(mensaje, systemImage: "envelope.badge")
-                    .font(Tipo.nota).foregroundStyle(Paleta.avisoTexto)
-                    .multilineTextAlignment(.center)
                 Button("Volver a buscar") { solicitud.reintentarCorreo() }
-                    .buttonStyle(.link).font(Tipo.nota)
+                    .buttonStyle(.link)
             }
+            .font(Tipo.apoyo)
+        case .ambiguo(let mensaje):
+            Label(mensaje, systemImage: "questionmark.circle")
+                .font(Tipo.apoyo)
+                .fixedSize(horizontal: false, vertical: true)
         case .problema(let problema):
-            VStack(spacing: Espacio.xs) {
-                Label(problema.titulo, systemImage: "exclamationmark.triangle.fill")
-                    .font(Tipo.nota.weight(.semibold)).foregroundStyle(Paleta.avisoTexto)
-                Text(problema.detalle + " Mientras tanto, puedes escribir el código.")
-                    .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: Espacio.l) {
+            VStack(spacing: Espacio.s) {
+                Label(tituloCorreo(problema), systemImage: "exclamationmark.triangle")
+                    .font(Tipo.cuerpoEnfasis)
+                Text("Puedes introducir el código manualmente.")
+                    .foregroundStyle(.secondary)
+                VStack(spacing: Espacio.xs) {
                     switch problema.accion {
                     case .conexion:
                         Button("Revisar conexión") { AppActual.abrirAjustes(pagina: .conexion(solicitud.perfilID)) }
                     case .cuentaGoogle:
-                        Button("Abrir Cuenta de Google") { AppActual.abrirAjustes(pagina: .cuentaGoogle) }
+                        // Vuelve a la conexión al resolverlo; el código se puede seguir escribiendo aquí.
+                        Button("Abrir Cuenta de Google") { OrigenGmail.shared.configurar(desde: solicitud.perfilID) }
                     case .activarAPI:
-                        Button("Activar la Gmail API") { NSWorkspace.shared.open(ProblemaGmail.consolaGmailAPI) }
+                        Button("Revisar acceso en Google…") { NSWorkspace.shared.open(ProblemaGmail.consolaGmailAPI) }
                     case .reintentar:
                         EmptyView()
                     }
                     Button("Volver a buscar") { solicitud.reintentarCorreo() }
                 }
-                .buttonStyle(.link).font(Tipo.nota)
+                .buttonStyle(.link)
             }
+            .font(Tipo.apoyo)
+        }
+    }
+
+    private func tituloCorreo(_ problema: ProblemaGmail) -> String {
+        switch problema {
+        case .apiDesactivada: "Gmail necesita configuración"
+        case .clienteNoValido: "No se pudo usar la cuenta de Google"
+        case .inicioPendiente: "Completa el inicio de sesión en el navegador"
+        case .llaveroNoDisponible: "Recupera el acceso al Llavero en Cuenta de Google"
+        default: problema.titulo
         }
     }
 }

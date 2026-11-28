@@ -67,6 +67,11 @@ final class ControlRemoto {
 
     private var preferencias: AjustesApp { Preferencias.shared.ajustes }
 
+    /// Reloj y espera de las consultas. Las pruebas los sustituyen para
+    /// controlar el tiempo y responder como el motor en cada espera.
+    var reloj: () -> Date = Date.init
+    var dormir: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+
     nonisolated private static func esClienteOficial(_ cliente: InfoCliente) -> Bool {
         guard !cliente.ejecutable.isEmpty,
               let incluido = Bundle.main.resourceURL?.appendingPathComponent("bin/nuvex") else { return false }
@@ -85,12 +90,12 @@ final class ControlRemoto {
         await esperarCarga()
         switch peticion.comando {
         case .estado:
-            return .resultado(.ok, conexiones: conexiones())
+            return await estado()
         case .diagnostico:
             let comprobaciones = await diagnostico(profundo: peticion.profundo == true)
             let salida = CodigoSalida.paraDiagnostico(comprobaciones)
             return .resultado(salida, motivo: salida == .ok ? nil : .diagnosticoIncompleto,
-                              conexiones: conexiones(), comprobaciones: comprobaciones)
+                              conexiones: conexiones().map(Self.redactada), comprobaciones: comprobaciones)
         case .conectar:
             return await conectar(peticion, cliente, emisor)
         case .desconectar:
@@ -108,17 +113,61 @@ final class ControlRemoto {
         }
     }
 
+    /// Pide una consulta nueva del túnel y espera su respuesta, válida o no.
+    /// Las decisiones remotas no se toman con el último estado conocido: si la
+    /// respuesta no llega a tiempo devuelve false y el estado no se confirma.
+    @discardableResult
+    private func consultaReciente(limite: TimeInterval = 8) async -> Bool {
+        // Solo cuenta una respuesta vigente de una consulta iniciada después
+        // de esta petición; las descartadas por un cambio de red no la cumplen.
+        let objetivo = modelo.siguienteConsulta
+        modelo.refrescar()
+        let fin = reloj().addingTimeInterval(limite)
+        // Un cambio de red posterior a la respuesta la invalida: se espera a la
+        // consulta que ya programó la reconciliación.
+        func vigente() -> Bool { modelo.consultaAplicada >= objetivo && !modelo.reconciliando }
+        while !vigente() && reloj() < fin {
+            await dormir(.milliseconds(100))
+        }
+        return vigente()
+    }
+
+    /// `nuvex estado`: solo con una respuesta vigente posterior a la petición.
+    func estado() async -> Mensaje {
+        let reciente = await consultaReciente()
+        if let noConfirmado = estadoNoConfirmado(vpn: nil, nombre: nil, vencida: !reciente) { return noConfirmado }
+        return .resultado(.ok, conexiones: conexiones())
+    }
+
+    /// Respuesta de compatibilidad con el protocolo 2: el motivo ya existente
+    /// `estado_no_confirmado`, con la última información conocida marcada como error.
+    private func estadoNoConfirmado(vpn: String?, nombre: String?, vencida: Bool = false) -> Mensaje? {
+        guard modelo.errorConsulta != nil || modelo.reconciliando || vencida else { return nil }
+        let ayudante = modelo.motivoSinComprobar == .ayudanteNoResponde
+        return .resultado(ayudante ? .requierePersona : .error, vpn: vpn, motivo: .estadoNoConfirmado,
+                          titulo: nombre.map { "No se pudo comprobar el estado de «\($0)»" }
+                            ?? "No se pudo comprobar el estado de las VPN",
+                          detalle: ayudante
+                            ? "El ayudante de red no respondió. En la Mac, abre Nuvex y pulsa Preparar…; macOS pedirá autorización."
+                            : modelo.errorConsulta == nil
+                                ? "El estado del túnel no llegó a tiempo. Vuelve a intentarlo con: nuvex estado"
+                                : "Nuvex no pudo consultar el túnel. Vuelve a intentarlo con: nuvex estado",
+                          conexiones: conexiones(sinConfirmar: true).filter { vpn == nil || $0.id == vpn })
+    }
+
     // MARK: Conectar
 
     private func conectar(_ peticion: Peticion, _ cliente: InfoCliente, _ emisor: Emisor) async -> Mensaje {
         let (info, fallo) = resolver(peticion.vpn)
         guard let info else { return fallo! }
         if let rechazo = await permiso(info, cliente, emisor, accion: "conectar") { return rechazo }
+        let reciente = await consultaReciente()
+        if let noConfirmado = estadoNoConfirmado(vpn: info.id, nombre: info.nombre, vencida: !reciente) { return noConfirmado }
         guard let vpn = modelo.vpns.first(where: { $0.id == info.id }) else {
             return .resultado(.error, vpn: info.id, motivo: .estadoNoConfirmado,
                               titulo: "No se pudo leer el estado de «\(info.nombre)»")
         }
-        if vpn.connected {
+        if DecisionRemota.conectar(confirmado: estadoVigente, conectada: vpn.connected) == .yaConectada {
             return .resultado(.ok, vpn: vpn.id, estado: .conectada, motivo: .yaConectada,
                               titulo: "«\(vpn.name)» ya estaba conectada",
                               conexiones: conexiones().filter { $0.id == vpn.id })
@@ -149,28 +198,52 @@ final class ControlRemoto {
         }
         var liberarAlSalir = true
         defer { if liberarAlSalir { operaciones.liberar(ids) } }
+        let respuesta = await esperarConexion(vpn, segundos: TimeInterval(min(max(peticion.limite ?? 180, 10), 600)),
+                                              enviar: emisor.enviar) {
+            self.avisar(cliente, accion: "conectar", titulo: "\(cliente.origen) conectó «\(vpn.name)»")
+        }
+        if respuesta.motivo == .tiempoAgotado && modelo.conexionEnCurso(vpn.id) {
+            // El límite solo deja de esperar al cliente; el intento continúa en
+            // Nuvex, así que la conexión sigue reservada hasta que realmente acabe.
+            liberarAlSalir = false
+            liberarCuandoTermine(ids, limite: 600)
+        }
+        return respuesta
+    }
 
-        let limite = Date().addingTimeInterval(TimeInterval(min(max(peticion.limite ?? 180, 10), 600)))
+    /// Estado del túnel confirmado por una consulta vigente: sin fallo y sin
+    /// un cambio de red o reanudación pendiente de comprobar.
+    private var estadoVigente: Bool { modelo.errorConsulta == nil && !modelo.reconciliando }
+
+    /// Espera el resultado de un intento ya iniciado. Solo informa éxito, y
+    /// solo avisa, con una observación vigente en el momento de responder.
+    func esperarConexion(_ vpn: VPNStatus, segundos: TimeInterval, enviar: (Mensaje) -> Void,
+                         alConectar: () -> Void) async -> Mensaje {
+        let limite = reloj().addingTimeInterval(segundos)
         var avisoCodigo = false, avisoCorreo = false
-        while Date() < limite {
-            try? await Task.sleep(for: .milliseconds(300))
+        while reloj() < limite {
+            await dormir(.milliseconds(300))
             if let solicitud = SolicitudCodigo.abiertas[vpn.id] {
                 if !avisoCodigo {
                     avisoCodigo = true
                     let buscando = { if case .buscando = solicitud.estadoCorreo { return true } else { return false } }()
-                    emisor.enviar(.evento(.codigoRequerido, vpn: vpn.id, titulo: "El servidor pidió un código de verificación",
-                                          detalle: buscando
-                                            ? "Nuvex lo está buscando en el correo."
-                                            : "Pídeselo a la persona y envíalo con: printf '%s' CODIGO | nuvex codigo \"\(vpn.name)\""))
+                    enviar(.evento(.codigoRequerido, vpn: vpn.id, titulo: "El servidor pidió un código de verificación",
+                                   detalle: buscando
+                                     ? "Nuvex lo está buscando en el correo."
+                                     : "Pídeselo a la persona y envíalo con: printf '%s' CODIGO | nuvex codigo \"\(vpn.name)\""))
                 }
                 if case .encontrado(let remitente) = solicitud.estadoCorreo, !avisoCorreo {
                     avisoCorreo = true
-                    emisor.enviar(.evento(.codigoCorreo, vpn: vpn.id, titulo: "Código recibido por correo de \(remitente)"))
+                    enviar(.evento(.codigoCorreo, vpn: vpn.id, titulo: "Código recibido por correo de \(remitente)"))
                 }
             }
             switch modelo.estado(id: vpn.id) {
+            case .conectada where !estadoVigente:
+                // Sondeo fallido o red cambiada: no se anuncia éxito con un
+                // dato anterior; se espera la consulta nueva.
+                continue
             case .conectada:
-                avisar(cliente, accion: "conectar", titulo: "\(cliente.origen) conectó «\(vpn.name)»")
+                alConectar()
                 return .resultado(.ok, vpn: vpn.id, estado: .conectada, motivo: .conectada,
                                   titulo: "«\(vpn.name)» está conectada",
                                   conexiones: conexiones().filter { $0.id == vpn.id })
@@ -180,14 +253,21 @@ final class ControlRemoto {
             case .desconectada where modelo.canceladas.contains(vpn.id):
                 return .resultado(.error, vpn: vpn.id, estado: .desconectada, motivo: .cancelada,
                                   titulo: "Se canceló la conexión desde la Mac")
+            case .desconectada where estadoVigente && !modelo.conexionEnCurso(vpn.id)
+                && modelo.desconexiones[vpn.id] != nil:
+                return .resultado(.error, vpn: vpn.id, estado: .caida, motivo: .desconectada,
+                                  titulo: "«\(vpn.name)» se desconectó",
+                                  detalle: "El túnel se cerró antes de completar la solicitud. Puedes volver a conectar.",
+                                  conexiones: conexiones().filter { $0.id == vpn.id })
             default:
                 continue
             }
         }
-        // El límite solo deja de esperar al cliente; el intento continúa en
-        // Nuvex, así que la conexión sigue reservada hasta que realmente acabe.
-        liberarAlSalir = false
-        liberarCuandoTermine(ids, limite: 600)
+        // Ya terminó el intento, pero no hubo un resultado concluyente al vencer.
+        if !modelo.conexionEnCurso(vpn.id),
+           let noConfirmado = estadoNoConfirmado(vpn: vpn.id, nombre: vpn.name, vencida: true) {
+            return noConfirmado
+        }
         return .resultado(.tiempoAgotado, vpn: vpn.id, estado: .conectando, motivo: .tiempoAgotado,
                           titulo: "«\(vpn.name)» aún no termina de conectar",
                           detalle: SolicitudCodigo.abiertas[vpn.id] != nil
@@ -210,6 +290,11 @@ final class ControlRemoto {
             return .resultado(.requierePersona, vpn: vpn.id, motivo: .llaveroNoDisponible,
                               titulo: "Falta la contraseña de «\(vpn.name)»",
                               detalle: "Guárdala en Ajustes de Nuvex.")
+        }
+        if !modelo.credencialVigente(vpn.id) {
+            return .resultado(.requierePersona, vpn: vpn.id, motivo: .llaveroNoDisponible,
+                              titulo: "La contraseña guardada de «\(vpn.name)» es de otro servidor",
+                              detalle: "Cambió el servidor o el usuario. Escribe la contraseña en Ajustes de Nuvex; no se envía la anterior a otro destino.")
         }
         if !vpn.helperReady {
             return .resultado(.requierePersona, vpn: vpn.id, motivo: .ayudanteNoDisponible,
@@ -267,9 +352,17 @@ final class ControlRemoto {
     // MARK: Desconectar
 
     private func desconectar(_ peticion: Peticion, _ cliente: InfoCliente, _ emisor: Emisor) async -> Mensaje {
+        let reciente = await consultaReciente()
+        // Sin una consulta válida no se sabe si el túnel sigue activo: se pide
+        // detenerlo igualmente (es seguro) y el resultado exige confirmación.
+        let confirmado = reciente && modelo.errorConsulta == nil
+        func detener(_ vpn: VPNStatus) -> Bool {
+            DecisionRemota.desconectar(confirmado: confirmado, conectada: vpn.connected,
+                                       enCurso: modelo.conexionEnCurso(vpn.id)) == .detener
+        }
         let objetivo: [VPNStatus]
         if peticion.todas == true {
-            objetivo = modelo.vpns.filter { $0.connected || modelo.conexionEnCurso($0.id) }
+            objetivo = modelo.vpns.filter { detener($0) && ($0.enabled || $0.connected) }
             for vpn in objetivo {
                 guard let info = conexiones().first(where: { $0.id == vpn.id }) else { continue }
                 if let rechazo = await permiso(info, cliente, emisor, accion: "desconectar") { return rechazo }
@@ -278,13 +371,24 @@ final class ControlRemoto {
             let (info, fallo) = resolver(peticion.vpn)
             guard let info else { return fallo! }
             if let rechazo = await permiso(info, cliente, emisor, accion: "desconectar") { return rechazo }
-            objetivo = modelo.vpns.filter { $0.id == info.id && ($0.connected || modelo.conexionEnCurso($0.id)) }
+            objetivo = modelo.vpns.filter { $0.id == info.id && detener($0) }
+            // Sin ningún estado conocido de esa conexión no se puede afirmar nada.
+            if objetivo.isEmpty, !confirmado,
+               let noConfirmado = estadoNoConfirmado(vpn: info.id, nombre: info.nombre, vencida: !reciente) {
+                return noConfirmado
+            }
             if objetivo.isEmpty {
                 return .resultado(.ok, vpn: info.id, estado: .desconectada, motivo: .desconectada,
                                   titulo: "«\(info.nombre)» ya estaba desconectada")
             }
         }
-        guard !objetivo.isEmpty else { return .resultado(.ok, titulo: "No había VPN conectadas") }
+        guard !objetivo.isEmpty else {
+            // «No había VPN conectadas» solo se afirma con una consulta válida.
+            if !confirmado, let noConfirmado = estadoNoConfirmado(vpn: nil, nombre: nil, vencida: !reciente) {
+                return noConfirmado
+            }
+            return .resultado(.ok, titulo: "No había VPN conectadas")
+        }
         let conectando = Set(objetivo.filter { modelo.conexionEnCurso($0.id) }.map(\.id))
         let idsAReservar = Set(objetivo.filter { !conectando.contains($0.id) }.map(\.id))
         if !idsAReservar.isEmpty, !operaciones.reservar(idsAReservar) {
@@ -305,6 +409,7 @@ final class ControlRemoto {
         let ids = Set(objetivo.map(\.id))
         while Date() < limite, ids.contains(where: { id in
             modelo.vpns.first(where: { $0.id == id })?.connected == true || modelo.conexionEnCurso(id)
+                || modelo.desconectando.contains(id)
         }) {
             try? await Task.sleep(for: .milliseconds(300))
         }
@@ -435,46 +540,101 @@ final class ControlRemoto {
         lista.isEmpty ? "ninguna configurada" : lista.map { "«\($0.nombre)»" }.joined(separator: ", ")
     }
 
-    func conexiones() -> [ConexionInfo] {
-        modelo.vpns.filter(\.enabled).map { vpn in
-            let estado: EstadoConexionRemota
+    /// Estado de cada conexión visible según `EstadoEfectivo`, traducido a los
+    /// valores del protocolo 2. «Sin comprobar» se comunica como `error` con su
+    /// texto, para que los clientes anteriores lo sigan interpretando.
+    /// `sinConfirmar`: la respuesta no se pudo confirmar (consulta fallida o
+    /// vencida); ninguna conexión se presenta como conectada con datos anteriores.
+    func conexiones(sinConfirmar: Bool = false) -> [ConexionInfo] {
+        // Con la primera consulta fallida aún no hay estados: se usan los perfiles.
+        let visibles: [(id: String, nombre: String, vpn: VPNStatus?)] = modelo.vpns.isEmpty
+            ? modelo.profiles.filter(\.enabled).map { ($0.id, $0.name, nil) }
+            : modelo.vpns.filter(\.enabled).map { ($0.id, $0.name, $0) }
+        return visibles.map { item in
+            var estado: EstadoConexionRemota = .desconectada
             var error: String?
-            if SolicitudCodigo.abiertas[vpn.id] != nil {
-                estado = .esperandoCodigo
-            } else {
-                switch modelo.estado(vpn) {
-                case .conectada: estado = .conectada
-                case .conectando: estado = .conectando
-                case .error(let fallo): estado = .error; error = fallo.titulo
-                case .desconectada: estado = modelo.desconexiones[vpn.id] != nil ? .caida : .desconectada
-                }
+            if let vpn = item.vpn {
+                let efectivo = modelo.estadoEfectivo(vpn)
+                // Una desconexión pendiente no oculta lo que dijo la consulta:
+                // si el túnel ya no está, no se informa «conectada».
+                let remoto = efectivo == .desconectando && !vpn.connected
+                    ? (estado: EstadoConexionRemota.desconectada.rawValue, error: nil) : efectivo.estadoRemoto
+                estado = EstadoConexionRemota(rawValue: remoto.estado) ?? .error
+                error = remoto.error
+            } else if modelo.errorConsulta != nil {
+                estado = .error
+                error = "Estado sin comprobar"
             }
-            return ConexionInfo(id: vpn.id, nombre: vpn.name, estado: estado,
-                                ip: vpn.ip.isEmpty ? nil : vpn.ip, desde: vpn.connected ? vpn.inicio : nil, error: error,
+            if sinConfirmar && estado != .error {
+                estado = .error
+                error = "Estado sin comprobar"
+            }
+            let confirmada = estado == .conectada ? item.vpn : nil
+            return ConexionInfo(id: item.id, nombre: item.nombre, estado: estado,
+                                ip: confirmada.flatMap { $0.ip.isEmpty ? nil : $0.ip }, desde: confirmada?.inicio,
+                                error: error,
                                 permitida: preferencias.politicaAsistentes != .noPermitir
-                                    && !preferencias.bloqueadasParaAsistentes.contains(vpn.id),
-                                codigoPorCorreo: preferencias.correo[vpn.id] != nil)
+                                    && !preferencias.bloqueadasParaAsistentes.contains(item.id),
+                                codigoPorCorreo: preferencias.correo[item.id] != nil)
         }
     }
 
+    /// Áreas del diagnóstico, en el orden en que se revisan: primero lo que
+    /// impide conectar.
+    enum AreaDiagnostico: String, CaseIterable {
+        case red = "Red", conexiones = "Conexiones", contrasenas = "Contraseñas"
+        case automatizacion = "Automatización", app = "App"
+    }
+
+    /// Ordena por área, antepone el área al nombre y oculta direcciones,
+    /// correos y tokens de los detalles. El protocolo no cambia.
+    static func porAreas(_ entradas: [(AreaDiagnostico, Comprobacion)]) -> [Comprobacion] {
+        AreaDiagnostico.allCases.flatMap { area in
+            entradas.filter { $0.0 == area }.map {
+                Comprobacion(nombre: "\(area.rawValue) · \(Redaccion.texto($0.1.nombre))", ok: $0.1.ok,
+                             detalle: Redaccion.texto($0.1.detalle))
+            }
+        }
+    }
+
+    /// El diagnóstico se comparte: nombre, error e IP del túnel van redactados.
+    static func redactada(_ conexion: ConexionInfo) -> ConexionInfo {
+        var copia = conexion
+        copia.nombre = Redaccion.texto(conexion.nombre)
+        copia.error = conexion.error.map(Redaccion.texto)
+        copia.ip = conexion.ip == nil ? nil : "[dirección IP]"
+        return copia
+    }
+
+    /// Reordena una lista ya etiquetada por área sin alterar el orden interno.
+    static func ordenarPorArea(_ lista: [Comprobacion]) -> [Comprobacion] {
+        func indice(_ comprobacion: Comprobacion) -> Int {
+            AreaDiagnostico.allCases.firstIndex { comprobacion.nombre.hasPrefix($0.rawValue + " · ") }
+                ?? AreaDiagnostico.allCases.count
+        }
+        return lista.enumerated().sorted { (indice($0.element), $0.offset) < (indice($1.element), $1.offset) }.map(\.element)
+    }
+
     func diagnostico() -> [Comprobacion] {
-        var lista = [
-            Comprobacion(nombre: "Nuvex", ok: true, detalle: "Versión \(InfoVersion.actual.descripcion)"),
-            Comprobacion(nombre: "Control remoto", ok: disponible,
-                         detalle: disponible ? "Disponible" : "No pudo iniciar; cierra otras copias de Nuvex y vuelve a abrir la app"),
-            Comprobacion(nombre: "Ayudante de red", ok: modelo.ayudanteListo == true,
-                         detalle: modelo.ayudanteListo == true ? "Al día" : "No está vigente o no pudo comprobarse; revisa el ayudante en la Mac"),
-            Comprobacion(nombre: "Permiso para asistentes", ok: preferencias.politicaAsistentes == .permitir,
+        var lista: [(AreaDiagnostico, Comprobacion)] = [
+            (.app, Comprobacion(nombre: "Nuvex", ok: true, detalle: "Versión \(InfoVersion.actual.descripcion)")),
+            (.automatizacion, Comprobacion(nombre: "Control remoto", ok: disponible,
+                         detalle: disponible ? "Disponible" : "No pudo iniciar; cierra otras copias de Nuvex y vuelve a abrir la app")),
+            (.red, Comprobacion(nombre: "Ayudante de red", ok: modelo.ayudanteListo == true && modelo.errorConsulta == nil,
+                         detalle: modelo.motivoSinComprobar == .ayudanteNoResponde
+                            ? "No responde; en la Mac, abre Nuvex y pulsa Preparar…"
+                            : modelo.ayudanteListo == true ? "Al día" : "No está vigente o no pudo comprobarse; revisa el ayudante en la Mac")),
+            (.automatizacion, Comprobacion(nombre: "Permiso para asistentes", ok: preferencias.politicaAsistentes == .permitir,
                          detalle: ["noPermitir": "No permitido", "preguntar": "Pide confirmación en la Mac",
-                                   "permitir": "Conectan sin preguntar"][preferencias.politicaAsistentes.rawValue] ?? ""),
-            Comprobacion(nombre: "Confirmación inicial con Touch ID", ok: !SecurityPreferences.needsInitialConfirmation(),
-                         detalle: SecurityPreferences.needsInitialConfirmation() ? "Pendiente: autoriza desde General en la Mac" : "Sin confirmación pendiente"),
-            Comprobacion(nombre: "Firma de la app", ok: modelo.chequeo?.firmaEstable ?? false,
-                         detalle: modelo.chequeo?.firmaEstable == true ? "Estable" : "Identidad estable no comprobada; el Llavero puede preguntar tras actualizar"),
-            Comprobacion(nombre: "Cambio de identidad de la app", ok: modelo.chequeo != nil && modelo.chequeo?.llaveroPendiente == false,
+                                   "permitir": "Conectan sin preguntar"][preferencias.politicaAsistentes.rawValue] ?? "")),
+            (.contrasenas, Comprobacion(nombre: "Confirmación inicial con Touch ID", ok: !SecurityPreferences.needsInitialConfirmation(),
+                         detalle: SecurityPreferences.needsInitialConfirmation() ? "Pendiente: autoriza desde General en la Mac" : "Sin confirmación pendiente")),
+            (.app, Comprobacion(nombre: "Firma de la app", ok: modelo.chequeo?.firmaEstable ?? false,
+                         detalle: modelo.chequeo?.firmaEstable == true ? "Estable" : "Identidad estable no comprobada; el Llavero puede preguntar tras actualizar")),
+            (.app, Comprobacion(nombre: "Cambio de identidad de la app", ok: modelo.chequeo != nil && modelo.chequeo?.llaveroPendiente == false,
                          detalle: modelo.chequeo?.llaveroPendiente == true
                             ? "Identidad cambiada; comprueba el acceso a cada contraseña en General"
-                            : "Sin cambio comprobado; esto no acredita acceso al Llavero"),
+                            : "Sin cambio comprobado; esto no acredita acceso al Llavero")),
         ]
         for vpn in modelo.vpns where vpn.enabled {
             var problemas: [String] = []
@@ -485,14 +645,17 @@ final class ControlRemoto {
             case .saved: break
             case nil: problemas.append("estado de contraseña desconocido")
             }
+            if modelo.passwordStatuses[vpn.id] == .saved && !modelo.credencialVigente(vpn.id) {
+                problemas.append("vuelve a escribir la contraseña en Ajustes: no se confirmó que sea de este servidor")
+            }
             if preferencias.bloqueadasParaAsistentes.contains(vpn.id) { problemas.append("no disponible para asistentes") }
             let correo = preferencias.correo[vpn.id] != nil ? "código por correo" : "código a mano si lo pide"
-            lista.append(Comprobacion(nombre: "«\(vpn.name)»", ok: problemas.isEmpty,
+            lista.append((.conexiones, Comprobacion(nombre: "«\(vpn.name)»", ok: problemas.isEmpty,
                                       detalle: problemas.isEmpty
                                         ? "Configurada localmente · \(correo) · servidor y credenciales no probados"
-                                        : problemas.joined(separator: ", ")))
+                                        : problemas.joined(separator: ", "))))
         }
-        return lista
+        return Self.porAreas(lista)
     }
 
     private func diagnostico(profundo: Bool) async -> [Comprobacion] {
@@ -504,13 +667,13 @@ final class ControlRemoto {
                 _ = try await VPNModel.leerDelLlavero(
                     id: vpn.id, name: vpn.name,
                     reason: "Comprobar que Automatización puede usar la contraseña de \(vpn.name)")
-                lista.append(Comprobacion(nombre: "Lectura del Llavero · «\(vpn.name)»", ok: true,
-                                          detalle: "Nuvex pudo leerla; el valor no se mostró ni se guardó"))
+                lista += Self.porAreas([(.contrasenas, Comprobacion(nombre: "Lectura del Llavero · «\(vpn.name)»", ok: true,
+                                          detalle: "Nuvex pudo leerla; el valor no se mostró ni se guardó"))])
             } catch {
-                lista.append(Comprobacion(nombre: "Lectura del Llavero · «\(vpn.name)»", ok: false,
-                                          detalle: error.localizedDescription))
+                lista += Self.porAreas([(.contrasenas, Comprobacion(nombre: "Lectura del Llavero · «\(vpn.name)»", ok: false,
+                                          detalle: error.localizedDescription))])
             }
         }
-        return lista
+        return Self.ordenarPorArea(lista)
     }
 }

@@ -1,17 +1,20 @@
 # Plan de validación de producción
 
-Este plan valida un candidato sucesor de Nuvex 3.2.1 sin confundir pruebas
-automatizadas con resultados de servicios, hardware o cuentas reales. Registra
-para cada caso: fecha, versión, compilación, versión de macOS, resultado,
-duración y referencia al diagnóstico. No copies contraseñas, tokens, OTP ni
-correos completos al reporte.
+Este plan valida un candidato a nueva versión de Nuvex sin confundir pruebas
+automatizadas con resultados de servicios, hardware o cuentas reales. En
+adelante, «versión de origen» es la última publicada e instalada (por ejemplo,
+3.4.0 para el candidato 3.5.0). Registra para cada caso: fecha, versión,
+compilación, versión de macOS, resultado, duración y referencia al
+diagnóstico. No copies contraseñas, tokens, OTP ni correos completos al
+reporte.
 
 ## Preparación controlada
 
-1. Conserva el ZIP publicado de Nuvex 3.2.1 y un respaldo cifrado de las
-   conexiones.
+1. Conserva el ZIP publicado de la versión de origen y un respaldo cifrado de
+   las conexiones.
 2. Comprueba que no haya una conexión o un código en curso.
-3. Anota la firma de 3.2.1 con `codesign -d -r- /Applications/Nuvex.app`.
+3. Anota la firma de la versión de origen con
+   `codesign -d -r- /Applications/Nuvex.app`.
 4. Instala el candidato mediante el flujo normal de actualización, no copiando
    ejecutables sueltos.
 5. Confirma que `CFBundleIdentifier` siga siendo `local.gertcode.nuvex`, que el
@@ -82,13 +85,25 @@ reserva remota después de cancelar o agotar el intento.
    cada diálogo: Gatekeeper, ayudante, notificaciones, Gmail, Touch ID y
    Llavero. Repite conexión y diagnóstico; no deben reaparecer sin revocación o
    cambio del componente protegido.
-2. Actualiza una copia firmada de 3.2.1 al candidato. La identidad de firma y el
-   identificador deben permanecer iguales. El diagnóstico normal no debe leer
-   secretos; `--profundo` debe hacerlo solo con la intervención que macOS exija.
-3. Revoca por separado notificaciones, Gmail, inicio automático y acceso a una
+2. Actualiza una copia firmada de la versión de origen al candidato. La
+   identidad de firma y el identificador deben permanecer iguales. El
+   diagnóstico normal no debe leer secretos; `--profundo` debe hacerlo solo con
+   la intervención que macOS exija.
+3. Con el ayudante de la versión de origen ya preparado, actualiza y conecta.
+   Si el ayudante generado no cambió (misma `HELPER_VERSION` y componentes),
+   no debe aparecer el diálogo de administrador y la regla de sudo anterior
+   sigue en uso. «Preparar» en Ajustes › Ayudante debe indicar que ya está
+   actualizado, sin diálogo. En una cuenta con un punto en el nombre, la
+   versión de origen no podía usar el ayudante: el candidato debe mostrar que
+   no responde y quedar listo tras prepararlo una vez, con la regla
+   `nuvex-<uid>` y sin reemplazar el motor. Cancela también ese diálogo una vez
+   y comprueba que no cambie nada.
+4. Abre el candidato en macOS 14 (por ejemplo, en una máquina virtual local):
+   arranque, alta, panel, Ajustes y panel del código, en claro y oscuro.
+5. Revoca por separado notificaciones, Gmail, inicio automático y acceso a una
    entrada del Llavero. Cada caso debe mostrar una acción concreta sin ampliar
    privilegios ni borrar configuraciones.
-4. Verifica el ZIP final con `codesign --verify --deep --strict`, `spctl` y las
+6. Verifica el ZIP final con `codesign --verify --deep --strict`, `spctl` y las
    herramientas de Sparkle. Para distribución general fuera de la Mac App
    Store, prueba además Developer ID, hardened runtime y notarización.
 
@@ -104,7 +119,7 @@ flotar sobre menús u otras aplicaciones.
 
 Son bloqueantes: pérdida o reutilización incorrecta de OTP, restauración de un
 token tras cerrar sesión, socket inaccesible sin recuperación, regresión de
-perfiles o Llavero, firma distinta de 3.2.1, actualización no verificable,
+perfiles o Llavero, firma distinta de la versión de origen, actualización no verificable,
 operaciones remotas que ignoren la política y cualquier fuga de secretos.
 
 Una limitación documentada de suspensión real no es un defecto: es aceptable si

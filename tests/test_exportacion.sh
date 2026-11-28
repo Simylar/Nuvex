@@ -2,11 +2,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -z "${SDKROOT:-}" ]; then
-  if [ -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]; then
-    SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
-  else
-    SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
-  fi
+  SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 fi
 CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$ROOT/.build-cache/clang}"
 export SDKROOT CLANG_MODULE_CACHE_PATH

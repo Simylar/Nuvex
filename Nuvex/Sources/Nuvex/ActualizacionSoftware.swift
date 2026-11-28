@@ -126,7 +126,11 @@ struct ActualizacionSoftwareView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, Espacio.xxxl)
             case .error(let mensaje):
-                centrado(titulo: "No se pudo actualizar", detalle: mensaje, simbolo: "exclamationmark.triangle.fill") {
+                centrado(titulo: "No se pudo actualizar", detalle: Redaccion.texto(mensaje), simbolo: "exclamationmark.triangle.fill") {
+                    Text("Actualizar no modifica tus conexiones, contraseñas ni ajustes. Vuelve a buscar; si el fallo se repite, descarga la versión publicada e instálala a mano.")
+                        .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                     HStack {
                         if actualizaciones.puedeBuscar {
                             Button("Buscar de nuevo") { actualizaciones.buscar() }
@@ -139,7 +143,7 @@ struct ActualizacionSoftwareView: View {
             case .disponible(let version):
                 VStack(alignment: .leading, spacing: Espacio.l) {
                     cabecera(version)
-                    Text("Tus VPN seguirán conectadas mientras se instala. Nuvex se cerrará y se abrirá de nuevo en unos segundos.")
+                    Text("«Actualizar ahora» descarga y verifica la versión; después Nuvex se cierra y se abre de nuevo en unos segundos. Tus VPN seguirán conectadas. Si falla la descarga o la verificación, no se instala nada.")
                         .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {
@@ -197,7 +201,7 @@ struct ActualizacionSoftwareView: View {
                     cabecera(version)
                     Label("Se instalará al cerrar Nuvex", systemImage: "clock.fill")
                         .foregroundStyle(Paleta.infoTexto)
-                    Text("La descarga ya está verificada. Puedes seguir usando Nuvex o instalarla ahora.")
+                    Text("La descarga ya está verificada. Se instalará cuando salgas de Nuvex o apagues la Mac; hasta entonces sigues con la versión actual.")
                         .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {

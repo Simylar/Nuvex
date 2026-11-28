@@ -83,6 +83,10 @@ if [ -n "$ANTERIOR" ]; then
   python3 "$RAIZ_APP/scripts/comparar_versiones.py" "$VERSION" "${ANTERIOR#v}" \
     || falla "la versión $VERSION no es mayor que la última publicada ($ANTERIOR)"
 fi
+# Se publica con las mismas herramientas con las que se validó la app.
+HERRAMIENTAS="$("$RAIZ_APP/scripts/herramientas.sh" --comprobar)" \
+  || falla "las herramientas de compilación no son las de Nuvex/TOOLCHAIN"
+herramienta() { printf '%s\n' "$HERRAMIENTAS" | sed -n "s/^$1=//p"; }
 
 if [ "$MODO" = ci ]; then
   [ "$(git rev-parse "refs/tags/$ETIQUETA^{commit}" 2>/dev/null)" = "$(git rev-parse HEAD)" ] \
@@ -130,6 +134,7 @@ mkdir -p "$SALIDA"
 # otra máquina o degradar OpenSSL daría otro hash y obligaría a todos a volver
 # a autorizar el ayudante. Solo una actualización real de OpenSSL justifica un
 # motor nuevo.
+OPENSSL_MOTOR=""
 if [ -n "$ANTERIOR" ] && git diff --quiet "$ANTERIOR" HEAD -- vendor/openfortivpn; then
   MOTOR_PREVIO="$(gh release download "$ANTERIOR" --repo "$REPO" --pattern motor.sha256 --output - 2>/dev/null | head -1 || true)"
   OPENSSL_ACTUAL="$(brew list --versions openssl@3 | awk '{print $2}')"
@@ -145,6 +150,10 @@ if [ -n "$ANTERIOR" ] && git diff --quiet "$ANTERIOR" HEAD -- vendor/openfortivp
     cp "$MOTOR_EXTRAIDO/Nuvex-${ANTERIOR#v}.zip" "$SALIDA/"
     ditto -x -k "$MOTOR_EXTRAIDO/Nuvex-${ANTERIOR#v}.zip" "$MOTOR_EXTRAIDO"
     export NUVEX_MOTOR_PUBLICADO="$MOTOR_EXTRAIDO/Nuvex.app/Contents/Resources"
+    # El motor reutilizado se compiló con el OpenSSL de la versión anterior, no
+    # con el de esta máquina. Registrar el local haría creer a la siguiente
+    # publicación que el motor es más viejo de lo que es.
+    OPENSSL_MOTOR="$OPENSSL_PREVIO"
     [ "$(shasum -a 256 "$NUVEX_MOTOR_PUBLICADO/openfortivpn" | cut -d' ' -f1)" = "${MOTOR_PREVIO%% *}" ] \
       || falla "el motor de Nuvex-${ANTERIOR#v}.zip no coincide con su motor.sha256"
     codesign --verify --strict "$NUVEX_MOTOR_PUBLICADO/openfortivpn" \
@@ -204,7 +213,13 @@ ARQUITECTURAS="$(lipo -archs "$APP/Contents/MacOS/Nuvex")"
   || falla "la app declara un identificador inesperado: $BUNDLE_ID"
 [ "$ARQUITECTURAS" = arm64 ] \
   || falla "el artefacto oficial debe declarar explícitamente su arquitectura arm64: $ARQUITECTURAS"
-OPENSSL_VERSION="$(brew list --versions openssl@3 | awk '{print $2}')"
+for clave in xcode sdk swift; do
+  case "$clave" in xcode) campo=NuvexXcode ;; sdk) campo=NuvexSDK ;; swift) campo=NuvexSwift ;; esac
+  declarado="$(/usr/libexec/PlistBuddy -c "Print :$campo" "$PLIST" 2>/dev/null || true)"
+  [ "$declarado" = "$(herramienta "$clave")" ] \
+    || falla "la app declara $campo «$declarado» y se esperaba «$(herramienta "$clave")»"
+done
+OPENSSL_VERSION="${OPENSSL_MOTOR:-$(brew list --versions openssl@3 | awk '{print $2}')}"
 MOTOR="$(shasum -a 256 "$APP/Contents/Resources/openfortivpn" | cut -d' ' -f1) openssl-$OPENSSL_VERSION"
 
 # Un motor distinto obliga a todos a reautorizar el ayudante: solo se acepta
@@ -268,7 +283,10 @@ printf '%s\n' \
   "architectures=$ARQUITECTURAS" \
   "channel=$CANAL_PAQUETE" \
   "engine_sha256=${MOTOR%% *}" \
-  "openssl=$OPENSSL_VERSION" > "$MANIFIESTO"
+  "openssl=$OPENSSL_VERSION" \
+  "xcode=$(herramienta xcode)" \
+  "sdk=$(herramienta sdk)" \
+  "swift=$(herramienta swift)" > "$MANIFIESTO"
 
 paso "Artefactos Sparkle firmados"
 OPCIONES=(--download-url-prefix "https://github.com/$REPO/releases/download/$ETIQUETA/"

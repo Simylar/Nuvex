@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 
 // Sistema de diseño de Nuvex: la única fuente de colores, tipografía,
-// espaciado, radios, materiales, sombras y movimiento de la interfaz. Cada
-// valor está documentado en STYLE_GUIDE.md; una pantalla nueva no debería
-// necesitar números ni colores sueltos.
+// espaciado, radios, materiales y movimiento de la interfaz. Cada valor está
+// documentado en STYLE_GUIDE.md; una pantalla nueva no debería necesitar
+// números ni colores sueltos.
 
 @MainActor
 enum Diseno {
@@ -52,25 +52,12 @@ enum Paleta {
     /// Acento interactivo: el del sistema, para respetar la preferencia de cada persona.
     static let acento = Color.accentColor
 
-    // Superficies: grafito en oscuro, niebla en claro. Nunca negro puro. En
-    // claro la profundidad la dan las sombras; en oscuro, la luminosidad.
-    static let fondo = Color(claro: 0xF5F5F7, oscuro: 0x16171A)
-    /// Fondo de los formularios agrupados: en claro, el de las ventanas de
-    /// macOS (sus secciones ya contrastan con él); en oscuro, grafito.
-    static let fondoFormulario = Color(nsColor: NSColor(name: nil) { apariencia in
-        let oscuro = apariencia.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        return oscuro ? NSColor(srgbRed: 0x16 / 255, green: 0x17 / 255, blue: 0x1A / 255, alpha: 1)
-                      : .windowBackgroundColor
-    })
-    // Cada plano de la escala de `Elevacion` tiene su superficie. En oscuro
-    // cada paso sube unos 9 puntos de luminosidad; en claro todas son blancas
-    // y las separa la sombra.
+    /// Fondo de ventana del sistema. Las ventanas y los formularios lo reciben
+    /// de macOS sin pintarlo; aquí sirve de referencia para medir contraste y
+    /// para las muestras de la guía.
+    static let ventana = Color(nsColor: .windowBackgroundColor)
+    /// Superficie opaca de las muestras de la referencia visual.
     static let superficie = Color(claro: 0xFFFFFF, oscuro: 0x1F2023)
-    static let superficieElevada = Color(claro: 0xFFFFFF, oscuro: 0x28292D)
-    /// Respaldo opaco de lo que flota (popovers, «Reducir transparencia»).
-    static let superficieFlotante = Color(claro: 0xFFFFFF, oscuro: 0x313236)
-    /// Fondo del campo destacado: blanco en claro, como los campos de macOS.
-    static let campo = Color(claro: 0xFFFFFF, oscuro: 0xFFFFFF, alfaClaro: 1, alfaOscuro: 0.06)
     /// Relleno de controles, filas al pasar el puntero y fichas.
     static let relleno = Color(claro: 0x000000, oscuro: 0xFFFFFF, alfaClaro: 0.05, alfaOscuro: 0.07, refuerzo: 1.8)
     /// Relleno al pulsar o seleccionar.
@@ -79,11 +66,6 @@ enum Paleta {
     // Bordes: trazos finos y semitransparentes.
     static let borde = Color(claro: 0x000000, oscuro: 0xFFFFFF, alfaClaro: 0.08, alfaOscuro: 0.09, refuerzo: 2.5)
     static let bordeFuerte = Color(claro: 0x000000, oscuro: 0xFFFFFF, alfaClaro: 0.14, alfaOscuro: 0.16, refuerzo: 2)
-    /// Reflejo del borde superior de los materiales: la luz cae desde arriba.
-    static let brillo = Color(claro: 0xFFFFFF, oscuro: 0xFFFFFF, alfaClaro: 0.70, alfaOscuro: 0.18)
-    /// Borde superior de una superficie elevada. En oscuro, una línea de luz
-    /// la separa del fondo; en claro coincide con `borde` y la eleva la sombra.
-    static let bordeLuz = Color(claro: 0x000000, oscuro: 0xFFFFFF, alfaClaro: 0.08, alfaOscuro: 0.14, refuerzo: 2)
 
     // Texto sobre superficies opacas. `textoSecundario` supera 4,5:1 sobre
     // `fondo`, `superficie` y las secciones de formulario en ambas apariencias.
@@ -124,9 +106,8 @@ enum Paleta {
     static let iconoAyudante = Color.indigo
     static let iconoCorreo = Color.red
 
-    /// Tonos que identifican cada conexión. Se eligen por su id, así que una
-    /// conexión conserva su color.
-    static let conexiones: [Color] = [.blue, .teal, .indigo, .purple, .pink, .orange, .green, .cyan, .mint, marcaIndigo]
+    /// Un solo tono para todas las conexiones: el color queda para el estado.
+    static let conexion = Color(nsColor: .systemBlue)
 }
 
 // MARK: - Tipografía
@@ -147,12 +128,13 @@ enum Tipo {
     static let cuerpo = Font.body
     static let cuerpoEnfasis = Font.body.weight(.medium)
     static let apoyo = Font.callout
+    /// Estado bajo el nombre de una fila del panel: entre `apoyo` y `nota`,
+    /// con la densidad de los módulos del Centro de control.
+    static let estadoFila = Font.subheadline
     static let nota = Font.caption
     static let etiqueta = Font.caption2.weight(.semibold)
     static let mono = Font.body.monospaced()
     static let monoNota = Font.caption.monospaced()
-    /// Códigos de verificación: grandes, monoespaciados y con cifras tabulares.
-    static let codigo = Font.system(.title2, design: .monospaced).weight(.semibold)
     /// Símbolo de un estado vacío, que escala con el texto.
     static let simboloVacio = Font.title2
 }
@@ -177,14 +159,12 @@ enum Espacio {
 
 /// Medidas fijas de componentes.
 enum Tamano {
-    static let panel: CGFloat = 360
+    static let panel: CGFloat = 340
     /// Ventana dedicada al código: admite pantallas estrechas y contenido
     /// ampliado sin crecer fuera del área visible.
     static let codigoAnchoIdeal: CGFloat = 360
     static let codigoAnchoMinimo: CGFloat = 300
     static let codigoAltoIdeal: CGFloat = 340
-    static let codigoAltoMinimo: CGFloat = 280
-    static let codigoAltoMaximo: CGFloat = 560
     /// Ancho máximo de las secciones de un `Form` agrupado en macOS 27
     /// (medido): a partir de ahí se centran. Lo que acompaña al formulario,
     /// como la barra de acciones, usa la misma columna.
@@ -192,7 +172,6 @@ enum Tamano {
     static let circuloEstado: CGFloat = 28
     static let iconoLista: CGFloat = 22
     static let iconoCabecera: CGFloat = 40
-    static let iconoDestacado: CGFloat = 52
     static let logoTarjeta: CGFloat = 56
     static let logoPantalla: CGFloat = 72
     static let indicador: CGFloat = 7
@@ -236,223 +215,19 @@ enum Borde {
     /// Un píxel en pantallas Retina.
     static let fino: CGFloat = 0.5
     static let regular: CGFloat = 1
-    static let foco: CGFloat = 3
 }
 
-// MARK: - Sombras
-
-enum Sombra {
-    /// Separa una tarjeta del fondo.
-    case sutil
-    /// Popovers y elementos destacados.
-    case media
-    /// Barras y controles que flotan sobre el contenido.
-    case flotante
-}
-
-private struct ModificadorSombra: ViewModifier {
-    let sombra: Sombra
-    @Environment(\.colorScheme) private var esquema
-
-    // Dos capas, como la luz real: una de contacto, corta y nítida, que
-    // asienta el borde, y una ambiental amplia y muy tenue que da la altura.
-    // Cuanto más alto el plano, más se desplaza y difumina la ambiental.
-    func body(content: Content) -> some View {
-        // El oscuro necesita más opacidad: la sombra se ve contra grafito.
-        let o = esquema == .dark ? 3.0 : 1.0
-        switch sombra {
-        case .sutil:
-            content
-                .shadow(color: .black.opacity(0.05 * o), radius: 1, y: 0.5)
-                .shadow(color: .black.opacity(0.05 * o), radius: 10, y: 3)
-        case .media:
-            content
-                .shadow(color: .black.opacity(0.05 * o), radius: 1, y: 0.5)
-                .shadow(color: .black.opacity(0.08 * o), radius: 18, y: 6)
-        case .flotante:
-            content
-                .shadow(color: .black.opacity(0.06 * o), radius: 1.5, y: 1)
-                .shadow(color: .black.opacity(0.10 * o), radius: 28, y: 12)
-        }
-    }
-}
+// MARK: - Formularios
 
 extension View {
-    func sombra(_ sombra: Sombra) -> some View { modifier(ModificadorSombra(sombra: sombra)) }
-}
-
-// MARK: - Materiales Liquid Glass
-
-/// Niveles de vidrio. Se reservan para navegación, controles y elementos
-/// flotantes; el contenido va sobre superficies opacas.
-enum NivelVidrio {
-    /// Agrupa controles sobre otra superficie, sin elevarlos.
-    case sutil
-    /// Controles y barras.
-    case regular
-    /// Capas que flotan sobre contenido que se desplaza por debajo.
-    case flotante
-}
-
-private struct Vidrio<Forma: Shape>: ViewModifier {
-    let nivel: NivelVidrio
-    let forma: Forma
-    let tinte: Color?
-    let interactivo: Bool
-    let respaldo: Color?
-    @Environment(\.accessibilityReduceTransparency) private var reducirTransparencia
-
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *), Diseno.vidrioDelSistema {
-            // Liquid Glass del sistema: refracción, reflejos y adaptación al fondo.
-            content
-                .glassEffect(Glass.regular.tint(tinte).interactive(interactivo), in: forma)
-                .modifier(SombraSegunNivel(nivel: nivel))
-        } else {
-            content
-                .background {
-                    if let respaldo {
-                        forma.fill(respaldo)
-                    } else if reducirTransparencia {
-                        forma.fill(nivel == .flotante ? Paleta.superficieFlotante : Paleta.superficieElevada)
-                    } else {
-                        forma.fill(material)
-                        if let tinte { forma.fill(tinte.opacity(0.18)) }
-                    }
-                }
-                .overlay {
-                    // Borde iluminado: el reflejo arriba se funde con el contorno.
-                    forma.stroke(LinearGradient(colors: [Paleta.brillo, Paleta.borde, Paleta.borde],
-                                                startPoint: .top, endPoint: .bottom),
-                                 lineWidth: Borde.fino)
-                }
-                .modifier(SombraSegunNivel(nivel: nivel))
-        }
-    }
-
-    private var material: Material {
-        switch nivel {
-        case .sutil: return .ultraThinMaterial
-        case .regular: return .thinMaterial
-        case .flotante: return .regularMaterial
-        }
-    }
-}
-
-private struct SombraSegunNivel: ViewModifier {
-    let nivel: NivelVidrio
-    func body(content: Content) -> some View {
-        switch nivel {
-        case .sutil: content
-        case .regular: content.sombra(.sutil)
-        case .flotante: content.sombra(.flotante)
-        }
-    }
-}
-
-extension View {
-    /// Superficie Liquid Glass. En macOS 26 o posterior usa el material del
-    /// sistema; en versiones anteriores, un material translúcido con borde
-    /// iluminado. Con «Reducir transparencia» se vuelve opaca. `respaldo`
-    /// sustituye al material antes de macOS 26 cuando el tinte debe ser sólido
-    /// (un control activo con su símbolo en blanco).
-    func vidrio(_ nivel: NivelVidrio = .regular, en forma: some Shape = Capsule(),
-                tinte: Color? = nil, interactivo: Bool = false, respaldo: Color? = nil) -> some View {
-        modifier(Vidrio(nivel: nivel, forma: forma, tinte: tinte, interactivo: interactivo, respaldo: respaldo))
-    }
-
-    /// Agrupa varios elementos de vidrio para que se fundan al acercarse.
-    @ViewBuilder
-    func grupoVidrio(espaciado: CGFloat = Espacio.m) -> some View {
-        if #available(macOS 26.0, *), Diseno.vidrioDelSistema {
-            GlassEffectContainer(spacing: espaciado) { self }
-        } else {
-            self
-        }
-    }
-}
-
-// MARK: - Superficies
-
-/// Escala de profundidad: cada plano define a la vez su superficie, su borde
-/// y su sombra, para que nunca se combinen por separado. Los planos opacos
-/// son para contenido; lo que flota sobre contenido que se desplaza usa vidrio
-/// (`.vidrio(.flotante)`) y `flotante` solo como respaldo opaco.
-enum Elevacion: CaseIterable {
-    /// Plano 0: el fondo de la ventana. Sin borde ni sombra.
-    case base
-    /// Plano 1: contenido agrupado (secciones de formulario, muestras). Sin
-    /// sombra: lo separa el cambio de superficie.
-    case contenido
-    /// Plano 2: un elemento que se lee como unidad sobre el contenido.
-    case elevado
-    /// Plano 3: popovers, menús y paneles a medida sin vidrio.
-    case flotante
-
-    var relleno: Color {
-        switch self {
-        case .base: return Paleta.fondo
-        case .contenido: return Paleta.superficie
-        case .elevado: return Paleta.superficieElevada
-        case .flotante: return Paleta.superficieFlotante
-        }
-    }
-
-    var sombra: Sombra? {
-        switch self {
-        case .base, .contenido: return nil
-        case .elevado: return .sutil
-        case .flotante: return .flotante
-        }
-    }
-}
-
-private struct ModificadorSuperficie: ViewModifier {
-    let elevacion: Elevacion
-    let radio: CGFloat
-
-    func body(content: Content) -> some View {
-        content.background {
-            let forma = RoundedRectangle.nuvex(radio)
-            forma.fill(elevacion.relleno)
-                .overlay {
-                    switch elevacion {
-                    case .base: EmptyView()
-                    // Trazo centrado y no `strokeBorder`: con radios grandes,
-                    // la forma interior continua deja muescas en los lados.
-                    case .contenido: forma.stroke(Paleta.borde, lineWidth: Borde.fino)
-                    case .elevado, .flotante:
-                        // Línea de luz arriba que se funde con el contorno: en
-                        // oscuro separa el plano; en claro coincide con el borde.
-                        forma.stroke(LinearGradient(colors: [Paleta.bordeLuz, Paleta.borde],
-                                                    startPoint: .top, endPoint: .center),
-                                     lineWidth: Borde.fino)
-                    }
-                }
-                .modifier(SombraOpcional(sombra: elevacion.sombra))
-        }
-    }
-}
-
-extension View {
-    /// Superficie opaca de uno de los planos de `Elevacion`. Uso excepcional:
-    /// solo cuando el límite tiene significado (una muestra, un resumen que se
-    /// lee como unidad). Las secciones, listas y formularios no son tarjetas.
-    func superficie(_ elevacion: Elevacion = .elevado, radio: CGFloat = Radio.l) -> some View {
-        modifier(ModificadorSuperficie(elevacion: elevacion, radio: radio))
-    }
-
-    /// Formulario agrupado del sistema sobre el fondo de Nuvex.
+    /// Formulario agrupado del sistema, con su fondo y su efecto de borde.
     func formularioNuvex() -> some View {
         formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .background(Paleta.fondoFormulario)
     }
 
     /// Barra de acciones al pie de un contenido desplazable. En macOS 26 o
     /// posterior es una barra del sistema con efecto de borde: el contenido se
-    /// desvanece bajo ella y los botones de vidrio no se apilan sobre otro
-    /// vidrio. Antes, una barra con material y separador.
+    /// desvanece bajo ella. Antes, una barra con material y separador.
     @ViewBuilder
     func barraAcciones(@ViewBuilder _ contenido: () -> some View) -> some View {
         if #available(macOS 26.0, *), Diseno.vidrioDelSistema {
@@ -477,22 +252,13 @@ extension View {
             }
         }
     }
-
-    /// Fondo de una ventana propia de Nuvex.
-    func fondoVentana() -> some View {
-        background(Paleta.fondo.ignoresSafeArea())
-    }
-}
-
-private struct SombraOpcional: ViewModifier {
-    let sombra: Sombra?
-    func body(content: Content) -> some View {
-        if let sombra { content.sombra(sombra) } else { content }
-    }
 }
 
 // MARK: - Botones
 
+/// Los botones del contenido (formularios, filas, diálogos) son los estándar
+/// de macOS: el sistema elige su forma según el tamaño y les da su estado al
+/// pasar el puntero, pulsar o enfocar. El vidrio queda para lo que flota.
 enum EstiloBoton {
     /// La acción principal de una pantalla. Una sola por vista.
     case principal
@@ -505,64 +271,15 @@ enum EstiloBoton {
 }
 
 extension View {
-    /// Botón en forma de cápsula. En macOS 26 o posterior es Liquid Glass;
-    /// antes, el botón con borde del sistema.
+    /// Botón estándar del sistema: con tinte para la acción principal y con
+    /// borde para las demás.
     @ViewBuilder
     func estiloBoton(_ estilo: EstiloBoton) -> some View {
-        if estilo == .destructivo {
-            buttonStyle(.bordered).foregroundStyle(Paleta.errorTexto)
-        } else if #available(macOS 26.0, *), Diseno.vidrioDelSistema {
-            switch estilo {
-            case .principal: buttonStyle(.glassProminent)
-            default: buttonStyle(.glass)
-            }
-        } else {
-            switch estilo {
-            case .principal: buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-            default: buttonStyle(.bordered).buttonBorderShape(.capsule)
-            }
+        switch estilo {
+        case .principal: buttonStyle(.borderedProminent)
+        case .secundario: buttonStyle(.bordered)
+        case .destructivo: buttonStyle(.bordered).foregroundStyle(Paleta.errorTexto)
         }
-    }
-}
-
-// MARK: - Campos
-
-private struct CampoDestacado: ViewModifier {
-    let enfocado: Bool
-    let error: Bool
-
-    private var colorBorde: Color {
-        if error { return Paleta.error }
-        return enfocado ? Paleta.acento : Paleta.bordeFuerte
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .textFieldStyle(.plain)
-            .focusEffectDisabled()
-            .padding(.vertical, Espacio.m)
-            .padding(.horizontal, Espacio.l)
-            .background(RoundedRectangle.nuvex(Radio.m).fill(Paleta.campo))
-            .overlay {
-                RoundedRectangle.nuvex(Radio.m)
-                    .strokeBorder(colorBorde, lineWidth: enfocado || error ? Borde.regular : Borde.fino)
-            }
-            .background {
-                // Halo de foco por fuera del borde, como el anillo del sistema.
-                RoundedRectangle.nuvex(Radio.m + Borde.foco)
-                    .stroke(colorBorde.opacity(0.28), lineWidth: Borde.foco)
-                    .padding(-Borde.foco / 2)
-                    .opacity(enfocado || error ? 1 : 0)
-            }
-            .animacion(Movimiento.rapida, value: enfocado)
-    }
-}
-
-extension View {
-    /// Campo de texto protagonista (por ejemplo, el código de verificación).
-    /// Los campos de formularios usan el estilo del sistema.
-    func campoDestacado(enfocado: Bool, error: Bool = false) -> some View {
-        modifier(CampoDestacado(enfocado: enfocado, error: error))
     }
 }
 
@@ -634,8 +351,9 @@ struct IconoCuadrado: View {
 }
 
 enum ColorConexion {
+    /// Un solo tono para todas las conexiones: el color queda para el estado.
     static func para(_ id: String) -> Color {
-        Paleta.conexiones[id.unicodeScalars.reduce(0) { $0 + Int($1.value) } % Paleta.conexiones.count]
+        Paleta.conexion
     }
 }
 
@@ -711,28 +429,6 @@ struct EstiloFila: ButtonStyle {
             guard activo else { return .clear }
             if configuration.isPressed { return Paleta.rellenoIntenso }
             return hover ? Paleta.relleno : .clear
-        }
-    }
-}
-
-/// Respuesta al pulsar un control compacto sin estilo propio (el círculo de
-/// una VPN): se hunde levemente; con «Reducir movimiento», solo se oscurece.
-struct EstiloPresion: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Cuerpo(configuration: configuration)
-    }
-
-    private struct Cuerpo: View {
-        let configuration: Configuration
-        @Environment(\.accessibilityReduceMotion) private var reducir
-        @Environment(\.isEnabled) private var activo
-
-        var body: some View {
-            configuration.label
-                .scaleEffect(configuration.isPressed && !reducir ? 0.92 : 1)
-                .brightness(configuration.isPressed ? -0.06 : 0)
-                .opacity(activo ? 1 : 0.5)
-                .animation(Movimiento.rapida, value: configuration.isPressed)
         }
     }
 }

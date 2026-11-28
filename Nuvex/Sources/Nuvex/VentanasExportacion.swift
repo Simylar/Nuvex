@@ -59,6 +59,8 @@ struct VistaExportar: View {
     @State private var exportando = false
     @State private var error: String?
     @State private var guardado: (url: URL, contrasenas: Int, faltantes: Int)?
+    /// Destino elegido cuando la exportación se detuvo por un cambio.
+    @State private var reintento: URL?
 
     private var fuerza: Int { CifradoExportacion.fuerza(frase) }
     private var puedeExportar: Bool {
@@ -96,7 +98,7 @@ struct VistaExportar: View {
                 } footer: {
                     Text(incluirContrasenas
                          ? "macOS pedirá Touch ID o la contraseña del equipo para leerlas del Llavero. Viajan cifradas dentro del archivo."
-                         : "Sin contraseñas, tendrás que escribirlas al importar. La cuenta de Google nunca se exporta.")
+                         : "Sin contraseñas, el archivo solo lleva servidores, usuarios y opciones: sirve para compartir la configuración. Quien lo importe escribirá su contraseña. La cuenta de Google nunca se exporta.")
                         .foregroundStyle(Paleta.textoSecundario)
                 }
                 Section {
@@ -128,10 +130,18 @@ struct VistaExportar: View {
                         Button("Cancelar", action: cerrar).estiloBoton(.secundario).keyboardShortcut(.cancelAction)
                         Spacer()
                         if exportando { ProgressView().controlSize(.small) }
-                        Button("Exportar…", action: exportar)
-                            .estiloBoton(.principal)
-                            .keyboardShortcut(.defaultAction)
-                            .disabled(!puedeExportar)
+                        if let reintento {
+                            Button("Reintentar") { escribir(en: reintento) }
+                                .estiloBoton(.principal)
+                                .keyboardShortcut(.defaultAction)
+                                .disabled(!puedeExportar)
+                                .accessibilityHint("Vuelve a exportar en \(reintento.lastPathComponent)")
+                        } else {
+                            Button("Exportar…", action: exportar)
+                                .estiloBoton(.principal)
+                                .keyboardShortcut(.defaultAction)
+                                .disabled(!puedeExportar)
+                        }
                     }
                 }
             }
@@ -147,7 +157,7 @@ struct VistaExportar: View {
         var texto = "Se guardó \(guardado.url.lastPathComponent)"
         if guardado.contrasenas > 0 { texto += " con \(guardado.contrasenas) contraseña\(guardado.contrasenas == 1 ? "" : "s")" }
         texto += "."
-        if guardado.faltantes > 0 { texto += " \(guardado.faltantes) conexión(es) no tenían contraseña guardada." }
+        if guardado.faltantes > 0 { texto += " \(guardado.faltantes) conexión(es) no tenían una contraseña guardada para su servidor y usuario." }
         return texto + " Para importarlo, ábrelo con Nuvex en la otra Mac."
     }
 
@@ -157,19 +167,34 @@ struct VistaExportar: View {
         panel.nameFieldStringValue = "Conexiones Nuvex \(Date().formatted(.iso8601.year().month().day())).nuvexvpn"
         panel.message = "El archivo va cifrado con tu frase."
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let perfiles = modelo.profiles.filter { seleccion.contains($0.id) }
-        let correo = incluirCorreo ? Preferencias.shared.ajustes.correo.filter { seleccion.contains($0.key) } : [:]
+        escribir(en: url)
+    }
+
+    /// Escribe el archivo. Si las conexiones cambiaron mientras se leían las
+    /// contraseñas, no escribe nada y conserva selección y destino para reintentar.
+    private func escribir(en url: URL) {
+        let ids = seleccion
+        let antes = modelo.instantaneaExportacion(ids)
+        let perfiles = antes.perfiles
+        let correo = incluirCorreo ? Preferencias.shared.ajustes.correo.filter { ids.contains($0.key) } : [:]
         let fraseUsada = frase
         let conContrasenas = incluirContrasenas
         exportando = true
         error = nil
+        reintento = nil
         Task {
             defer { exportando = false }
             do {
                 var contrasenas: [String: String]?
                 if conContrasenas {
-                    contrasenas = try await VPNModel.leerParaExportar(
-                        perfiles, razon: "Exportar las contraseñas de \(perfiles.count) conexión(es) de Nuvex")
+                    // Una contraseña que no consta de este servidor y usuario
+                    // no se exporta: al importarla se vincularía a otro destino.
+                    contrasenas = try await ExportacionCoherente.leer(
+                        antes: antes, actual: { modelo.instantaneaExportacion(ids) },
+                        lector: { lote in
+                            try await VPNModel.leerParaExportar(
+                                lote, razon: "Exportar las contraseñas de \(perfiles.count) conexión(es) de Nuvex")
+                        })
                 }
                 let contenido = ContenidoExportado(creado: Date(), app: InfoVersion.actual.corta, conexiones: perfiles,
                                                    contrasenas: contrasenas, correo: correo.isEmpty ? nil : correo)
@@ -181,6 +206,10 @@ struct VistaExportar: View {
                 frase = ""
                 repetir = ""
                 guardado = (url, contrasenas?.count ?? 0, conContrasenas ? perfiles.count - (contrasenas?.count ?? 0) : 0)
+            } catch let cambio as ExportacionCoherente.Cambio {
+                Log.escribir("exportacion estado=cambio_durante_lectura")
+                self.error = cambio.localizedDescription
+                reintento = url
             } catch {
                 self.error = error.localizedDescription
             }
@@ -197,14 +226,6 @@ enum VentanaImportar {
                          vista: VistaImportar(modelo: modelo, cerrar: { Ventanas.cerrar("importar") }, archivo: archivo),
                          tamano: NSSize(width: 540, height: 560))
     }
-}
-
-/// Qué hacer con cada conexión del archivo.
-enum AccionImportacion: Hashable {
-    case agregar
-    case reemplazar
-    case copia
-    case omitir
 }
 
 struct ElementoImportacion: Identifiable {
@@ -229,7 +250,10 @@ struct VistaImportar: View {
     @State private var error: String?
     @State private var terminado: String?
     @State private var importacionCompleta = false
+    @State private var ayudanteImportacion: ResumenGuardado.Paso = .noAplica
     @State private var idsFinales: [String: String] = [:]
+    /// Conexiones importadas, para ofrecer la acción siguiente de cada una.
+    @State private var importadas: [(id: String, nombre: String)] = []
 
     private var busy: Bool { modelo.guardandoConfiguracion || modelo.instalandoAyudante }
 
@@ -241,6 +265,15 @@ struct VistaImportar: View {
                           systemImage: importacionCompleta ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(importacionCompleta ? Paleta.exitoTexto : Paleta.avisoTexto)
                     Text(terminado).foregroundStyle(Paleta.textoSecundario).fixedSize(horizontal: false, vertical: true)
+                }
+                if !importadas.isEmpty {
+                    Section("Siguiente paso") {
+                        ForEach(importadas, id: \.id) { importada in
+                            accionPosterior(importada.id, nombre: importada.nombre)
+                        }
+                    }
+                }
+                Section {
                     HStack { Spacer(); Button("Listo", action: cerrar).estiloBoton(.principal).keyboardShortcut(.defaultAction) }
                 }
             } else if let elementos {
@@ -293,6 +326,25 @@ struct VistaImportar: View {
                             .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
                         if let motivo = elemento.motivoInvalido {
                             Text(motivo).font(Tipo.nota).foregroundStyle(Paleta.errorTexto)
+                        } else {
+                            // Qué se aplicará, qué pasa con la contraseña y qué quedará pendiente.
+                            let fila = VistaPreviaImportacion.fila(
+                                perfil: elemento.perfil, accion: elemento.accion, existente: elemento.existente,
+                                traeContrasena: elemento.contrasena != nil,
+                                contrasenaActual: modelo.passwordStatuses[elemento.perfil.id],
+                                vinculo: modelo.vinculos[elemento.perfil.id])
+                            Text(fila.aplicar).font(Tipo.nota)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if elemento.accion != .omitir {
+                                Label(fila.credencial, systemImage: "key")
+                                    .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if let pendiente = fila.pendiente {
+                                Label("Pendiente: \(pendiente)", systemImage: "exclamationmark.circle")
+                                    .font(Tipo.nota).foregroundStyle(Paleta.avisoTexto)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
                     Spacer()
@@ -314,7 +366,7 @@ struct VistaImportar: View {
         } header: {
             Text("Conexiones del archivo")
         } footer: {
-            Text("Reemplazar actualiza la conexión que ya tienes con ese mismo origen. Importar como copia crea una nueva y conserva la actual.")
+            Text("Reemplazar actualiza la conexión que ya tienes con ese mismo origen. Si cambia su servidor o usuario y el archivo no trae contraseña, la guardada se retira y no se usa con el destino nuevo.")
                 .foregroundStyle(Paleta.textoSecundario)
         }
         if let activa = modelo.vpns.first(where: \.connected) {
@@ -400,7 +452,10 @@ struct VistaImportar: View {
         importando = true
         let ids = Set(idsFinales.values)
         let sinContrasena = elementos.filter { idsFinales[$0.perfil.id] != nil && $0.contrasena == nil }.count
-        modelo.guardarPerfiles(perfiles, passwords: contrasenas, ajustes: .importarCorreo(correo)) { resultado in
+        // Importar aplica el cambio y retira la contraseña de un destino
+        // distinto: la conexión queda pendiente de «Añadir contraseña».
+        modelo.guardarPerfiles(perfiles, passwords: contrasenas, ajustes: .importarCorreo(correo),
+                               politica: .retirarAnterior) { resultado in
             terminarImportacion(resultado, ids: ids, sinContrasena: sinContrasena)
         }
     }
@@ -411,11 +466,42 @@ struct VistaImportar: View {
             error = resultado.avisos.first ?? "No se pudieron importar las conexiones."
             return
         }
-        importacionCompleta = resultado.completo
+        ayudanteImportacion = resultado.resumen.ayudante
         Log.escribir("importadas \(ids.count) conexiones")
-        terminado = "Se importaron \(ids.count) conexión(es)."
-            + (sinContrasena > 0 ? " \(sinContrasena) no traían contraseña: añádela en Ajustes antes de conectar." : "")
+        terminado = (ids.count == 1 ? "Se importó 1 conexión." : "Se importaron \(ids.count) conexiones.")
+            + (sinContrasena > 0 ? " \(sinContrasena == 1 ? "Una no traía" : "\(sinContrasena) no traían") contraseña." : "")
             + (resultado.avisos.isEmpty ? "" : " Pendientes: " + resultado.avisos.joined(separator: " "))
+        importadas = modelo.profiles.filter { ids.contains($0.id) }.map { ($0.id, $0.name) }
+        // Completa solo si cada conexión importada puede conectar ya.
+        importacionCompleta = resultado.completo && importadas.allSatisfy { disponibilidad($0.id) == .lista }
         elementos = nil
+    }
+
+    /// Una acción por conexión importada: la que falta para poder conectar.
+    private func disponibilidad(_ id: String) -> VistaPreviaImportacion.Disponibilidad {
+        VistaPreviaImportacion.disponibilidad(estado: modelo.passwordStatuses[id],
+                                              credencialVigente: modelo.credencialVigente(id),
+                                              ayudante: ayudanteImportacion)
+    }
+
+    @ViewBuilder
+    private func accionPosterior(_ id: String, nombre: String) -> some View {
+        let estado = disponibilidad(id)
+        let falta = estado == .faltaContrasena
+        LabeledContent {
+            Button(falta ? "Añadir contraseña…" : "Abrir conexión") {
+                AperturaAjustes.abrir(modelo, conexion: id, pagina: .conexion(id))
+                cerrar()
+            }
+            .accessibilityLabel(falta ? "Añadir la contraseña de \(nombre)" : "Abrir la conexión \(nombre)")
+        } label: {
+            VStack(alignment: .leading, spacing: Espacio.xxs) {
+                Text(nombre)
+                Text(estado == .lista ? "Lista para conectar desde la barra de menús."
+                     : falta ? "Falta la contraseña para conectar."
+                     : "Revisa la conexión: no se pudo confirmar que esté preparada.")
+                    .font(Tipo.nota).foregroundStyle(estado == .lista ? Paleta.textoSecundario : Paleta.avisoTexto)
+            }
+        }
     }
 }

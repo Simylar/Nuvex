@@ -222,3 +222,106 @@ enum AutorizacionAgentes {
         (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
     }
 }
+
+/// Resultado de preparar un componente de la automatización.
+struct PasoPreparacion: Identifiable, Equatable {
+    enum Estado: Equatable {
+        /// Se aplicó ahora.
+        case hecho
+        /// Ya estaba listo; no se tocó.
+        case listo
+        /// No corresponde en esta Mac o lo decide la persona (con el motivo).
+        case omitido(String)
+        /// No se pudo aplicar; se reintenta con «Reintentar lo pendiente».
+        case fallo(String)
+        /// Depende de otro componente que falló.
+        case bloqueado(String)
+
+        var pendiente: Bool {
+            switch self {
+            case .fallo, .bloqueado: return true
+            default: return false
+            }
+        }
+    }
+
+    let id: String
+    let nombre: String
+    let estado: Estado
+
+    /// Nombre y causa, para avisos fuera de la lista de resultados.
+    var descripcion: String {
+        switch estado {
+        case .fallo(let detalle), .bloqueado(let detalle): return "\(nombre) (\(detalle))"
+        default: return nombre
+        }
+    }
+}
+
+/// Prepara la automatización en una sola acción: cada componente se aplica por
+/// separado, un fallo no detiene a los demás y lo que ya está listo no se
+/// vuelve a tocar. Repetir la preparación reintenta solo lo pendiente.
+enum PreparacionAutomatizacion {
+    struct Componente {
+        let id: String
+        let nombre: String
+        /// Otro componente que debe quedar listo antes.
+        var requiere: String? = nil
+        /// Motivo para no aplicarlo (no instalado, archivo ajeno…), o nil.
+        var omitir: () -> String? = { nil }
+        let listo: () -> Bool
+        let aplicar: () throws -> Void
+    }
+
+    /// `solo`: al reintentar, los componentes que quedaron pendientes. Se
+    /// añaden sus requisitos; el resto no se aplica, para no deshacer lo que
+    /// la persona cambió después (por ejemplo, un acceso revocado).
+    static func ejecutar(_ componentes: [Componente], solo: Set<String>? = nil) -> [PasoPreparacion] {
+        var alcance = solo
+        if var pendientes = solo {
+            var cambio = true
+            while cambio {
+                cambio = false
+                for componente in componentes where pendientes.contains(componente.id) {
+                    if let requisito = componente.requiere, pendientes.insert(requisito).inserted { cambio = true }
+                }
+            }
+            alcance = pendientes
+        }
+        var estados: [String: PasoPreparacion.Estado] = [:]
+        var pasos: [PasoPreparacion] = []
+        for componente in componentes {
+            let estado: PasoPreparacion.Estado?
+            if let alcance, !alcance.contains(componente.id) {
+                // Fuera del reintento: se informa si está listo y no se toca.
+                estado = componente.listo() ? .listo : nil
+            } else if let requisito = componente.requiere, let previo = estados[requisito], previo != .hecho, previo != .listo {
+                if case .omitido = previo {
+                    // Sin la herramienta no hay nada que autorizar: no se lista.
+                    estado = nil
+                } else {
+                    let nombre = componentes.first { $0.id == requisito }?.nombre ?? requisito
+                    estado = .bloqueado("Pendiente de: \(nombre)")
+                }
+            } else if let motivo = componente.omitir() {
+                estado = .omitido(motivo)
+            } else if componente.listo() {
+                estado = .listo
+            } else {
+                do {
+                    try componente.aplicar()
+                    estado = componente.listo() ? .hecho : .fallo("No quedó listo tras aplicarlo.")
+                } catch {
+                    estado = .fallo(error.localizedDescription)
+                }
+            }
+            guard let estado else {
+                estados[componente.id] = .omitido("")
+                continue
+            }
+            estados[componente.id] = estado
+            pasos.append(PasoPreparacion(id: componente.id, nombre: componente.nombre, estado: estado))
+        }
+        return pasos
+    }
+}

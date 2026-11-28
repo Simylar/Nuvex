@@ -1,8 +1,95 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
 // MARK: - Página «Cuenta de Google»
+
+/// Conexión desde la que se empezó a configurar Gmail, para volver a ella al
+/// autorizar, cancelar o resolver un problema. Solo vive durante la sesión.
+/// El recorrido queda ligado al inicio de sesión que se lanza desde él: el
+/// resultado de otro intento, o de uno que la persona abandonó, no activa la
+/// lectura en ninguna conexión.
+@MainActor
+final class OrigenGmail: ObservableObject {
+    static let shared = OrigenGmail(desenlaces: CuentaGoogle.shared.$desenlace.eraseToAnyPublisher())
+    @Published private(set) var perfilID: String?
+    /// Inicio de sesión lanzado desde este recorrido.
+    private(set) var intento: UUID?
+    /// La lectura no se pudo activar al volver: se sigue en la cuenta con el
+    /// motivo y la opción de reintentarlo.
+    @Published private(set) var errorRetorno: String?
+    /// En las pruebas, evita abrir la ventana de Ajustes.
+    var abrir: (PaginaAjustes) -> Void = { AppActual.abrirAjustes(pagina: $0) }
+    /// Solo se configura la lectura de una conexión que sigue guardada.
+    var perfilGuardado: (String) -> Bool = { id in AppActual.modelo?.profiles.contains { $0.id == id } ?? false }
+    var preferencias: () -> Preferencias = { .shared }
+    private var suscripcion: AnyCancellable?
+
+    init(desenlaces: AnyPublisher<RetornoGmail.Desenlace?, Never>) {
+        suscripcion = desenlaces.compactMap { $0 }.sink { [weak self] desenlace in
+            MainActor.assumeIsolated { self?.resolver(desenlace) }
+        }
+    }
+
+    /// Empieza un recorrido nuevo. Sustituye al anterior, incluido un inicio
+    /// de sesión que siga pendiente: su resultado ya no vuelve a ninguna conexión.
+    func configurar(desde perfilID: String) {
+        self.perfilID = perfilID
+        intento = nil
+        errorRetorno = nil
+        abrir(.cuentaGoogle)
+    }
+
+    /// Liga al recorrido el inicio de sesión lanzado desde la cuenta.
+    func vincular(intento: UUID?) {
+        guard perfilID != nil, let intento else { return }
+        self.intento = intento
+        errorRetorno = nil
+    }
+
+    func resolver(_ desenlace: RetornoGmail.Desenlace) {
+        switch RetornoGmail.decidir(desenlace, intentoDelRecorrido: intento) {
+        case .volver(let activar):
+            volver(activarLectura: activar)
+        case .quedarse:
+            // Un fallo de este intento deja el recorrido listo para otro.
+            if desenlace.intento == intento { intento = nil }
+        }
+    }
+
+    /// Vuelve a la conexión. `activarLectura`: la conexión pasa a leer Gmail
+    /// con el formato de FortiToken si aún no tenía la lectura configurada.
+    /// Si no se puede guardar, no vuelve: conserva el origen y explica el fallo.
+    /// Si la conexión ya no existe, termina el recorrido sin crear nada.
+    func volver(activarLectura: Bool, preferencias: Preferencias? = nil) {
+        guard let id = perfilID else { return }
+        guard perfilGuardado(id) else {
+            perfilID = nil
+            intento = nil
+            errorRetorno = nil
+            return
+        }
+        let preferencias = preferencias ?? self.preferencias()
+        if activarLectura && preferencias.ajustes.correo[id] == nil {
+            guard preferencias.modificarCorreo(de: id, perfilGuardado: true, { $0 = .fortinet }) else {
+                errorRetorno = "Google quedó autorizado, pero no se pudo activar la lectura en «\(nombre ?? "la conexión")». Vuelve a intentarlo."
+                return
+            }
+        }
+        perfilID = nil
+        intento = nil
+        errorRetorno = nil
+        abrir(.conexion(id))
+    }
+
+    var nombre: String? {
+        perfilID.flatMap { id in AppActual.modelo?.profiles.first { $0.id == id }?.name }
+    }
+
+    /// El aviso de la cuenta solo se muestra mientras la conexión exista.
+    var activo: Bool { perfilID.map(perfilGuardado) ?? false }
+}
 
 struct AjustesCuentaGoogle: View {
     @ObservedObject private var cuenta: CuentaGoogle
@@ -15,6 +102,7 @@ struct AjustesCuentaGoogle: View {
     @State private var clientePendiente: (id: String, secreto: String)?
     @State private var confirmarPapelera = false
     @State private var errorPreferencia: String?
+    @ObservedObject private var origen = OrigenGmail.shared
 
     static let guia = URL(string: "https://github.com/Simylar/Nuvex/blob/main/docs/gmail.md")!
 
@@ -23,8 +111,28 @@ struct AjustesCuentaGoogle: View {
         self.preferencias = preferencias ?? .shared
     }
 
+
     var body: some View {
         Form {
+            if origen.activo {
+                Section {
+                    LabeledContent {
+                        Button("Volver a «\(origen.nombre ?? "la conexión")»") { origen.volver(activarLectura: false) }
+                    } label: {
+                        Label("Configurando el código de «\(origen.nombre ?? "la conexión")»", systemImage: "arrow.uturn.backward")
+                    }
+                    if let fallo = origen.errorRetorno {
+                        LabeledContent {
+                            Button("Reintentar") { origen.volver(activarLectura: true, preferencias: preferencias) }
+                        } label: {
+                            Text(fallo).foregroundStyle(Paleta.errorTexto).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                } footer: {
+                    Text("Al autorizar en Google volverás a la conexión con la lectura activada. Mientras tanto puedes escribir el código a mano al conectar.")
+                        .foregroundStyle(Paleta.textoSecundario)
+                }
+            }
             Section {
                 HStack(spacing: Espacio.l) {
                     IconoCuadrado(simbolo: "envelope.fill", color: Paleta.iconoCorreo, lado: Tamano.iconoCabecera)
@@ -136,7 +244,7 @@ struct AjustesCuentaGoogle: View {
             Button(cuenta.clienteID == nil ? "Activar" : "Activar y autorizar en Google…") {
                 guard guardarPapelera(true) else { return }
                 if case .llaveroNoDisponible = cuenta.estado { return }
-                if cuenta.clienteID != nil { cuenta.iniciarSesion(modificarCorreo: true) }
+                if cuenta.clienteID != nil { origen.vincular(intento: cuenta.iniciarSesion(modificarCorreo: true)) }
             }
         } message: {
             Text("Google requiere un permiso que también permite modificar y enviar correo. Nuvex lo usará solo para leer códigos y enviar a la papelera el mensaje utilizado tras confirmar la VPN. No borrará mensajes definitivamente. Si cancelas Google, la opción quedará pendiente de autorización.")
@@ -235,7 +343,7 @@ struct AjustesCuentaGoogle: View {
                     .estiloBoton(.principal)
             case .desconectada, .caducada:
                 Button("Iniciar sesión con Google") {
-                    cuenta.iniciarSesion(modificarCorreo: preferencias.ajustes.enviarCorreoPapelera)
+                    origen.vincular(intento: cuenta.iniciarSesion(modificarCorreo: preferencias.ajustes.enviarCorreoPapelera))
                 }
                     .estiloBoton(.principal)
             case .esperandoNavegador:
@@ -262,6 +370,9 @@ struct SeccionCodigoCorreo: View {
     @State private var prueba: String?
     @State private var probando = false
     @State private var errorGuardado: String?
+    /// Edición que aún no es válida: se muestra, pero no reemplaza al lector guardado.
+    @State private var borrador: ConfigCorreo?
+    @State private var personalizar = false
 
     init(perfilID: String, perfilGuardado: Bool = true,
          preferencias: Preferencias? = nil, cuenta: CuentaGoogle? = nil) {
@@ -279,16 +390,32 @@ struct SeccionCodigoCorreo: View {
         if guardado { prueba = nil }
     }
 
+    /// Lo que se ve: la edición en curso o lo guardado.
+    private var valor: ConfigCorreo? { borrador ?? config }
+    private var errores: [ValidacionCorreo.Campo: String] { valor.map(ValidacionCorreo.errores) ?? [:] }
+
+    /// Solo se guarda una configuración válida; si no lo es, se conserva el
+    /// lector que funcionaba y se indica qué falta junto al campo.
     private func cambiar(_ cambio: @escaping (inout ConfigCorreo) -> Void) {
-        guardar { config in
-            var nueva = config ?? ConfigCorreo(remitente: "")
-            cambio(&nueva)
-            config = nueva
+        var nueva = valor ?? ConfigCorreo(remitente: "")
+        cambio(&nueva)
+        if ValidacionCorreo.errores(nueva).isEmpty {
+            borrador = nil
+            guardar { $0 = nueva }
+        } else {
+            borrador = nueva
         }
+    }
+
+    private var esFortinet: Bool {
+        guard let valor else { return false }
+        return valor.remitente == ConfigCorreo.fortinet.remitente && valor.asunto == ConfigCorreo.fortinet.asunto
+            && valor.patron.isEmpty
     }
 
     private var usarCorreo: Binding<Bool> {
         Binding(get: { config != nil }, set: { usar in
+            borrador = nil
             guardar { config in
                 // Por defecto, el formato de FortiToken por correo; se puede cambiar.
                 config = usar ? ConfigCorreo.fortinet : nil
@@ -297,7 +424,7 @@ struct SeccionCodigoCorreo: View {
     }
 
     private func campo(_ ruta: WritableKeyPath<ConfigCorreo, String>) -> Binding<String> {
-        Binding(get: { config?[keyPath: ruta] ?? "" }, set: { valor in cambiar { $0[keyPath: ruta] = valor } })
+        Binding(get: { valor?[keyPath: ruta] ?? "" }, set: { nuevo in cambiar { $0[keyPath: ruta] = nuevo } })
     }
 
     private var pie: String {
@@ -312,7 +439,7 @@ struct SeccionCodigoCorreo: View {
             Group {
                 if cuenta.correo == nil && config == nil {
                     Text("Si el servidor pide un código, podrás escribirlo al conectar.")
-                    Button("Configurar lectura desde Gmail…") { AppActual.abrirAjustes(pagina: .cuentaGoogle) }
+                    Button("Configurar lectura desde Gmail…") { OrigenGmail.shared.configurar(desde: perfilID) }
                         .buttonStyle(.link)
                 } else {
                     Picker("Cómo obtenerlo", selection: usarCorreo) {
@@ -320,33 +447,56 @@ struct SeccionCodigoCorreo: View {
                         Text("Leer de Gmail").tag(true)
                     }
                 }
-                if let config {
-                    TextField("Remitente", text: campo(\.remitente), prompt: Text("noreply@empresa.com"))
-                    if config.remitente.trimmingCharacters(in: .whitespaces).isEmpty {
-                        Label("Indica quién envía el código; Nuvex solo busca sus correos.", systemImage: "exclamationmark.triangle.fill")
+                if config != nil && cuenta.correo == nil {
+                    LabeledContent {
+                        Button("Iniciar sesión…") { OrigenGmail.shared.configurar(desde: perfilID) }
+                    } label: {
+                        Label("Falta iniciar sesión en Gmail; mientras tanto escribirás el código al conectar.",
+                              systemImage: "exclamationmark.triangle.fill")
                             .font(Tipo.apoyo).foregroundStyle(Paleta.avisoTexto)
                     }
-                    TextField("Asunto contiene", text: campo(\.asunto), prompt: Text("Opcional"))
-                    if config.remitente != ConfigCorreo.fortinet.remitente || config.asunto != ConfigCorreo.fortinet.asunto {
-                        Button("Usar el formato de FortiToken (DoNotReply@notification.fortinet.net)") {
-                            cambiar { $0.remitente = ConfigCorreo.fortinet.remitente; $0.asunto = ConfigCorreo.fortinet.asunto }
+                }
+                if let valor {
+                    if esFortinet && !personalizar {
+                        LabeledContent("Formato") { Text("FortiToken por correo") }
+                        Button("Personalizar remitente y formato…") { personalizar = true }
+                            .buttonStyle(.link)
+                    } else {
+                        DisclosureGroup("Remitente y formato", isExpanded: Binding(
+                            get: { personalizar || !esFortinet }, set: { personalizar = $0 })) {
+                            TextField("Remitente", text: campo(\.remitente), prompt: Text("noreply@empresa.com"))
+                            if let aviso = errores[.remitente] {
+                                Label(aviso, systemImage: "exclamationmark.triangle.fill")
+                                    .font(Tipo.apoyo).foregroundStyle(Paleta.avisoTexto)
+                                    .accessibilityLabel("Remitente: \(aviso)")
+                            }
+                            TextField("Asunto contiene", text: campo(\.asunto), prompt: Text("Opcional"))
+                            Picker("Esperar el correo", selection: Binding(get: { valor.espera }, set: { nuevo in cambiar { $0.espera = nuevo } })) {
+                                ForEach(Array(Set([60, 120, 180, valor.espera])).sorted(), id: \.self) { Text("Hasta \($0) s").tag($0) }
+                            }
+                            TextField("Patrón (expresión regular)", text: campo(\.patron), prompt: Text(#"Opcional, p. ej. Código: (\d{6})"#))
+                                .font(Tipo.mono)
+                            if let aviso = errores[.patron] {
+                                Label(aviso, systemImage: "exclamationmark.triangle.fill")
+                                    .font(Tipo.apoyo).foregroundStyle(Paleta.errorTexto)
+                            }
+                            if !esFortinet {
+                                Button("Usar el formato de FortiToken (DoNotReply@notification.fortinet.net)") {
+                                    cambiar { $0 = ConfigCorreo.fortinet }
+                                }
+                                .buttonStyle(.link)
+                            }
                         }
-                        .buttonStyle(.link)
                     }
-                    Picker("Esperar el correo", selection: Binding(get: { config.espera }, set: { valor in cambiar { $0.espera = valor } })) {
-                        ForEach(Array(Set([60, 120, 180, config.espera])).sorted(), id: \.self) { Text("Hasta \($0) s").tag($0) }
-                    }
-                    DisclosureGroup("Patrón avanzado") {
-                        TextField("Expresión regular", text: campo(\.patron), prompt: Text(#"Opcional, p. ej. Código: (\d{6})"#))
-                            .font(Tipo.mono)
-                        if !ExtractorCodigo.patronValido(config.patron) {
-                            Label("La expresión regular no es válida.", systemImage: "exclamationmark.triangle.fill")
-                                .font(Tipo.apoyo).foregroundStyle(Paleta.errorTexto)
-                        }
+                    if borrador != nil {
+                        Text("Los cambios no se guardan hasta corregirlos; sigue funcionando la configuración anterior.")
+                            .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     HStack {
-                        Button("Probar con el último correo") { probar(config) }
-                            .disabled(probando || cuenta.correo == nil || config.remitente.isEmpty)
+                        Button("Probar con el último correo") { if let config { probar(config) } }
+                            .disabled(probando || cuenta.correo == nil || config == nil)
+                            .help("Busca en Gmail el último correo de esta conexión con la configuración guardada.")
                         if probando { ProgressView().controlSize(.small) }
                         if let prueba { Text(prueba).font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario).textSelection(.enabled) }
                     }
@@ -367,6 +517,7 @@ struct SeccionCodigoCorreo: View {
             Text(pie)
                 .foregroundStyle(Paleta.textoSecundario)
         }
+        .onChange(of: perfilID) { _, _ in borrador = nil; personalizar = false; prueba = nil }
     }
 
     private func probar(_ config: ConfigCorreo) {

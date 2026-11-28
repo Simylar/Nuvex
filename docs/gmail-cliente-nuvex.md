@@ -5,6 +5,15 @@ actual: cliente de escritorio aportado por la persona, navegador externo,
 PKCE, retorno local, Gmail API y credenciales en el Llavero. No se creó un
 proyecto de Google, un cliente OAuth ni un servicio externo.
 
+Con el cliente actual, la configuración ya puede empezar desde cada conexión.
+Cuenta de Google se abre con «Volver a «X»». Al autorizar, Nuvex vuelve a esa
+conexión con la lectura activada (FortiToken si no tenía formato). Al cancelar
+o resolver el error, vuelve sin cambios. El regreso corresponde al inicio de
+sesión lanzado desde esa conexión. Si mientras tanto se abre la configuración
+desde otra conexión, o la conexión se elimina, la autorización se conserva,
+pero no se activa la lectura en ninguna. La entrada manual del código sigue
+disponible en todo momento.
+
 ## Beneficio esperado
 
 Un cliente de escritorio propiedad del proyecto Nuvex permitiría ofrecer
@@ -31,6 +40,30 @@ no concede acceso a una cuenta ni elimina por sí solo los avisos de verificaci�
 5. Probar revocación, cuenta sin permiso, cuota agotada, restricciones de dominio,
    cancelación y recuperación del Llavero. Mantener siempre la entrada manual del
    código como alternativa.
+
+## Requisitos que debe cumplir el cliente oficial
+
+Si se decide distribuirlo, el cliente debe encajar en el flujo que la app ya
+implementa, sin cambiarlo:
+
+| Requisito | Estado actual en Nuvex |
+|---|---|
+| Tipo de cliente | **App de escritorio** de Google Cloud; nunca «Aplicación web». |
+| Retorno | Servidor local de un solo uso en `http://127.0.0.1:<puerto efímero>`; no se registran URI fijas. |
+| PKCE | `code_challenge_method=S256` con verificador nuevo por intento. |
+| Permisos | `gmail.readonly` por defecto; `gmail.modify` solo si la persona activa la papelera. Se comprueban los permisos concedidos. |
+| Renovación | `access_type=offline`; el token de actualización vive en el Llavero y una revocación lleva a «Vuelve a iniciar sesión». |
+| Secretos | Ninguno en el repositorio, perfiles, copias, registros ni capturas. El identificador del cliente se incorporaría al compilar la versión firmada, no al código fuente. |
+| Elección | Opcional y explícita. Los clientes personales importados siguen funcionando y no se migran en silencio. |
+| Revocación | Cerrar sesión pide a Google revocar el token y lo retira del Llavero; si Google no confirma la revocación, Nuvex lo avisa. |
+
+El cliente oficial no cambia la atribución de códigos. Un código solo se envía
+solo si pertenece sin duda al intento. Si llegan varios códigos, si otra
+conexión espera con el mismo remitente y asunto, o si un intento reciente
+terminó sin usar su correo, Nuvex no envía el código: la persona lo escribe a
+mano. La entrada manual y el formato FortiToken siguen siempre disponibles.
+
+Este repositorio no contiene ni distribuye un cliente OAuth de Nuvex.
 
 ## Límites de la propuesta
 

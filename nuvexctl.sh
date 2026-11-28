@@ -53,9 +53,49 @@ source_hash() { shasum -a 256 "$ENGINE_SOURCE" | awk '{print $1}'; }
 file_hash() { shasum -a 256 "$1" | awk '{print $1}'; }
 config_hash() { config fingerprint; }
 
+# Consulta privilegiada de los túneles. Sin ayudante no existe ningún túnel de
+# Nuvex (primer uso); con ayudante, un fallo de sudo o del propio ayudante no
+# equivale a «sin túneles»: se informa aparte para no confundirlo con un
+# resultado válido.
+STATUS_UNAVAILABLE_MARKER=NUVEX_STATUS_UNAVAILABLE
+PS_TOOL=/bin/ps
+STATUS_UNAVAILABLE_EXIT=4
+query_tunnels() {
+  [ -x "$HELPER" ] || return 0
+  sudo -n "$HELPER" __all__ list-status 2>/dev/null
+}
+
+# 0: hay un túnel activo · 1: no hay túneles · 2: no se pudo comprobar.
 active_tunnel() {
+  local statuses
   [ -x "$HELPER" ] || return 1
-  [ -n "$(sudo -n "$HELPER" __all__ list-status 2>/dev/null || true)" ]
+  statuses=$(query_tunnels) || return 2
+  [ -n "$statuses" ]
+}
+
+# Comprobación sin privilegios para cuando el ayudante no responde: procesos
+# del motor visibles para cualquier usuario. none · active · unknown.
+engine_processes() {
+  local commands
+  commands=$("$PS_TOOL" -axo comm= 2>/dev/null) || { printf 'unknown\n'; return; }
+  [ -n "$commands" ] || { printf 'unknown\n'; return; }
+  # Sin tubería: con pipefail, el cierre anticipado de grep -q haría fallar
+  # printf (SIGPIPE) y una lista larga con el motor se leería como «none».
+  if /usr/bin/grep -qE '(^|/)openfortivpn$' <<<"$commands"; then
+    printf 'active\n'
+  else
+    printf 'none\n'
+  fi
+}
+
+require_no_active_tunnel() {
+  local state=0
+  active_tunnel || state=$?
+  case "$state" in
+    0) die "desconecta la VPN activa antes de cambiar las conexiones" ;;
+    2) printf '%s\n' "$STATUS_UNAVAILABLE_MARKER" >&2
+       die "no se pudo comprobar si hay una VPN activa; revisa el ayudante de red antes de cambiar las conexiones" ;;
+  esac
 }
 
 cmd_config() {
@@ -65,16 +105,14 @@ cmd_config() {
       if [ "$#" -eq 2 ]; then
         if changed=$("$PYTHON" -c 'import json,sys; print(str(json.loads(sys.argv[1]) != json.loads(sys.argv[2])).lower())' \
           "$2" "$(config list)" 2>/dev/null); then
-          if [ "$changed" = true ] && active_tunnel; then
-            die "desconecta la VPN activa antes de cambiar las conexiones"
+          if [ "$changed" = true ]; then
+            require_no_active_tunnel
           fi
         fi
       fi
       ;;
     set|set-profile|delete)
-      if active_tunnel; then
-        die "desconecta la VPN activa antes de cambiar las conexiones"
-      fi
+      require_no_active_tunnel
       ;;
   esac
   config "$@"
@@ -122,14 +160,23 @@ require_profile() {
   fi
 }
 
+# Tres resultados distintos: sin ayudante (primer uso, ningún túnel posible),
+# consulta válida (con o sin túneles) y consulta fallida. Esta última sale con
+# un código propio y un marcador en stderr; nunca devuelve una lista que
+# parezca «todo desconectado».
 cmd_list() {
   local statuses ready=false
-  helper_is_current && ready=true
-  if [ -x "$HELPER" ] && statuses=$(sudo -n "$HELPER" __all__ list-status 2>/dev/null); then
-    printf '%s\n' "$statuses" | config status-json "$ready"
-  else
+  if [ ! -x "$HELPER" ]; then
     config status-json false </dev/null
+    return
   fi
+  if ! statuses=$(query_tunnels); then
+    printf '%s\n' "$STATUS_UNAVAILABLE_MARKER" >&2
+    printf 'nuvex: el ayudante de red no respondió; el estado de las VPN no está confirmado\n' >&2
+    exit "$STATUS_UNAVAILABLE_EXIT"
+  fi
+  helper_is_current && ready=true
+  printf '%s\n' "$statuses" | config status-json "$ready"
 }
 
 profile_engine_args() {
@@ -265,20 +312,76 @@ TAIL
   printf '%s\n' "$out"
 }
 
+pending_installation_blocked() {
+  if [ "$1" = active ]; then
+    die "una preparación anterior del ayudante quedó a medias y hay una VPN de Nuvex en marcha que no se puede desconectar mientras tanto. Reinicia la Mac y vuelve a preparar el ayudante"
+  fi
+  die "una preparación anterior del ayudante quedó a medias y no se pudo comprobar si hay una VPN en uso. Vuelve a preparar el ayudante. Si sigue sin poder comprobarse, reinicia la Mac y vuelve a intentarlo"
+}
+
 # Se prepara una copia privada y se verifica cada archivo antes de instalarlo.
 # La contraseña de administrador la solicita macOS, no Nuvex.
+# Avisos sobre reglas de otras cuentas que el instalador revisó. Se muestran
+# también cuando la preparación falla: la recuperación de reglas se ejecuta
+# igualmente al terminar el instalador.
+rule_notices() {
+  case "$1" in *NUVEX_REGLA_SIN_IDENTIDAD*)
+    printf '. Se archivaron reglas de Nuvex cuya cuenta ya no corresponde al mismo usuario de esta Mac' ;;
+  esac
+  case "$1" in *NUVEX_REGLA_EN_ESPERA*)
+    printf '. macOS no pudo confirmar la cuenta de algunas reglas. Quedaron inactivas y se volverán a comprobar al preparar el ayudante. Si una de esas cuentas usa Nuvex, puede prepararlo desde ella' ;;
+  esac
+}
+
+# Como die, sin punto final: Nuvex añade el suyo al mostrar el detalle.
+install_failed() {
+  die "${1#nuvex: }$(rule_notices "$authorization")"
+}
+
 cmd_install_helper() {
-  local temp username file digest installer_digest helper_only=false active_status
-  if helper_is_current; then
-    printf 'El ayudante ya está actualizado.\n'
-    return
+  local temp username file digest installer_digest helper_only=false active_status authorization notices
+  local pending_install=false
+  [ ! -e "$ENGINE_DIR/.instalacion-pendiente" ] || pending_install=true
+  if helper_is_current && query_tunnels >/dev/null; then
+    if [ "$pending_install" = false ]; then
+      printf 'El ayudante ya está actualizado.\n'
+      return
+    fi
+    helper_only=true
   fi
   [ -r "$INSTALLER_SCRIPT" ] || die "falta el instalador de macOS"
-  if [ -x "$HELPER" ]; then
-    active_status=$(sudo -n "$HELPER" __all__ list-status 2>/dev/null || true)
-    if [ -n "$active_status" ]; then
+  # Tres casos, como en list: sin ayudante (primer uso), consulta válida (con
+  # o sin túneles) y consulta fallida. Una consulta fallida nunca equivale a
+  # «sin túneles»: no se reemplaza nada que pueda estar en uso. Una lista
+  # válida vacía solo cuenta túneles ya establecidos; un intento que arranca o
+  # espera el código también usa el motor, así que se miran los procesos.
+  if [ "$helper_only" = false ] && [ -x "$HELPER" ]; then
+    local query_ok=false engines
+    if active_status=$(query_tunnels); then query_ok=true; fi
+    if [ "$query_ok" = true ] && [ -n "$active_status" ]; then
       helper_components_current || die "desconecta las VPN activas antes de actualizar el motor o la configuración"
       helper_only=true
+    else
+      engines=$(engine_processes)
+      if [ "$engines" = none ] && [ "$query_ok" = true ]; then
+        :
+      elif helper_components_current; then
+        # Motor, bibliotecas y configuración ya coinciden: basta con reponer el
+        # ayudante y su autorización sin tocar lo que pueda estar en uso.
+        helper_only=true
+      elif [ "$engines" = none ]; then
+        :
+      elif [ "$engines" = active ] && [ "$query_ok" = true ]; then
+        die "hay una VPN de Nuvex conectándose o esperando el código; termina o cancela ese intento y vuelve a preparar el ayudante"
+      elif [ "$engines" = active ]; then
+        printf '%s\n' "$STATUS_UNAVAILABLE_MARKER" >&2
+        if [ "$pending_install" = true ]; then pending_installation_blocked active; fi
+        die "hay una VPN de Nuvex en marcha que no se puede comprobar; desconéctala o reinicia la Mac y vuelve a preparar el ayudante"
+      else
+        [ "$query_ok" = true ] || printf '%s\n' "$STATUS_UNAVAILABLE_MARKER" >&2
+        if [ "$pending_install" = true ]; then pending_installation_blocked unknown; fi
+        die "no se pudo comprobar si hay una VPN activa; reinicia la Mac y vuelve a preparar el ayudante"
+      fi
     fi
   fi
   local old_helper="/usr/local/libexec/nuvex/helper-$(id -u)" old_profile
@@ -307,8 +410,34 @@ cmd_install_helper() {
     printf 'STAGE=%s\nTARGET=%s\nHELPER=%s\nUSERNAME=%s\n' \
       "$(shq "$temp")" "$(shq "$ENGINE_DIR")" "$(shq "$HELPER")" "$(shq "$username")"
     printf 'HELPER_ONLY=%s\n' "$(shq "$helper_only")"
+    # Rutas fijas del sistema; las pruebas solo sustituyen las de nuvexctl.
+    printf 'SUDOERS_DIR=%s\nPS_TOOL=%s\nINSTALL_LOCK=%s\n' /etc/sudoers.d /bin/ps /private/etc/.nuvex-install.lock
+    printf 'ID_TOOL=%s\n' /usr/bin/id
     cat <<'INSTALL'
 [ "$(id -u)" = 0 ] || exit 1
+# --- bloqueo de instalación ---
+# El archivo conserva su identidad. El kernel libera el bloqueo al cerrar el
+# descriptor, incluso si se interrumpe el instalador. Se reutiliza el Python
+# de sistema que ya usa Nuvex, con sus módulos de la biblioteca estándar.
+if [ "${1:-}" != --con-bloqueo ]; then
+  exec /usr/bin/python3 -I -S -c '
+import fcntl, os, stat, sys
+
+try:
+    fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        sys.exit("NUVEX_BLOQUEO_NO_DISPONIBLE")
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    os.set_inheritable(fd, True)
+    os.execv("/bin/bash", ["/bin/bash", sys.argv[2], "--con-bloqueo"])
+except BlockingIOError:
+    sys.exit("NUVEX_INSTALACION_EN_CURSO")
+except OSError:
+    sys.exit("NUVEX_BLOQUEO_NO_DISPONIBLE")
+' "$INSTALL_LOCK" "$0"
+fi
+# --- fin del bloqueo de instalación ---
 [ -d "$STAGE" ] && [ ! -L "$STAGE" ] || exit 1
 ROOT_STAGE=$(mktemp -d /private/var/tmp/nuvex-stage.XXXXXX)
 chmod 700 "$ROOT_STAGE"
@@ -324,6 +453,181 @@ INSTALL
         "$file" "$(shq "$digest")"
     done
     cat <<'INSTALL'
+# --- reglas de Nuvex ---
+PENDING_INSTALL="$TARGET/.instalacion-pendiente"
+RESTORE_ON_EXIT=false
+NEW_HELPER=""
+rule=""
+
+# Una regla de Nuvex se llama nuvex-<uid> (o, en versiones anteriores,
+# nuvex-<cuenta>) y autoriza solo el ayudante de ese uid. sudo ignora los
+# archivos con un punto en el nombre: una cuenta como «juan.perez» necesita el
+# nombre por uid para que su regla cuente.
+MANAGED_RULE_PATTERN='^([A-Za-z_][A-Za-z0-9_.-]*) ALL=\(root\) NOPASSWD: (.+)/helper-([0-9]+)$'
+managed_rule() {
+  local path="$1" name="${2#nuvex-}" content
+  [ -f "$path" ] && [ ! -L "$path" ] || return 1
+  [ "$(/usr/bin/stat -f '%u:%Lp' "$path")" = "$EUID:440" ] || return 1
+  content=$(/bin/cat "$path") || return 1
+  [[ "$content" =~ $MANAGED_RULE_PATTERN ]] || return 1
+  [ "${BASH_REMATCH[2]}" = "$TARGET" ] || return 1
+  [ "$name" = "${BASH_REMATCH[3]}" ] || [ "$name" = "${BASH_REMATCH[1]}" ]
+}
+
+# 0: macOS confirma que la cuenta tiene ese uid. 1: macOS confirma otra
+# identidad (la cuenta tiene otro uid o el uid pertenece a otra cuenta).
+# 2: no se pudo confirmar; `id` no distingue una cuenta eliminada de un
+# directorio de red que no responde.
+account_identity() {
+  local actual
+  if actual=$("$ID_TOOL" -u "$1" 2>/dev/null); then
+    [ "$actual" = "$2" ] && return 0
+    return 1
+  fi
+  if actual=$("$ID_TOOL" -un "$2" 2>/dev/null) && [ -n "$actual" ] && [ "$actual" != "$1" ]; then
+    return 1
+  fi
+  return 2
+}
+
+account_matches_uid() { account_identity "$1" "$2"; }
+
+# `do shell script` entrega la salida estándar si el instalador termina bien
+# y solo la de errores si falla; el aviso debe llegar en los dos casos.
+rule_marker() {
+  printf '%s\n' "$1"
+  printf '%s\n' "$1" >&2
+}
+
+# Una regla con una identidad que ya no corresponde queda guardada con un
+# nombre que sudo ignora y que la recuperación automática no volverá a activar.
+archive_unverified_rule() {
+  local archived
+  archived=$(/usr/bin/mktemp "$SUDOERS_DIR/.$2.sin-identidad.XXXXXX") || return 1
+  if ! /bin/mv -f "$1" "$archived"; then
+    /bin/rm -f "$archived"
+    return 1
+  fi
+  rule_marker NUVEX_REGLA_SIN_IDENTIDAD
+}
+
+# Si macOS no pudo confirmar la cuenta, la regla sigue inactiva con un nombre
+# único que sudo ignora y que no coincide con las reglas activas ni apartadas:
+# no cuenta como instalación pendiente, no sustituye a otra regla en espera y
+# se vuelve a comprobar en cada preparación, hasta reponerla o archivarla.
+WAITING_PREFIX=".nuvex.espera."
+keep_waiting_rule() {
+  local waiting
+  case "${1##*/}" in "$WAITING_PREFIX"*)
+    rule_marker NUVEX_REGLA_EN_ESPERA
+    return 0 ;;
+  esac
+  for waiting in "$SUDOERS_DIR/$WAITING_PREFIX"*; do
+    # Una copia idéntica ya en espera basta.
+    if [ -f "$waiting" ] && [ ! -L "$waiting" ] && /usr/bin/cmp -s "$1" "$waiting"; then
+      /bin/rm -f "$1" || return 1
+      rule_marker NUVEX_REGLA_EN_ESPERA
+      return 0
+    fi
+  done
+  waiting=$(/usr/bin/mktemp "$SUDOERS_DIR/${WAITING_PREFIX}XXXXXX") || return 1
+  if ! /bin/mv -f "$1" "$waiting"; then
+    /bin/rm -f "$waiting"
+    return 1
+  fi
+  rule_marker NUVEX_REGLA_EN_ESPERA
+}
+
+# Una regla en espera vuelve siempre con el nombre por uid de su contenido.
+waiting_rule_name() {
+  local content
+  content=$(/bin/cat "$1") || return 1
+  [[ "$content" =~ $MANAGED_RULE_PATTERN ]] || return 1
+  printf 'nuvex-%s' "${BASH_REMATCH[3]}"
+}
+
+# Los nombres en disco son el registro: se pueden recuperar también tras un
+# reinicio o una interrupción entre mover dos reglas.
+restore_rules() {
+  local paused name active current account uid identity restored=true
+  for paused in "$SUDOERS_DIR"/.nuvex-*.pausa "$SUDOERS_DIR/$WAITING_PREFIX"*; do
+    # Se retira un único sufijo: una cuenta puede llamarse «ana.espera».
+    case "${paused##*/}" in
+      "$WAITING_PREFIX"*) name=$(waiting_rule_name "$paused") || continue ;;
+      *) name=${paused##*/.}; name=${name%.pausa} ;;
+    esac
+    managed_rule "$paused" "$name" || continue
+    account=${BASH_REMATCH[1]}
+    uid=${BASH_REMATCH[3]}
+    current="$SUDOERS_DIR/nuvex-$uid"
+    # Solo una regla vigente del mismo uid sustituye a la apartada.
+    if managed_rule "$current" "nuvex-$uid" && account_matches_uid "${BASH_REMATCH[1]}" "$uid"; then
+      /bin/rm -f "$paused" || restored=false
+      continue
+    fi
+    identity=0
+    account_identity "$account" "$uid" || identity=$?
+    case "$identity" in
+      1) archive_unverified_rule "$paused" "$name" || restored=false; continue ;;
+      2) keep_waiting_rule "$paused" "$name" || restored=false; continue ;;
+    esac
+    # Vuelve con su nombre, salvo uno que sudo ignoraría por llevar un punto.
+    active="$SUDOERS_DIR/$name"
+    case "$name" in *.*) active="$current" ;; esac
+    if [ -e "$active" ] || [ -L "$active" ]; then
+      if managed_rule "$active" "${active##*/}" && [ "${BASH_REMATCH[3]}" = "$uid" ] &&
+         account_matches_uid "${BASH_REMATCH[1]}" "$uid"; then
+        /bin/rm -f "$paused" || restored=false
+      else
+        restored=false
+      fi
+    else
+      /bin/mv -f "$paused" "$active" || restored=false
+    fi
+  done
+  [ "$restored" = true ]
+}
+
+finish_installation() {
+  if ! restore_rules || ! /bin/rm -f "$PENDING_INSTALL"; then
+    printf 'NUVEX_REGLAS_PENDIENTES\n' >&2
+    return 1
+  fi
+}
+
+cleanup() {
+  if [ "$RESTORE_ON_EXIT" = true ]; then finish_installation || :; fi
+  [ -z "$rule" ] || /bin/rm -f "$rule"
+  [ -z "$NEW_HELPER" ] || /bin/rm -f "$NEW_HELPER"
+  /bin/rm -rf "$ROOT_STAGE"
+}
+trap cleanup EXIT
+
+[ ! -L "$TARGET" ] && [ ! -L "$PENDING_INSTALL" ] || exit 1
+if [ -e "$TARGET" ]; then
+  [ -d "$TARGET" ] && [ "$(/usr/bin/stat -f '%u' "$TARGET")" = "$EUID" ] || exit 1
+fi
+
+write_rule() {
+  local helper_uid="${HELPER##*/helper-}" active legacy="$SUDOERS_DIR/nuvex-$USERNAME" path
+  [[ "$helper_uid" =~ ^[0-9]+$ ]] && [ "$HELPER" = "$TARGET/helper-$helper_uid" ] || return 1
+  active="$SUDOERS_DIR/nuvex-$helper_uid"
+  for path in "$active" "$legacy"; do
+    if [ -e "$path" ] || [ -L "$path" ]; then
+      managed_rule "$path" "${path##*/}" || { printf 'NUVEX_REGLAS_PENDIENTES\n' >&2; return 1; }
+    fi
+  done
+  rule=$(/usr/bin/mktemp "$SUDOERS_DIR/.nuvex.XXXXXX")
+  printf '%s ALL=(root) NOPASSWD: %s\n' "$USERNAME" "$HELPER" > "$rule"
+  chmod 440 "$rule"
+  /usr/sbin/visudo -cf "$rule" >/dev/null
+  account_matches_uid "$USERNAME" "$helper_uid" || { printf 'NUVEX_CUENTA_NO_VERIFICADA\n' >&2; return 1; }
+  /bin/mv "$rule" "$active"
+  rule=""
+  # La regla con el nombre de la cuenta queda sustituida por la del uid.
+  /bin/rm -f "$legacy"
+}
+# --- fin de las reglas de Nuvex ---
 if [ "$HELPER_ONLY" = true ]; then
   [ -d "$TARGET" ] && [ ! -L "$TARGET" ] || exit 1
   [ -f "$HELPER" ] && [ ! -L "$HELPER" ] || exit 1
@@ -336,29 +640,66 @@ if [ "$HELPER_ONLY" = true ]; then
     /usr/bin/cmp -s "$TARGET/$component" "$ROOT_STAGE/$component" || exit 1
   done
   NEW_HELPER=$(/usr/bin/mktemp "$TARGET/.helper.XXXXXX")
-  trap 'rm -rf "$ROOT_STAGE"; rm -f "$NEW_HELPER"' EXIT
   /usr/bin/install -o root -g wheel -m 755 "$ROOT_STAGE/helper" "$NEW_HELPER"
   /bin/mv -f "$NEW_HELPER" "$HELPER"
+  write_rule
+  finish_installation
   exit 0
 fi
-[ ! -L "$TARGET" ] || exit 1
+# --- comprobación privilegiada ---
+# Se repite ya con la autorización de macOS: entre la primera comprobación y
+# este punto pudo empezar un intento. El motor es compartido por todas las
+# cuentas de la Mac: mientras se reemplaza, se apartan las reglas de sudo de
+# Nuvex de todas ellas (sudo ignora los nombres con punto), de modo que no
+# puede arrancar ningún ayudante con esas reglas, incluido uno anterior.
+# Si se interrumpió un reemplazo, las reglas esperan a que los componentes
+# vuelvan a estar completos antes de habilitar nuevos arranques.
 /usr/bin/install -d -o root -g wheel -m 755 "$TARGET"
-[ "$(/usr/bin/stat -f '%u' "$TARGET")" = 0 ] || exit 1
+[ "$(/usr/bin/stat -f '%u' "$TARGET")" = "$EUID" ] || exit 1
 chmod 755 "$TARGET"
+if [ ! -e "$PENDING_INSTALL" ]; then
+  RESTORE_ON_EXIT=true
+  for paused in "$SUDOERS_DIR"/.nuvex-*.pausa; do
+    name=${paused##*/.}
+    if managed_rule "$paused" "${name%.pausa}"; then RESTORE_ON_EXIT=false; break; fi
+  done
+  : > "$PENDING_INSTALL"
+fi
+for rule_file in "$SUDOERS_DIR"/nuvex-*; do
+  rule_name=${rule_file##*/}
+  managed_rule "$rule_file" "$rule_name" || continue
+  paused="$SUDOERS_DIR/.$rule_name.pausa"
+  if [ -e "$paused" ] || [ -L "$paused" ]; then
+    managed_rule "$paused" "$rule_name" || { printf 'NUVEX_REGLAS_PENDIENTES\n' >&2; exit 1; }
+  fi
+  /bin/mv -f "$rule_file" "$paused"
+done
+# El resultado llega a nuvexctl por el error de la autorización: root no
+# escribe en STAGE, cuya ruta controla la cuenta que instala.
+# Con una instalación anterior a medias, las reglas siguen apartadas aunque
+# esta se detenga: una VPN en marcha ya no se puede desconectar desde Nuvex.
+if [ "$RESTORE_ON_EXIT" = false ]; then printf 'NUVEX_INSTALACION_PENDIENTE\n' >&2; fi
+PROCESSES=$("$PS_TOOL" -axo command=) || PROCESSES=""
+if [ -z "$PROCESSES" ]; then
+  printf 'NUVEX_ESTADO_SIN_COMPROBAR\n' >&2
+  exit 1
+fi
+if /usr/bin/grep -qE "^$TARGET/openfortivpn( |\$)|$TARGET/helper-[0-9]+ [^ ]+ start( |\$)" <<<"$PROCESSES"; then
+  printf 'NUVEX_MOTOR_EN_USO\n' >&2
+  exit 1
+fi
+# --- fin de la comprobación privilegiada ---
 for component in openfortivpn "$(basename "$HELPER")" libssl.3.dylib libcrypto.3.dylib prepa-ca-bundle.pem; do
   [ ! -L "$TARGET/$component" ] || exit 1
 done
+RESTORE_ON_EXIT=false
 /usr/bin/install -o root -g wheel -m 755 "$ROOT_STAGE/openfortivpn" "$TARGET/openfortivpn"
 /usr/bin/install -o root -g wheel -m 755 "$ROOT_STAGE/helper" "$HELPER"
 /usr/bin/install -o root -g wheel -m 644 "$ROOT_STAGE/libssl.3.dylib" "$TARGET/libssl.3.dylib"
 /usr/bin/install -o root -g wheel -m 644 "$ROOT_STAGE/libcrypto.3.dylib" "$TARGET/libcrypto.3.dylib"
 /usr/bin/install -o root -g wheel -m 644 "$ROOT_STAGE/prepa-ca-bundle.pem" "$TARGET/prepa-ca-bundle.pem"
-rule=$(mktemp /etc/sudoers.d/.nuvex.XXXXXX)
-trap 'rm -rf "$ROOT_STAGE"; rm -f "$rule"' EXIT
-printf '%s ALL=(root) NOPASSWD: %s\n' "$USERNAME" "$HELPER" > "$rule"
-chmod 440 "$rule"
-/usr/sbin/visudo -cf "$rule" >/dev/null
-mv "$rule" "/etc/sudoers.d/nuvex-$USERNAME"
+write_rule
+finish_installation
 INSTALL
   } > "$temp/install.sh"
   chmod 700 "$temp/install.sh"
@@ -368,9 +709,30 @@ INSTALL
     return
   fi
   installer_digest=$(shasum -a 256 "$temp/install.sh" | awk '{print $1}')
-  /usr/bin/osascript "$INSTALLER_SCRIPT" "$temp/install.sh" "$installer_digest" || die "se canceló o falló la autorización de macOS"
+  if ! authorization=$(/usr/bin/osascript "$INSTALLER_SCRIPT" "$temp/install.sh" "$installer_digest" 2>&1); then
+    case "$authorization" in
+      *NUVEX_INSTALACION_PENDIENTE*NUVEX_MOTOR_EN_USO*) install_failed "$(pending_installation_blocked active 2>&1)" ;;
+      *NUVEX_INSTALACION_PENDIENTE*NUVEX_ESTADO_SIN_COMPROBAR*) install_failed "$(pending_installation_blocked unknown 2>&1)" ;;
+      *NUVEX_MOTOR_EN_USO*)
+        install_failed "una VPN de Nuvex empezó a conectarse mientras se preparaba el ayudante. Se conservó el motor. Termina o cancela ese intento y vuelve a prepararlo" ;;
+      *NUVEX_ESTADO_SIN_COMPROBAR*)
+        install_failed "no se pudo comprobar si hay una VPN en uso. Se conservó el motor. Vuelve a preparar el ayudante" ;;
+      *NUVEX_INSTALACION_EN_CURSO*)
+        install_failed "ya se está preparando el ayudante de red en esta Mac. Espera a que termine y vuelve a intentarlo" ;;
+      *NUVEX_BLOQUEO_NO_DISPONIBLE*)
+        install_failed "macOS no permitió reservar la instalación del ayudante. Vuelve a prepararlo" ;;
+      *NUVEX_REGLAS_PENDIENTES*)
+        install_failed "no se pudieron reponer todas las autorizaciones del ayudante. Revisa las reglas de Nuvex con la persona administradora de la Mac" ;;
+      *NUVEX_CUENTA_NO_VERIFICADA*)
+        install_failed "macOS no confirmó la cuenta para la que se preparó el ayudante. Vuelve a prepararlo desde la cuenta que lo va a usar" ;;
+    esac
+    install_failed "se canceló o falló la autorización de macOS"
+  fi
   helper_is_current || die "el ayudante no quedó instalado correctamente"
+  query_tunnels >/dev/null || die "el ayudante quedó instalado, pero macOS no permite usarlo; vuelve a prepararlo"
   printf 'Ayudante instalado y listo para conectar.\n'
+  notices=$(rule_notices "$authorization")
+  [ -z "$notices" ] || printf '%s.\n' "${notices#. }"
 }
 
 cmd_connect() {

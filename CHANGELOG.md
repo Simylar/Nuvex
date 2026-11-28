@@ -2,6 +2,30 @@
 
 Este archivo sigue el formato de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y Nuvex usa [versionado semántico](https://semver.org/lang/es/). Cada sección `## [X.Y.Z]` se muestra en la app como «Novedades» y se publica como notas de la versión.
 
+## [3.5.0] - 2026-11-28
+
+### Novedades
+- **Aspecto de macOS**: botones, formularios, fondos y el panel del código usan los controles del sistema. El campo del código recibe el borde, el foco y la tipografía de macOS en los modos claro y oscuro.
+- **Ajustes empieza por tus conexiones**: General, Actualización, Ayudante, Automatización y Cuenta de Google se agrupan en la sección «Nuvex». Todas las conexiones comparten un mismo color, y el color queda para indicar su estado.
+- **Alta sin perder de vista los datos**: al pulsar **Conectar**, el formulario sigue visible mientras la barra inferior muestra cada paso: guardado, autorización de macOS, conexión con el servidor, código o error.
+
+### Mejoras
+- El panel de la barra de menús es más ligero y su cabecera resume todas las conexiones, por ejemplo «1 conectada · 1 conectando», sin ocultar la que ya está activa. VoiceOver anuncia el mismo resumen.
+- El icono de la barra de menús se adapta al color de la barra en todos los estados.
+- Cuenta de Google se abre desde cada conexión. Al autorizar, Nuvex vuelve a esa conexión con la lectura de correo activada. Si la conexión cambió o ya no existe, la autorización se conserva sin activar nada.
+- La cabecera de Automatización indica lo primero que falta y cómo resolverlo, y solo nombra los asistentes instalados.
+- Si el ayudante no responde, Nuvex lo explica y ofrece prepararlo desde Ajustes, el alta, la exportación y los avisos.
+
+### Correcciones
+- `nuvex conectar` solo informa de una conexión correcta cuando su estado se ha confirmado. Una caída o una comprobación que quedó anticuada por un cambio de red devuelven su resultado concreto.
+- Las cuentas de macOS con un punto en el nombre (por ejemplo, `nombre.apellido`) ya pueden usar el ayudante. Basta con prepararlo una vez desde Ajustes › Ayudante.
+- Preparar el ayudante en dos cuentas de la misma Mac, o mientras empieza una conexión, ya no reemplaza el motor en uso. Nuvex espera a que termine la otra preparación o pide cancelar ese intento.
+
+### Compatibilidad
+- Se conservan el identificador de la app, el protocolo del comando, los perfiles y las entradas del Llavero.
+- Al actualizar no se vuelve a pedir la autorización de administrador mientras el ayudante instalado siga funcionando.
+- Continúan los requisitos de Apple Silicon y macOS 14 o posterior. La app se compila con Xcode 27.2 y el SDK de macOS 27.2.
+
 ## [3.4.0] - 2026-10-30
 
 ### Novedades

@@ -31,7 +31,19 @@ Nuvex/.build/artifacts/sparkle/Sparkle/bin/generate_keys -f Nuvex-EdDSA-clave-pr
 - `NUVEX_CERTIFICADO_P12` y `NUVEX_CERTIFICADO_FRASE`: el certificado «Nuvex Release» y su frase, que se importan en un llavero temporal que se borra al terminar.
 - `SPARKLE_ED_PRIVATE_KEY`: la clave que firma cada ZIP y delta; esas firmas se registran en el appcast. Llega a `generate_appcast` por la entrada estándar.
 
-El flujo pasa las pruebas, compila, firma, crea el GitHub Release y actualiza `appcast.xml` en la rama `gh-pages`. Una etiqueta cuyo mensaje contenga «beta» se publica en el canal beta. El artefacto incluye `release-manifest.txt`, que fija versión, build, commit, bundle, canal y motor, y `SHA256SUMS` para verificar localmente el ZIP, los deltas, las notas y el appcast.
+El flujo pasa las pruebas, compila, firma, crea el GitHub Release y actualiza `appcast.xml` en la rama `gh-pages`. Una etiqueta cuyo mensaje contenga «beta» se publica en el canal beta. El artefacto incluye `release-manifest.txt`, que fija versión, build, commit, bundle, canal, motor, Xcode, SDK y Swift, y `SHA256SUMS` para verificar localmente el ZIP, los deltas, las notas y el appcast.
+
+`.github/workflows/pruebas.yml` pasa las mismas pruebas en cada pull request y en cada cambio de `main`, sin secretos y con permiso de solo lectura. Como el repositorio es público, los ejecutores estándar de GitHub Actions no tienen coste.
+
+### Xcode y SDK fijados
+
+`Nuvex/TOOLCHAIN` fija el Xcode y el SDK de macOS con los que se valida la app. Ambos flujos usan la imagen `xcode-27` de GitHub, que incluye varias versiones de Xcode, y eligen la fijada mediante `DEVELOPER_DIR`, porque la versión predeterminada de la imagen puede ser otra. `Nuvex/scripts/herramientas.sh --comprobar` detiene el flujo y `publicar.sh` si no coinciden. `build.sh` guarda las versiones en `Info.plist` (`NuvexXcode`, `NuvexSDK` y `NuvexSwift`), y `publicar.sh` comprueba que el paquete declare las mismas.
+
+Para cambiar de Xcode, actualiza `Nuvex/TOOLCHAIN` en el mismo cambio en que se vuelve a revisar la app (`docs/experiencia-de-usuario.md`). Si la imagen de GitHub todavía no incluye esa versión, publica desde tu Mac con `--local`.
+
+### Cambios del ayudante
+
+Un ayudante ya instalado solo se reemplaza si cambian el motor, las bibliotecas, la configuración o `HELPER_VERSION` en `nuvexctl.sh`. Si se cambia lo que el ayudante hace sin subir esa versión, quien actualiza seguiría con el anterior. `tests/test_nuvexconfig.py` guarda la huella del ayudante generado para cada `HELPER_VERSION` y falla si el ayudante cambia sin una versión nueva. Subirla pide a cada persona la autorización de administrador una vez, así que debe anunciarse en el CHANGELOG.
 
 ## Publicar una versión
 
@@ -58,9 +70,9 @@ El flujo pasa las pruebas, compila, firma, crea el GitHub Release y actualiza `a
 
    El script repite las comprobaciones y sube la etiqueta; GitHub Actions hace el resto. Sigue el progreso con `gh run watch`. Con `--beta`, la versión solo llega a quienes activan «Recibir versiones beta». Con `--local`, se compila y publica desde tu Mac sin GitHub Actions.
 
-El script exige el árbol limpio, una versión SemVer mayor que la última etiqueta, las notas en el CHANGELOG y todas las pruebas en verde. La comparación aplica las reglas de SemVer también si existen etiquetas prerelease, sin depender del orden particular de `sort -V`. También se niega a publicar si el motor `openfortivpn` cambió sin cambios en `vendor/openfortivpn`, porque un motor distinto obliga a todos a reautorizar el ayudante.
+El script exige el árbol limpio, una versión SemVer mayor que la última etiqueta, las notas en el CHANGELOG, el Xcode y el SDK de `Nuvex/TOOLCHAIN` y todas las pruebas en verde. La comparación aplica las reglas de SemVer también si existen etiquetas prerelease, sin depender del orden particular de `sort -V`. También se niega a publicar si el motor `openfortivpn` cambió sin cambios en `vendor/openfortivpn`, porque un motor distinto obliga a todos a reautorizar el ayudante.
 
-Al comenzar, el script congela el commit y calcula el build como `100 + git rev-list --count HEAD`. Después de compilar verifica que `Info.plist` declare exactamente ese commit, build, versión, canal `publicada` y bundle ID. Si HEAD o el árbol cambian durante las pruebas o el empaquetado, cancela el proceso: cualquier corrección requiere un commit nuevo y una simulación nueva.
+Al comenzar, el script congela el commit y calcula el build como `100 + git rev-list --count HEAD`. Después de compilar verifica que `Info.plist` declare exactamente ese commit, build, versión, canal `publicada`, bundle ID y herramientas. Si HEAD o el árbol cambian durante las pruebas o el empaquetado, cancela el proceso: cualquier corrección requiere un commit nuevo y una simulación nueva.
 
 Cada intento limpia primero su directorio de salida y descarga de nuevo el appcast publicado; así no puede subir residuos de una simulación anterior. Al generar el appcast conserva las notas de todas las versiones cuyos ZIP se usan para crear deltas y restaura la URL propia de cada versión histórica.
 

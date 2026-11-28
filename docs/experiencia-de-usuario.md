@@ -253,8 +253,9 @@ macOS 26.5 aunque la Mac de desarrollo tiene macOS 27.2. Ahora usan el SDK de
 las herramientas seleccionadas (`xcrun --sdk macosx --show-sdk-path`, 27.2) y
 `SDKROOT` lo sigue sustituyendo. El binario declara `minos 14.0` y `sdk 27.2`.
 El motor se reutilizó de la caché sin recompilar, así que el ayudante instalado
-sigue siendo válido. La publicación en GitHub Actions usa el SDK del ejecutor
-`macos-26`.
+sigue siendo válido. La publicación en GitHub Actions usaba entonces el SDK del
+ejecutor `macos-26`. Desde la preparación de 3.5.0 usa la imagen `xcode-27` con
+el Xcode y el SDK fijados en `Nuvex/TOOLCHAIN`.
 
 **Fase 1.** `estiloBoton` usa `.borderedProminent` y `.bordered` en lugar de
 `.glassProminent` y `.glass`. El sistema elige la forma según el tamaño y los

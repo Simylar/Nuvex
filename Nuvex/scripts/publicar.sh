@@ -83,6 +83,10 @@ if [ -n "$ANTERIOR" ]; then
   python3 "$RAIZ_APP/scripts/comparar_versiones.py" "$VERSION" "${ANTERIOR#v}" \
     || falla "la versión $VERSION no es mayor que la última publicada ($ANTERIOR)"
 fi
+# Se publica con las mismas herramientas con las que se validó la app.
+HERRAMIENTAS="$("$RAIZ_APP/scripts/herramientas.sh" --comprobar)" \
+  || falla "las herramientas de compilación no son las de Nuvex/TOOLCHAIN"
+herramienta() { printf '%s\n' "$HERRAMIENTAS" | sed -n "s/^$1=//p"; }
 
 if [ "$MODO" = ci ]; then
   [ "$(git rev-parse "refs/tags/$ETIQUETA^{commit}" 2>/dev/null)" = "$(git rev-parse HEAD)" ] \
@@ -204,6 +208,12 @@ ARQUITECTURAS="$(lipo -archs "$APP/Contents/MacOS/Nuvex")"
   || falla "la app declara un identificador inesperado: $BUNDLE_ID"
 [ "$ARQUITECTURAS" = arm64 ] \
   || falla "el artefacto oficial debe declarar explícitamente su arquitectura arm64: $ARQUITECTURAS"
+for clave in xcode sdk swift; do
+  case "$clave" in xcode) campo=NuvexXcode ;; sdk) campo=NuvexSDK ;; swift) campo=NuvexSwift ;; esac
+  declarado="$(/usr/libexec/PlistBuddy -c "Print :$campo" "$PLIST" 2>/dev/null || true)"
+  [ "$declarado" = "$(herramienta "$clave")" ] \
+    || falla "la app declara $campo «$declarado» y se esperaba «$(herramienta "$clave")»"
+done
 OPENSSL_VERSION="$(brew list --versions openssl@3 | awk '{print $2}')"
 MOTOR="$(shasum -a 256 "$APP/Contents/Resources/openfortivpn" | cut -d' ' -f1) openssl-$OPENSSL_VERSION"
 
@@ -268,7 +278,10 @@ printf '%s\n' \
   "architectures=$ARQUITECTURAS" \
   "channel=$CANAL_PAQUETE" \
   "engine_sha256=${MOTOR%% *}" \
-  "openssl=$OPENSSL_VERSION" > "$MANIFIESTO"
+  "openssl=$OPENSSL_VERSION" \
+  "xcode=$(herramienta xcode)" \
+  "sdk=$(herramienta sdk)" \
+  "swift=$(herramienta swift)" > "$MANIFIESTO"
 
 paso "Artefactos Sparkle firmados"
 OPCIONES=(--download-url-prefix "https://github.com/$REPO/releases/download/$ETIQUETA/"

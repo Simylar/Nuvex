@@ -17,13 +17,22 @@ concurrency:
 
 jobs:
   publicar:
-    runs-on: macos-26
+    # La imagen de Xcode 27 trae el SDK con el que se valida Nuvex.
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           # El número de compilación sale del historial completo.
           fetch-depth: 0
+
+      - name: Xcode de Nuvex/TOOLCHAIN
+        run: |
+          XCODE="$(sed -n 's/^xcode=//p' Nuvex/TOOLCHAIN)"
+          DESARROLLO="/Applications/Xcode_${XCODE}.app/Contents/Developer"
+          [ -d "$DESARROLLO" ] || { echo "La imagen no incluye Xcode $XCODE; publica con publicar.sh --local" >&2; exit 1; }
+          echo "DEVELOPER_DIR=$DESARROLLO" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$DESARROLLO" Nuvex/scripts/herramientas.sh --comprobar
 
       - name: Herramientas
         run: brew install autoconf automake pkgconf openssl@3

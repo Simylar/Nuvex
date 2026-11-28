@@ -10,6 +10,13 @@ OPENSSL_PREFIX="$(brew --prefix openssl@3)"
 export SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
 export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$ROOT/.build-cache/clang}"
 mkdir -p "$CLANG_MODULE_CACHE_PATH"
+# Xcode, SDK y Swift quedan en Info.plist: la publicación comprueba que el
+# paquete se compiló con los de Nuvex/TOOLCHAIN.
+if ! HERRAMIENTAS="$(scripts/herramientas.sh)"; then
+  HERRAMIENTAS=$'xcode=desconocido\nsdk=desconocido\nswift=desconocido'
+  printf 'Aviso: no se pudieron identificar Xcode, el SDK o Swift.\n' >&2
+fi
+herramienta() { printf '%s\n' "$HERRAMIENTAS" | sed -n "s/^$1=//p"; }
 
 # Versión: X.Y.Z sale de VERSION; el número de compilación del historial de
 # Git, que crece con cada commit y ordena las actualizaciones de Sparkle.
@@ -149,6 +156,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
   <key>NuvexCanal</key><string>$CANAL</string>
   <key>NuvexCommit</key><string>$COMMIT</string>
+  <key>NuvexXcode</key><string>$(herramienta xcode)</string>
+  <key>NuvexSDK</key><string>$(herramienta sdk)</string>
+  <key>NuvexSwift</key><string>$(herramienta swift)</string>
   <key>CFBundleIconFile</key><string>Nuvex.icns</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>

@@ -103,9 +103,11 @@ cd Nuvex && ./build.sh
 
 La prueba `tests/test_actualizacion_e2e.sh` levanta un servidor local y actualiza únicamente una copia temporal firmada con una clave efímera. No modifica `/Applications`, el Llavero ni conexiones VPN reales.
 
-El lenguaje visual (tokens, Liquid Glass, componentes y reglas para pantallas nuevas) está documentado en [STYLE_GUIDE.md](STYLE_GUIDE.md) e implementado en `Nuvex/Sources/Nuvex/Diseno.swift`. El código de la app está en `Nuvex/Sources/Nuvex/`; el protocolo del comando `nuvex` en `Nuvex/Sources/NuvexControl/` y el comando en `Nuvex/Sources/nuvex-cli/`. Para generar capturas con datos ficticios, ejecuta `bash Nuvex/scripts/capturas.sh` desde la raíz; las imágenes quedan en `.build-cache/capturas/`. Los scripts de configuración y del ayudante están en la raíz; el motor `openfortivpn` está en `vendor/openfortivpn/`. El paquete generado `Nuvex/Nuvex.app` y los datos locales quedan fuera de Git.
+Nuvex se valida y se publica con el Xcode y el SDK de macOS fijados en `Nuvex/TOOLCHAIN`. `Nuvex/scripts/herramientas.sh` muestra los que están en uso, y la publicación se detiene si no coinciden. GitHub Actions pasa las mismas pruebas en cada pull request y en cada cambio de `main` (`.github/workflows/pruebas.yml`).
 
-Para comprobar una conexión con un servidor real y un recurso interno autorizado, sigue [la guía de validación en vivo](docs/validacion-en-vivo.md). Antes de publicar un sucesor de 3.2.1, ejecuta también el [plan de validación de producción](docs/plan-validacion-produccion.md). Las pruebas automáticas comprueban la configuración y el código; no establecen túneles contra servidores de terceros.
+El lenguaje visual (tokens, componentes del sistema y reglas para pantallas nuevas) está documentado en [STYLE_GUIDE.md](STYLE_GUIDE.md) e implementado en `Nuvex/Sources/Nuvex/Diseno.swift`. El código de la app está en `Nuvex/Sources/Nuvex/`; el protocolo del comando `nuvex` en `Nuvex/Sources/NuvexControl/` y el comando en `Nuvex/Sources/nuvex-cli/`. Para generar capturas con datos ficticios, ejecuta `bash Nuvex/scripts/capturas.sh` desde la raíz; las imágenes quedan en `.build-cache/capturas/`. Los scripts de configuración y del ayudante están en la raíz; el motor `openfortivpn` está en `vendor/openfortivpn/`. El paquete generado `Nuvex/Nuvex.app` y los datos locales quedan fuera de Git.
+
+Para comprobar una conexión con un servidor real y un recurso interno autorizado, sigue [la guía de validación en vivo](docs/validacion-en-vivo.md). Antes de publicar una versión nueva, ejecuta también el [plan de validación de producción](docs/plan-validacion-produccion.md). Las pruebas automáticas comprueban la configuración y el código; no establecen túneles contra servidores de terceros.
 
 ## Licencias
 

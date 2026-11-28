@@ -930,6 +930,139 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("CONSERVADA", result.stdout)
 
+    # Huella del ayudante generado con los perfiles de prueba, sin su cabecera,
+    # para cada HELPER_VERSION. Un ayudante instalado solo se sustituye si
+    # cambian sus componentes, la configuración o esa versión: un cambio del
+    # ayudante que no la suba nunca llegaría a quien actualiza Nuvex.
+    # La versión 3 es la que instaló Nuvex 3.4.0.
+    HELPER_FINGERPRINTS = {
+        "3": "d0f289b4993f68c88104c29973715e9d7566f011d272e4787d6b482929710ecd",
+    }
+
+    def test_helper_changes_require_a_new_helper_version(self):
+        version = next(line.split("=", 1)[1] for line in CONTROL.read_text().splitlines()
+                       if line.startswith("HELPER_VERSION="))
+        helper = Path(self.tmp.name) / "helper"
+        generated = subprocess.run([str(CONTROL), "gen-helper", str(helper)], env=self.env,
+                                   text=True, capture_output=True)
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        lines = helper.read_text().splitlines(True)
+        self.assertEqual(lines[6], f"# helper-version: {version}\n")
+        digest = hashlib.sha256("".join(lines[7:]).encode()).hexdigest()
+        self.assertIn(version, self.HELPER_FINGERPRINTS,
+                      "registra la huella del ayudante de la nueva HELPER_VERSION")
+        self.assertEqual(digest, self.HELPER_FINGERPRINTS[version],
+                         "el ayudante generado cambió: sube HELPER_VERSION en nuvexctl.sh "
+                         "y registra aquí su huella")
+
+    def test_update_from_3_4_0_reuses_the_helper_and_replaces_ignored_rules(self):
+        """3.4.0 llamaba a la regla nuvex-<cuenta>. Si sudo la acepta, actualizar
+        no pide autorización. La de una cuenta con punto, que sudo ignora, se
+        sustituye al preparar solo el ayudante, sin tocar el motor ni otras cuentas."""
+        # El ayudante que generó 3.4.0, con las comprobaciones reales de esta
+        # versión: solo se simula que root es el propietario de los archivos.
+        legacy = subprocess.run(["git", "-C", str(ROOT), "show", "v3.4.0:nuvexctl.sh"],
+                                text=True, capture_output=True)
+        if legacy.returncode != 0:
+            self.skipTest("hace falta la etiqueta v3.4.0 del repositorio")
+        engine_dir = Path(self.tmp.name) / "engine"
+        legacy_control = Path(self.tmp.name) / "nuvexctl-3.4.0.sh"
+        legacy_source = legacy.stdout
+        for original, replacement in (
+                ('SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"', f'SCRIPT_DIR={shlex.quote(str(ROOT))}'),
+                ('ENGINE_DIR="/Library/PrivilegedHelperTools/Nuvex"', f'ENGINE_DIR={shlex.quote(str(engine_dir))}')):
+            self.assertEqual(legacy_source.count(original), 1, original)
+            legacy_source = legacy_source.replace(original, replacement)
+        legacy_control.write_text(legacy_source)
+        legacy_control.chmod(0o700)
+        called = Path(self.tmp.name) / "autorizacion-pedida"
+        unexpected = Path(self.tmp.name) / "osascript-no-esperado"
+        unexpected.write_text(f"#!/bin/bash\n: > {shlex.quote(str(called))}\nexit 1\n")
+        unexpected.chmod(0o700)
+        # Ningún motor en marcha: el resultado no depende de los procesos de esta Mac.
+        idle = Path(self.tmp.name) / "ps-sin-motor"
+        idle.write_text("#!/bin/bash\necho /sbin/launchd\n")
+        idle.chmod(0o700)
+        control, env = self.control_with_fake_helper(
+            None, '[ "$1" = -n ] && shift\n[ "$2 $3" = "__all__ list-status" ] && exit 0\nexit 1\n', {
+                "PS_TOOL=/bin/ps": f"PS_TOOL={shlex.quote(str(idle))}",
+                '  [ "$(stat -f \'%u\' "$ENGINE_DIR")" = 0 ] || return 1\n': "",
+                '  [ "$(stat -f \'%u\' "$HELPER")" = 0 ] || return 1\n': "",
+                '  [ "$(stat -f \'%u\' "$ENGINE")" = 0 ] || return 1\n': "",
+                '/usr/bin/osascript "$INSTALLER_SCRIPT"': f'{shlex.quote(str(unexpected))} "$INSTALLER_SCRIPT"',
+            })
+        # El instalador de 3.4.0 prepara el ayudante y los componentes que
+        # habría copiado en /Library; se instalan tal cual en la carpeta de prueba.
+        env = dict(env, TMPDIR=self.tmp.name)
+        staged = subprocess.run([str(legacy_control), "install-helper", "--dry-run"], env=env,
+                                text=True, capture_output=True)
+        self.assertEqual(staged.returncode, 0, staged.stderr)
+        stage = Path(staged.stdout.strip()).parent
+        helper = engine_dir / f"helper-{os.getuid()}"
+        shutil.copy(stage / "helper", helper)
+        for component in ("openfortivpn", "libssl.3.dylib", "libcrypto.3.dylib", "prepa-ca-bundle.pem"):
+            shutil.copy(stage / component, engine_dir / component)
+        for path in (engine_dir, helper, engine_dir / "openfortivpn"):
+            path.chmod(0o755)
+        current = subprocess.run([str(control), "install-helper"], env=env, text=True, capture_output=True)
+        self.assertEqual(current.returncode, 0, current.stderr)
+        self.assertIn("ya está actualizado", current.stdout)
+        self.assertFalse(called.exists(), "no debe pedirse la autorización de macOS")
+        # Con una versión o un componente distintos, el ayudante deja de estar al
+        # día: sin túneles ni motor en marcha se prepara la instalación completa.
+        original = helper.read_text()
+        for line, changed in (("# helper-version: 3", "# helper-version: 2"),
+                              ("# engine-sha256: ", "# engine-sha256: 0")):
+            self.assertEqual(original.count(line), 1, line)
+            helper.write_text(original.replace(line, changed))
+            stale = subprocess.run([str(control), "install-helper", "--dry-run"], env=env,
+                                   text=True, capture_output=True)
+            self.assertEqual(stale.returncode, 0, f"{changed}: {stale.stderr}")
+            self.assertNotIn("ya está actualizado", stale.stdout, changed)
+            installer = Path(stale.stdout.strip())
+            self.assertTrue(installer.is_file(), changed)
+            self.assertIn("HELPER_ONLY='false'", installer.read_text(), changed)
+        helper.write_text(original)
+
+        # Cuenta con punto: sudo no lee nuvex-juan.perez y la consulta falla.
+        # Con los componentes al día solo se repone el ayudante y su regla.
+        refuses = '[ "$1" = -n ] && exit 1\n'
+        result, installer = self.prepare_helper("exit 0\n", refuses, True, ["/sbin/launchd"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("HELPER_ONLY='true'", installer)
+        base = self.privileged_fixture()
+        sudoers, target = base / "sudoers.d", base / "engine"
+        legacy = sudoers / "nuvex-juan.perez"
+        legacy.write_text(self.rule_content("juan.perez", 504, target))
+        legacy.chmod(0o440)
+        script = self.privileged_script(base, installer, ["/sbin/launchd"],
+            'USERNAME=juan.perez\nHELPER="$TARGET/helper-504"\nwrite_rule\nfinish_installation\n',
+            name="desde-3-4-0", repair_only=True)
+        repaired = subprocess.run(["/bin/bash", str(script)], text=True, capture_output=True, timeout=5)
+        self.assertEqual(repaired.returncode, 0, repaired.stderr)
+        self.assertEqual(sorted(p.name for p in sudoers.iterdir()),
+                         ["nuvex-504", "nuvex-otra", "nuvex-persona", "nuvex-personalizada"])
+        self.assertEqual((sudoers / "nuvex-504").read_text(), self.rule_content("juan.perez", 504, target))
+        self.assertEqual((sudoers / "nuvex-persona").read_text(), self.rule_content("persona", 501, target))
+        self.assertEqual((sudoers / "nuvex-otra").read_text(), self.rule_content("otra", 502, target))
+        self.assertFalse((target / ".instalacion-pendiente").exists())
+
+        # Si la persona cancela el diálogo, se informa y no se toca nada.
+        canceled = Path(self.tmp.name) / "osascript-cancelado"
+        canceled.write_text("#!/bin/bash\necho 'execution error: User canceled. (-128)' >&2\nexit 1\n")
+        canceled.chmod(0o700)
+        ps = Path(self.tmp.name) / "ps-falso"
+        control, env = self.control_with_fake_helper("exit 0\n", refuses, {
+            "PS_TOOL=/bin/ps": f"PS_TOOL={shlex.quote(str(ps))}",
+            'helper_components_current() {\n  [ -x "$HELPER" ] || return 1':
+                'helper_components_current() {\n  [ -x "$HELPER" ] || return 1\n  return 0',
+            '/usr/bin/osascript "$INSTALLER_SCRIPT"': f'{shlex.quote(str(canceled))} "$INSTALLER_SCRIPT"',
+        })
+        cancel = subprocess.run([str(control), "install-helper"], env=dict(env, TMPDIR=self.tmp.name),
+                                text=True, capture_output=True)
+        self.assertNotEqual(cancel.returncode, 0)
+        self.assertIn("se canceló o falló la autorización de macOS", cancel.stderr)
+
     def test_rule_recovery_never_publishes_missing_or_reassigned_accounts(self):
         result, installer = self.prepare_helper("exit 0\n", '[ "$1" = -n ] && shift\n"$@"\n', False,
                                                 ["/sbin/launchd"])

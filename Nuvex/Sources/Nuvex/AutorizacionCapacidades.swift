@@ -43,10 +43,21 @@ final class AutorizacionCapacidades: ObservableObject {
             guard preferencias.modificar({ $0.autorizarCapacidades() }) else {
                 throw CocoaError(.fileWriteUnknown)
             }
-            mensaje = "Decisión guardada. Revisa los permisos externos y las integraciones pendientes en el estado."
+            mensaje = "Decisión guardada. Si algo sigue pendiente, aparece arriba con su botón."
         } catch {
             guard actual == generacion else { return }
-            mensaje = "No se completó la autorización: \(error.localizedDescription) Revisa el estado antes de reintentar; la preparación puede haber quedado parcial."
+            Log.escribir("autorizacion conjunta: \(error.localizedDescription)")
+            // Dice qué quedó pendiente y por qué, en palabras de la persona.
+            let causa: String
+            switch error {
+            case is CocoaError:
+                causa = "Nuvex no pudo guardar tu decisión. Vuelve a intentarlo; si sigue pasando, abre el registro desde General › Diagnóstico."
+            default:
+                // La preparación dice qué quedó pendiente («Quedó pendiente:
+                // Habilidad para Codex.»); la confirmación, por qué se canceló.
+                causa = error.localizedDescription
+            }
+            mensaje = "No se completó la autorización. " + causa
         }
     }
 
@@ -59,7 +70,7 @@ final class AutorizacionCapacidades: ObservableObject {
         trabajando = false
         revocarConfirmacion()
         let pendientes = retirarReglas()
-        mensaje = pendientes.isEmpty ? "Autorización interna revocada."
+        mensaje = pendientes.isEmpty ? "Autorización retirada."
             : "Automatización bloqueada. No se pudieron retirar las reglas de: \(pendientes.joined(separator: ", ")). Reintenta la revocación."
     }
 }

@@ -79,6 +79,25 @@ el botón repara; si faltan datos de la persona, va al campo exacto; y ningún
   campo; si el ayudante no responde, ofrece **Preparar ayudante…** en lugar de
   volver a consultar.
 
+### Fase C: palabras de la persona
+
+- Los códigos de macOS, del Llavero, del motor y de Google ya no aparecen en el
+  texto: se escriben en el registro (`llavero comprobar…`, `llavero leer…`,
+  `install-helper codigo=…`, `almacen desbloquear…`) o en
+  `ProblemaGmail.codigoDiagnostico`. El error del ayudante muestra primero una
+  frase y deja el detalle en «Detalles del problema».
+- Sin «cliente OAuth», «JSON», «Gmail API» como nombre propio, «realm» como
+  etiqueta, «SSL VPN», «firma», «vigente», «capacidades» ni «autorización
+  conjunta». El grupo de acceso conserva «realm» solo como pista en el campo,
+  porque así lo llama la organización.
+- General › **Permisos**: «Todas las funciones y autorizar todo»,
+  **Autorizar todo…** y **Retirar autorización…**, con confirmaciones que
+  explican la consecuencia en lenguaje llano.
+- El protocolo de `nuvex`/`NuvexControl` conserva su estructura, motivos y
+  códigos de salida. Cambian algunos textos descriptivos que viajan en sus
+  respuestas (túnel rechazado, contraseña ilegible), algo que el contrato
+  permite.
+
 ## Nuvex 4.0, fase 4: Ajustes con un solo estado e icono Hexa
 
 Se aplica la propuesta aprobada: Ajustes con un estado único de salud y un

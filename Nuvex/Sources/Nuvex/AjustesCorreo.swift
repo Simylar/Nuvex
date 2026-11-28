@@ -203,7 +203,7 @@ struct AjustesCuentaGoogle: View {
                 }
             } else if case .llaveroNoDisponible = cuenta.estado {
                 Section {
-                    Text("Desbloquea el Llavero y permite el acceso de esta copia de Nuvex. Si macOS ofrece «Permitir siempre», esa decisión pertenece al Llavero. No necesitas crear otro cliente OAuth.")
+                    Text("Desbloquea el Llavero y permite el acceso de esta copia de Nuvex. Si macOS ofrece «Permitir siempre», esa decisión pertenece al Llavero. No hace falta volver a configurar Google.")
                         .foregroundStyle(Paleta.textoSecundario)
                 }
             } else {
@@ -321,7 +321,7 @@ struct AjustesCuentaGoogle: View {
             let cliente = try JSONDecoder().decode(ClienteGoogleImportado.self, from: datos)
             proponerCliente(id: cliente.id, secreto: cliente.secreto)
         } catch {
-            errorImportacion = "No se pudo importar. Elige el archivo JSON de un cliente de tipo «App de escritorio» de Google Cloud."
+            errorImportacion = "No se pudo importar ese archivo. Elige el que descargaste de Google Cloud al crear la credencial de tipo «App de escritorio»."
         }
     }
 
@@ -571,6 +571,7 @@ struct SeccionCodigoCorreo: View {
                 }
             } catch {
                 let problema = LectorGmail.problema(de: error)
+                Log.escribir("gmail probar problema=\(problema.codigoDiagnostico)")
                 prueba = "\(problema.titulo). \(problema.detalle)"
             }
         }

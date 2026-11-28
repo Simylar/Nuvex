@@ -41,9 +41,9 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
         case .llaveroNoDisponible: return "No se pudo leer la cuenta del Llavero"
         case .inicioPendiente: return "Falta completar el inicio de sesión"
         case .remitenteNoConfigurado: return "Falta el remitente del código"
-        case .clienteNoValido: return "Google rechazó el cliente OAuth"
+        case .clienteNoValido: return "Google no aceptó la configuración importada"
         case .sinPermiso: return "Falta el permiso para leer Gmail"
-        case .apiDesactivada: return "La Gmail API está desactivada"
+        case .apiDesactivada: return "Gmail no está activado en tu proyecto de Google"
         case .limite: return "Google pidió esperar un momento"
         case .sinRed: return "Sin conexión con Gmail"
         case .servidor: return "Gmail no respondió bien"
@@ -84,14 +84,14 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
         case .sinPermiso:
             return "Al iniciar sesión no se concedió la lectura de Gmail. Desconecta la cuenta y vuelve a conectarla marcando ese permiso."
         case .apiDesactivada:
-            return "Actívala en la consola de Google Cloud, en el mismo proyecto del cliente OAuth, y vuelve a intentarlo en un minuto."
+            return "En Google Cloud, activa «Gmail API» en el mismo proyecto del archivo que importaste y vuelve a intentarlo en un minuto."
         case .limite:
             return "Nuvex volverá a intentarlo en unos segundos."
         case .sinRed:
             return "Revisa tu conexión a Internet. Nuvex sigue intentándolo mientras espera el código."
-        case .servidor(let codigo):
-            let respuesta = codigo > 0 ? "Google respondió con el código \(codigo)." : "Google devolvió un error inesperado."
-            return respuesta + " Nuvex sigue intentándolo mientras espera el código."
+        case .servidor:
+            // El código HTTP va al registro, no a la persona.
+            return "Google tuvo un problema momentáneo. Nuvex sigue intentándolo mientras espera el código."
         }
     }
 

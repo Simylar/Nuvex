@@ -13,7 +13,7 @@ enum ErrorGoogle: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .sinCliente: return "Falta el cliente OAuth de Google."
+        case .sinCliente: return "Falta configurar Google en Nuvex."
         case .sinSesion: return "No hay ninguna cuenta de Google conectada."
         case .caducada: return "La sesión de Google caducó. Vuelve a iniciar sesión."
         case .cancelado: return "Se canceló el inicio de sesión."
@@ -629,7 +629,8 @@ final class CuentaGoogle: ObservableObject {
             requierePermisoContrasenas = false
             error = nil
         } else if estado != errSecUserCanceled {
-            error = "macOS no autorizó el uso de las contraseñas guardadas (código \(estado))."
+            Log.escribir("almacen desbloquear codigo=\(estado)")
+            error = "macOS no permitió usar las contraseñas guardadas. Vuelve a pulsar Permitir…"
         }
     }
 

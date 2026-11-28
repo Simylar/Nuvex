@@ -19,10 +19,10 @@ struct OpcionesServidor: View {
                 Picker("Certificado del servidor", selection: confianza) {
                     Text("Verificar automáticamente").tag("system")
                     Text("Certificado incluido (Prepa)").tag("bundle")
-                    Text("Huella verificada (SHA-256)").tag("sha256")
+                    Text("Huella que te dio tu organización").tag("sha256")
                 }
                 if perfil.trust.hasPrefix("sha256:") {
-                    TextField("Huella", text: huella, prompt: Text("64 caracteres hexadecimales"))
+                    TextField("Huella", text: huella, prompt: Text("Pega la huella completa"))
                         .font(Tipo.mono)
                     if !Validacion.huellaValida(perfil.trust) {
                         Text("Introduce la huella completa que te dio tu organización.")
@@ -32,7 +32,7 @@ struct OpcionesServidor: View {
                 Text(descripcionCertificado)
                     .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
                     .fixedSize(horizontal: false, vertical: true)
-                TextField("Grupo de acceso (realm)", text: $perfil.realm, prompt: Text("Opcional"))
+                TextField("Grupo de acceso", text: $perfil.realm, prompt: Text("Opcional; tu organización lo llama «realm»"))
                 Toggle("Acceder a las redes de esta VPN", isOn: $perfil.manageRoutes)
                 Toggle("Resolver direcciones con esta VPN", isOn: $perfil.manageDNS)
                 Text("Estas opciones controlan las rutas y el DNS. Cámbialas solo si tu organización te lo indica o si varias VPN interfieren entre sí.")

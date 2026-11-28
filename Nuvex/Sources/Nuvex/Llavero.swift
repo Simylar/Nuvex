@@ -124,8 +124,9 @@ extension VPNModel {
             throw ErrorVPN(mensaje: "La entrada del Llavero de \(name) no contiene una contraseña válida.",
                            fallo: Fallo(titulo: "Contraseña guardada no válida", detalle: "Vuelve a guardar la contraseña en Ajustes.", accion: .ajustes("Contraseña…"), codigo: .credencial))
         }
-        throw ErrorVPN(mensaje: "No se pudo usar la contraseña de \(name) (código \(status)). Desbloquea el Llavero o revisa su acceso en Acceso a Llaveros.",
-                       fallo: Fallo(titulo: "No se pudo usar la contraseña", detalle: "El Llavero devolvió el código \(status). Desbloquéalo o revisa el acceso de Nuvex en Acceso a Llaveros.", accion: .ajustes("Contraseña…"), codigo: .credencial))
+        Log.escribir("llavero leer perfil=\(id) codigo=\(status)")
+        throw ErrorVPN(mensaje: "No se pudo usar la contraseña de \(name). Desbloquea el Llavero y vuelve a intentarlo.",
+                       fallo: Fallo(titulo: "No se pudo usar la contraseña", detalle: "macOS no dejó leer la contraseña guardada. Desbloquea el Llavero o vuelve a escribirla en la conexión.", accion: .ajustes("Contraseña…"), codigo: .credencial))
     }
 
     nonisolated static func confirmarUsoInicial(razon: String, intentoConexion: String? = nil) async throws {
@@ -179,7 +180,8 @@ extension VPNModel {
                let datos = dato as? Data, let password = String(data: datos, encoding: .utf8), !password.isEmpty {
                 resultado[perfil.id] = password
             } else if estado != errSecItemNotFound {
-                throw ErrorVPN(mensaje: "No se pudo leer la contraseña de \(perfil.name) (código \(estado)). No se exportaron contraseñas.")
+                Log.escribir("exportacion llavero perfil=\(perfil.id) codigo=\(estado)")
+                throw ErrorVPN(mensaje: "No se pudo leer la contraseña de \(perfil.name). No se exportaron contraseñas.")
             }
         }
         return resultado

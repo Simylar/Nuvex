@@ -245,7 +245,7 @@ final class Preferencias: ObservableObject {
                 : nil
         } catch {
             Log.escribir("ajustes.json no se pudo leer: \(error.localizedDescription)")
-            soloLectura = "No se pudieron leer los ajustes de Nuvex. Los cambios están bloqueados hasta que se repare el acceso al archivo."
+            soloLectura = "Nuvex no pudo leer sus ajustes y no guardará cambios para no perder los actuales. Reinicia Nuvex; si sigue pasando, abre el registro desde General › Diagnóstico."
         }
     }
 

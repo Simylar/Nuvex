@@ -292,7 +292,9 @@ struct CorreoChecks {
         precondition(ProblemaGmail.sinRed.codigoDiagnostico == "sin_red")
         precondition(ProblemaGmail.apiDesactivada.definitivo && ProblemaGmail.sesionCaducada.definitivo)
         precondition(!ProblemaGmail.sinRed.definitivo && !ProblemaGmail.limite.definitivo)
-        precondition(ProblemaGmail.servidor(0).detalle.hasPrefix("Google devolvió un error inesperado."))
+        // Los códigos técnicos van al registro, no al texto que lee la persona.
+        precondition(ProblemaGmail.servidor(0).detalle.hasPrefix("Google tuvo un problema momentáneo."))
+        precondition(!ProblemaGmail.servidor(503).detalle.contains("503"))
 
         print("Correo: comprobaciones superadas")
     }

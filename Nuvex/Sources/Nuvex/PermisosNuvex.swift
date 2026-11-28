@@ -73,7 +73,7 @@ struct SeccionPermisosNuvex: View {
         Section {
             VStack(alignment: .leading, spacing: Espacio.xs) {
                 if comprobandoEstado {
-                    HStack(spacing: Espacio.s) { ProgressView().controlSize(.small); Text("Comprobando capacidades…") }
+                    HStack(spacing: Espacio.s) { ProgressView().controlSize(.small); Text("Comprobando…") }
                 } else {
                     Text(pendientes.isEmpty ? "Sin acciones pendientes detectadas"
                          : pendientes.count == 1 ? "Una acción pendiente" : "\(pendientes.count) acciones pendientes")
@@ -113,13 +113,13 @@ struct SeccionPermisosNuvex: View {
                     }
                 }
                 if pendientes.count > 3 && !detalleExpandido {
-                    Button("Ver todas las capacidades y las demás acciones…") { detalleExpandido = true }
+                    Button("Ver todas las funciones…") { detalleExpandido = true }
                         .buttonStyle(.link)
                 }
             }
             // Agrupado por tarea: conectar, recibir códigos y automatizar;
             // la autorización conjunta, que abarca varias, va al final.
-            Desplegable("Todas las capacidades y autorización conjunta", abierto: $detalleExpandido) {
+            Desplegable("Todas las funciones y autorizar todo", abierto: $detalleExpandido) {
                 TituloGrupoPermisos("Conectar")
                 LabeledContent {
                     accionPendiente("ayudante")
@@ -147,7 +147,7 @@ struct SeccionPermisosNuvex: View {
                 // Dentro de un desplegable, lo que no ocupa el ancho se centra.
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(trabajando)
-                Text("El acceso al Llavero se comprueba por contraseña y puede cambiar al bloquearlo. «Comprobar acceso» puede mostrar diálogos de macOS. Si ofrece «Permitir siempre», elige esa opción para conservar el acceso de esta copia firmada de Nuvex.")
+                Text("Si bloqueas el Llavero, Nuvex vuelve a pedir acceso. «Comprobar acceso» puede mostrar un diálogo de macOS: elige «Permitir siempre» para no tener que responder de nuevo.")
                     .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 LabeledContent("Confirmación inicial", value: confirmar ? (usoAutorizado ? "Sin confirmación pendiente" : "Pendiente") : "Desactivada por ti")
@@ -184,16 +184,16 @@ struct SeccionPermisosNuvex: View {
                         }
                     }
                 }
-                TituloGrupoPermisos("Autorización conjunta")
+                TituloGrupoPermisos("Autorizar todo de una vez")
                 VStack(alignment: .leading, spacing: Espacio.m) {
                     Text(estadoGlobal).font(Tipo.cuerpoEnfasis)
-                    Text("Autoriza el uso habitual de contraseñas y permite conectar y desconectar desde la Terminal y los asistentes sin confirmar cada operación. Configura el comando y los agentes detectados; conserva las conexiones excluidas en Automatización.")
+                    Text("Nuvex no pedirá la confirmación inicial para usar tus contraseñas guardadas, y la Terminal y los asistentes podrán conectar y desconectar sin confirmación. macOS puede seguir pidiendo acceso al Llavero. Las conexiones que excluiste en Automatización siguen excluidas.")
                         .foregroundStyle(Paleta.textoSecundario)
                     HStack {
-                        Button("Autorizar todas las capacidades de Nuvex…") { confirmarAutorizacion = true }
+                        Button("Autorizar todo…") { confirmarAutorizacion = true }
                             .estiloBoton(.secundario)
                             .disabled(autorizacion.trabajando)
-                        Button("Revocar…", role: .destructive) { confirmarRevocacion = true }
+                        Button("Retirar autorización…", role: .destructive) { confirmarRevocacion = true }
                             .estiloBoton(.destructivo)
                     }
                     .disabled(comprobandoContrasenas || preferencias.soloLectura != nil)
@@ -207,20 +207,20 @@ struct SeccionPermisosNuvex: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         } header: {
-            Text("Permisos y capacidades")
+            Text("Permisos")
         } footer: {
             Text("Tu decisión se conserva al reiniciar y actualizar. Los permisos de macOS y de Google se retiran en su propio servicio.")
                 .foregroundStyle(Paleta.textoSecundario)
         }
-        .confirmationDialog("¿Autorizar las capacidades actuales de Nuvex?", isPresented: $confirmarAutorizacion) {
+        .confirmationDialog("¿Autorizar todo?", isPresented: $confirmarAutorizacion) {
             Button("Autorizar") { autorizar() }
         } message: {
-            Text("La Terminal y los asistentes podrán conectar y desconectar las VPN permitidas sin volver a preguntar. Se prepararán sus integraciones acotadas. No se exportan contraseñas ni se conceden permisos de macOS o Google. Las capacidades futuras no quedan autorizadas.")
+            Text("La Terminal y los asistentes podrán conectar y desconectar las VPN permitidas sin volver a preguntar, y Nuvex preparará Codex y Claude Code si están instalados. No se exportan contraseñas ni se conceden permisos de macOS o Google. Lo que añadan versiones futuras no queda autorizado.")
         }
-        .confirmationDialog("¿Revocar las capacidades de Nuvex?", isPresented: $confirmarRevocacion) {
-            Button("Revocar", role: .destructive) { revocar() }
+        .confirmationDialog("¿Retirar la autorización?", isPresented: $confirmarRevocacion) {
+            Button("Retirar autorización", role: .destructive) { revocar() }
         } message: {
-            Text("Se bloquearán las operaciones de la Terminal y asistentes, se retirarán las reglas de agentes gestionadas y volverá a pedirse la confirmación inicial. Las VPN activas seguirán conectadas. Las contraseñas y los permisos de macOS y Google se conservan.")
+            Text("La Terminal y los asistentes ya no podrán conectar ni desconectar, Nuvex quitará los permisos que preparó en Codex y Claude Code y volverá a pedir la confirmación inicial. Las VPN activas seguirán conectadas. Las contraseñas y los permisos de macOS y Google se conservan.")
         }
         .task { await refrescar() }
         .onChange(of: autorizacion.trabajando) { _, trabajando in
@@ -251,12 +251,12 @@ struct SeccionPermisosNuvex: View {
     private var estadoGlobal: String {
         if preferencias.ajustes.autorizacionRevocada {
             return preferencias.ajustes.politicaAsistentes == .noPermitir
-                ? "Autorización conjunta revocada · automatización bloqueada"
-                : "Autorización conjunta revocada · revisa los permisos individuales de automatización"
+                ? "Autorización retirada · la Terminal y los asistentes no pueden conectar"
+                : "Autorización retirada · cada operación sigue tu decisión en Automatización"
         }
-        if completa { return "Capacidades internas autorizadas · revisa los permisos externos debajo" }
-        if !preferencias.ajustes.capacidadesAutorizadas.isEmpty { return "Autorización interna parcial · revisa el estado" }
-        return "Sin autorización conjunta · se conservan tus decisiones individuales"
+        if completa { return "Terminal y asistentes autorizados · macOS y Google mantienen sus propios permisos" }
+        if !preferencias.ajustes.capacidadesAutorizadas.isEmpty { return "Autorizado en parte · pulsa Autorizar para terminar" }
+        return "Sin autorizar · se mantienen tus decisiones de cada función"
     }
 
     private var estadoAsistentes: String {
@@ -281,7 +281,7 @@ struct SeccionPermisosNuvex: View {
         if modelo.profiles.isEmpty { return "No se necesita hasta añadir una conexión" }
         if modelo.motivoSinComprobar == .ayudanteNoResponde { return "No responde; prepáralo de nuevo con la autorización de macOS" }
         switch modelo.ayudanteListo {
-        case true?: return "Instalado y vigente"
+        case true?: return "Al día"
         case false?: return "Necesita prepararse de nuevo"
         case nil: return "Aún no se pudo consultar"
         }
@@ -290,7 +290,7 @@ struct SeccionPermisosNuvex: View {
     private var estadoGoogle: String {
         if cuenta.comprobandoLlavero { return "Comprobando la cuenta guardada en el Llavero…" }
         switch cuenta.estado {
-        case .sinCliente: return "Opcional · falta configurar el cliente OAuth"
+        case .sinCliente: return "Opcional · falta configurar Google"
         case .llaveroNoDisponible: return "No se pudo leer la cuenta guardada; recupera el acceso al Llavero"
         case .desconectada: return "Sin sesión; inicia sesión con Google"
         case .esperandoNavegador: return "Completa el inicio de sesión en el navegador"

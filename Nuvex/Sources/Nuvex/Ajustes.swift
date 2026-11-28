@@ -371,7 +371,7 @@ private struct AjustesGenerales: View {
                         LogoNuvex(lado: 40)
                         VStack(alignment: .leading, spacing: Espacio.xxs) {
                             Text("Aún no hay conexiones").font(Tipo.encabezado)
-                            Text("Añade tu servidor Fortinet SSL VPN, tu usuario y tu contraseña.")
+                            Text("Añade el servidor de tu VPN Fortinet, tu usuario y tu contraseña.")
                                 .foregroundStyle(Paleta.textoSecundario)
                         }
                         Spacer()
@@ -394,8 +394,9 @@ private struct AjustesGenerales: View {
                     set: { activar in
                         do { try InicioDeSesion.cambiar(activar); errorInicio = nil }
                         catch {
+                            Log.escribir("inicio de sesión: \(error.localizedDescription)")
                             errorInicio = InicioDeSesion.requiereAprobacion ? nil :
-                                "macOS no permitió el cambio: \(error.localizedDescription)"
+                                "macOS no permitió el cambio. Vuelve a intentarlo o revísalo en Ajustes del Sistema › General › Ítems de inicio."
                         }
                         leerInicio()
                     }))
@@ -825,7 +826,8 @@ private struct SeccionCopias: View {
                         Migraciones.rotar(base: Preferencias.directorio)
                         error = nil
                     } catch {
-                        self.error = "No se pudo crear la copia: \(error.localizedDescription)"
+                        Log.escribir("copia manual: \(error.localizedDescription)")
+                        self.error = "No se pudo crear la copia de seguridad. Comprueba que queda espacio en el disco y vuelve a intentarlo."
                     }
                     cargar()
                 }

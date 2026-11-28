@@ -830,8 +830,8 @@ private struct AvisosChequeo: View {
         if parte == .llavero && chequeo.llaveroPendiente {
             NotaConAccion(simbolo: "key.fill", color: Paleta.aviso,
                           texto: chequeo.firmaEstable
-                            ? "Nuvex cambió de firma. Pruébalo ahora y elige «Permitir siempre» para que el Llavero no vuelva a preguntar."
-                            : "Esta compilación no tiene firma estable: macOS pedirá acceso al Llavero tras cada actualización.",
+                            ? "macOS no reconoce todavía esta versión de Nuvex. Pruébalo ahora y elige «Permitir siempre» para que el Llavero no vuelva a preguntar."
+                            : "Esta es una copia de prueba de Nuvex: macOS pedirá acceso al Llavero después de cada actualización.",
                           accion: "Probar", ocupado: chequeo.probandoLlavero) { chequeo.probarLlavero(modelo) }
             if let error = chequeo.errorLlavero {
                 Nota(simbolo: "exclamationmark.circle.fill", color: Paleta.error, texto: error, seleccionable: true)

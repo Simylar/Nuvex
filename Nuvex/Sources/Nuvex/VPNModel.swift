@@ -1022,9 +1022,12 @@ final class VPNModel: ObservableObject {
                         ? result.salida.trimmingCharacters(in: .whitespacesAndNewlines) : nil
                     let detail = result.error.trimmingCharacters(in: .whitespacesAndNewlines)
                         .replacingOccurrences(of: "nuvex: ", with: "")
+                    // Primera frase para la persona; el detalle técnico queda
+                    // en «Detalles del problema» y en el registro.
+                    if result.codigo != 0 { Log.escribir("install-helper codigo=\(result.codigo) \(detail)") }
                     let installError = detail.isEmpty ?
-                        "No se pudo instalar el ayudante (código \(result.codigo))." :
-                        "No se pudo instalar el ayudante: \(detail)."
+                        "No se pudo preparar el ayudante de red. Vuelve a intentarlo." :
+                        "No se pudo preparar el ayudante de red. \(detail)."
                     if result.codigo == 0 {
                         self.ultimoError = errorPrevio
                     } else {

@@ -68,7 +68,7 @@ enum ConsultaEstadoMotor {
                 .filter { !$0.isEmpty }.joined(separator: " ")
                 .replacingOccurrences(of: "nuvex: ", with: "")
             return .failure(.respuestaNoValida(detalle.isEmpty
-                ? "El motor devolvió una respuesta vacía (código \(codigo))." : detalle))
+                ? "El servicio de conexión no respondió. Vuelve a intentarlo." : detalle))
         }
         return .success(lista)
     }
@@ -659,7 +659,7 @@ struct Fallo: Equatable {
         }
         if tiene("tunnel mode is allowed") {
             return Fallo(titulo: "El servidor rechazó el túnel",
-                         detalle: "El portal no inició el túnel SSL VPN. Revisa el realm y confirma con el administrador que tu usuario tenga permiso para el modo túnel.",
+                         detalle: "El servidor no abrió la VPN para tu usuario. Comprueba el grupo de acceso en Opciones del servidor o pregunta a tu organización si tu usuario puede usar la VPN.",
                          accion: .ajustes("Opciones…"), codigo: .tunelRechazado)
         }
         let rechazada = tiene("Could not authenticate to gateway") || tiene("Authentication failed")
@@ -904,8 +904,8 @@ enum Validacion {
         if perfil.enabled && vacio(normalizado.username) { return "Falta el usuario." }
         if normalizado.username.unicodeScalars.count > 128 { return "El usuario admite hasta 128 caracteres." }
         if contieneControles(normalizado.username) { return "El usuario contiene caracteres no permitidos." }
-        if perfil.realm.unicodeScalars.count > 128 { return "El realm admite hasta 128 caracteres." }
-        if contieneControles(perfil.realm) { return "El realm contiene caracteres no permitidos." }
+        if perfil.realm.unicodeScalars.count > 128 { return "El grupo de acceso admite hasta 128 caracteres." }
+        if contieneControles(perfil.realm) { return "El grupo de acceso tiene caracteres no permitidos." }
         if !huellaValida(perfil.trust) {
             return perfil.trust.hasPrefix("sha256:")
                 ? "La huella SHA-256 debe tener 64 caracteres hexadecimales."

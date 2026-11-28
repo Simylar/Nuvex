@@ -161,7 +161,7 @@ struct InterfazChecks {
         precondition(Validacion.motivo(perfil) != nil)
         perfil.trust = "system"
         perfil.realm = String(repeating: "r", count: 129)
-        precondition(Validacion.motivo(perfil)?.contains("realm") == true)
+        precondition(Validacion.motivo(perfil)?.contains("grupo de acceso") == true)
         perfil.realm = ""
         perfil.name = "Oficina\nOtra"
         precondition(Validacion.motivo(perfil) != nil)

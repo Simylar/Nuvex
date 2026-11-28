@@ -294,6 +294,23 @@ struct ConfiguracionChecks {
         agrupado.automatizacionSolicitada = true; agrupado.comandoListo = false
         agrupado.ayudanteListo = false
         precondition(agrupado.pendientes.map(\.tarea) == [.conectar, .codigos, .automatizar])
+
+        // Un solo estado de salud: «Todo listo» o el problema más importante.
+        precondition(EstadoSalud.calcular(almacenIlegible: false, requierePermiso: false, pendientes: []).listo)
+        let tras = EstadoSalud.calcular(almacenIlegible: false, requierePermiso: true, pendientes: agrupado.pendientes)
+        precondition(tras.problema?.accion == .permitirContrasenas && tras.problema?.boton == "Permitir…",
+                     "tras actualizar, el permiso de las contraseñas va primero")
+        precondition(tras.problema?.titulo == "Falta tu permiso para usar las contraseñas")
+        let roto = EstadoSalud.calcular(almacenIlegible: true, requierePermiso: true, pendientes: agrupado.pendientes)
+        precondition(roto.problema?.accion == .empezarDeNuevo, "un almacén ilegible prevalece sobre el permiso")
+        let primero = EstadoSalud.calcular(almacenIlegible: false, requierePermiso: false, pendientes: agrupado.pendientes)
+        precondition(primero.problema?.accion == .pendiente(agrupado.pendientes[0].destino))
+        var porLlavero = estado
+        porLlavero.accesos = [perfil.id: .requiereInteraccion]
+        porLlavero.ayudanteListo = false
+        let sinRepetir = EstadoSalud.calcular(almacenIlegible: false, requierePermiso: false, pendientes: porLlavero.pendientes)
+        precondition(sinRepetir.problema?.accion == .pendiente(.ayudante),
+                     "el acceso pendiente por contraseña cede ante otro problema real")
         var desactivado = perfil
         desactivado.enabled = false
         estado.perfiles = [desactivado]

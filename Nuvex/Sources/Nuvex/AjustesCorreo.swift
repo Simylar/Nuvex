@@ -92,6 +92,8 @@ final class OrigenGmail: ObservableObject {
 }
 
 struct AjustesCuentaGoogle: View {
+    /// Para «Usada por»: las conexiones que leen el código de Gmail.
+    var modelo: VPNModel?
     @ObservedObject private var cuenta: CuentaGoogle
     @ObservedObject private var preferencias: Preferencias
     @State private var clienteID = ""
@@ -106,7 +108,8 @@ struct AjustesCuentaGoogle: View {
 
     static let guia = URL(string: "https://github.com/Simylar/Nuvex/blob/main/docs/gmail.md")!
 
-    init(cuenta: CuentaGoogle? = nil, preferencias: Preferencias? = nil) {
+    init(modelo: VPNModel? = nil, cuenta: CuentaGoogle? = nil, preferencias: Preferencias? = nil) {
+        self.modelo = modelo
         self.cuenta = cuenta ?? .shared
         self.preferencias = preferencias ?? .shared
     }
@@ -137,13 +140,25 @@ struct AjustesCuentaGoogle: View {
                 HStack(spacing: Espacio.l) {
                     IconoCuadrado(simbolo: "envelope.fill", color: Paleta.iconoCorreo, lado: Tamano.iconoCabecera)
                     VStack(alignment: .leading, spacing: Espacio.xxs) {
-                        Text(titulo).font(Tipo.titulo)
-                        Text(subtitulo).foregroundStyle(Paleta.textoSecundario).fixedSize(horizontal: false, vertical: true)
+                        Text("Códigos por correo").font(Tipo.titulo)
+                        Text("Nuvex lee el código de Gmail y lo escribe por ti.")
+                            .foregroundStyle(Paleta.textoSecundario).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
-                    accionPrincipal
+                    pastillaEstado
                 }
                 .padding(.vertical, Espacio.xs)
+            }
+            Section {
+                LabeledContent {
+                    accionPrincipal
+                } label: {
+                    Text("Cuenta de Google")
+                    Text(cuenta.correo ?? subtitulo)
+                }
+                if !usadaPor.isEmpty {
+                    LabeledContent("Usada por") { Text(usadaPor.joined(separator: ", ")) }
+                }
                 if let error = cuenta.error {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(Paleta.errorTexto).textSelection(.enabled)
@@ -155,9 +170,6 @@ struct AjustesCuentaGoogle: View {
                         .estiloBoton(.principal)
                         .accessibilityHint("macOS pedirá permiso una vez para usar tus contraseñas guardadas")
                 }
-            } footer: {
-                Text("Nuvex busca los correos del remitente que indiques en cada conexión, recibidos después de empezar a conectar. Por defecto solo solicita lectura. Mover los correos usados a la papelera requiere tu autorización adicional.")
-                    .foregroundStyle(Paleta.textoSecundario)
             }
 
             if cuenta.comprobandoLlavero {
@@ -237,15 +249,13 @@ struct AjustesCuentaGoogle: View {
                     Text(error).foregroundStyle(Paleta.errorTexto)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-            } header: {
-                Text("Correos con códigos")
             } footer: {
-                Text("Se aplica a todas las conexiones que leen de Gmail, solo tras confirmar la VPN. Probar la lectura no mueve correos. Puedes recuperarlos desde la papelera de Gmail. Desactivar esta opción no revoca el permiso ya concedido en Google.")
+                Text("Solo se mueve tras confirmar la VPN. Puedes recuperarlo desde la papelera de Gmail.")
                     .foregroundStyle(Paleta.textoSecundario)
             }
         }
         .formularioNuvex()
-        .navigationTitle("Cuenta de Google")
+        .navigationTitle("Códigos por correo")
         .confirmationDialog("¿Permitir mover los correos usados a la papelera?", isPresented: $confirmarPapelera) {
             Button(cuenta.clienteID == nil ? "Activar" : "Activar y autorizar en Google…") {
                 guard guardarPapelera(true) else { return }
@@ -312,18 +322,6 @@ struct AjustesCuentaGoogle: View {
         }
     }
 
-    private var titulo: String {
-        if cuenta.comprobandoLlavero { return "Comprobando la cuenta…" }
-        switch cuenta.estado {
-        case .sinCliente: return "Sin configurar"
-        case .llaveroNoDisponible: return "Cuenta guardada sin comprobar"
-        case .desconectada: return "Sin iniciar sesión"
-        case .esperandoNavegador: return "Esperando a Google…"
-        case .conectada(let correo): return correo
-        case .caducada(let correo): return correo
-        }
-    }
-
     private var subtitulo: String {
         if cuenta.comprobandoLlavero { return "Leyendo la cuenta guardada en el Llavero." }
         switch cuenta.estado {
@@ -334,6 +332,33 @@ struct AjustesCuentaGoogle: View {
         case .conectada: return "Sesión guardada · el acceso a Gmail se comprueba al leer"
         case .caducada: return "La sesión caducó. Vuelve a iniciar sesión."
         }
+    }
+
+    private var usadaPor: [String] {
+        guard let modelo else { return [] }
+        return modelo.profiles.filter { preferencias.ajustes.correo[$0.id] != nil }.map(\.name)
+    }
+
+    /// Estado de la cuenta en una palabra, junto al título.
+    @ViewBuilder
+    private var pastillaEstado: some View {
+        let (texto, color): (String, Color) = {
+            if cuenta.comprobandoLlavero { return ("Comprobando…", Paleta.textoSecundario) }
+            switch cuenta.estado {
+            case .conectada: return ("Conectada", Paleta.exitoTexto)
+            case .caducada: return ("Sesión caducada", Paleta.avisoTexto)
+            case .llaveroNoDisponible: return ("Sin comprobar", Paleta.avisoTexto)
+            case .esperandoNavegador: return ("Esperando a Google…", Paleta.textoSecundario)
+            case .sinCliente, .desconectada: return ("Sin conectar", Paleta.textoSecundario)
+            }
+        }()
+        Text(texto)
+            .font(Tipo.nota.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, Espacio.m)
+            .padding(.vertical, Espacio.xxs)
+            .background(Capsule().fill(color.opacity(0.12)))
+            .accessibilityLabel("Estado: \(texto)")
     }
 
     @ViewBuilder
@@ -433,26 +458,15 @@ struct SeccionCodigoCorreo: View {
         Binding(get: { valor?[keyPath: ruta] ?? "" }, set: { nuevo in cambiar { $0[keyPath: ruta] = nuevo } })
     }
 
-    private var pie: String {
-        if preferencias.soloLectura != nil { return "La configuración guardada se conserva. Los cambios están bloqueados." }
-        if !perfilGuardado || (cuenta.correo == nil && config == nil) { return "La lectura automática de Gmail es opcional." }
-        if config == nil { return "Si el servidor pide un código, Nuvex te lo preguntará al conectar." }
-        return "Al conectar, Nuvex buscará en \(cuenta.correo ?? "Gmail") el correo del remitente y usará el código; si no llega a tiempo, te lo pedirá. Se guarda al momento."
-    }
-
     var body: some View {
         Section {
             Group {
-                if cuenta.correo == nil && config == nil {
-                    Text("Si el servidor pide un código, podrás escribirlo al conectar.")
-                    Button("Configurar lectura desde Gmail…") { OrigenGmail.shared.configurar(desde: perfilID) }
-                        .buttonStyle(.link)
-                } else {
-                    Picker("Cómo obtenerlo", selection: usarCorreo) {
-                        Text("Preguntarme").tag(false)
-                        Text("Leer de Gmail").tag(true)
-                    }
+                Picker("Si el servidor pide un código", selection: usarCorreo) {
+                    Text("Lo escribo yo").tag(false)
+                    Text("Leerlo de Gmail").tag(true)
                 }
+                .pickerStyle(.segmented)
+                .fixedSize()
                 if config != nil && cuenta.correo == nil {
                     LabeledContent {
                         Button("Iniciar sesión…") { OrigenGmail.shared.configurar(desde: perfilID) }
@@ -464,7 +478,12 @@ struct SeccionCodigoCorreo: View {
                 }
                 if let valor {
                     if esFortinet && !personalizar {
-                        LabeledContent("Formato") { Text("FortiToken por correo") }
+                        LabeledContent {
+                            Text(valor.remitente).textSelection(.enabled)
+                        } label: {
+                            Text("Remitente")
+                            Text("Nuvex busca el correo que llega después de pulsar Conectar.")
+                        }
                         Button("Personalizar remitente y formato…") { personalizar = true }
                             .buttonStyle(.link)
                     } else {
@@ -519,9 +538,6 @@ struct SeccionCodigoCorreo: View {
             }
         } header: {
             Text("Código de verificación")
-        } footer: {
-            Text(pie)
-                .foregroundStyle(Paleta.textoSecundario)
         }
         .onChange(of: perfilID) { _, _ in borrador = nil; personalizar = false; prueba = nil }
     }

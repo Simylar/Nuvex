@@ -97,7 +97,7 @@ en vez de transformarse silenciosamente en otro código.
 - Después de confirmar, `CuentaGoogle` vuelve a comprobar la opción y la sesión
   antes de `POST messages/{id}/trash`. Cambiar de cuenta o sesión invalida la
   referencia. No hay borrado definitivo, cola persistente ni reintentos de
-  traslado. Un fallo se muestra en Cuenta de Google sin cambiar el estado VPN.
+  traslado. Un fallo se muestra en Códigos por correo sin cambiar el estado VPN.
 - La preparación diferencia lector no configurado de cuenta ausente, Llavero
   inaccesible, sesión caducada, inicio OAuth pendiente y remitente vacío. La
   ventana muestra el problema desde la primera solicitud, ofrece la acción

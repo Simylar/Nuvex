@@ -30,6 +30,9 @@ struct FilaVPN: View {
     /// El panel ya muestra una nota con Reintentar o Preparar… para todas las
     /// filas: no se repite el mismo botón en cada una.
     var accionGlobalVisible = false
+    /// macOS debe autorizar antes el uso de las contraseñas: la fila espera
+    /// al aviso «Permitir…» del panel en lugar de ofrecer Conectar.
+    var esperandoPermiso = false
 
     @State private var hover = false
     /// Solo para muestras de depuración: dibuja la fila con los detalles abiertos.
@@ -137,7 +140,7 @@ struct FilaVPN: View {
             .buttonStyle(EstiloFila())
             .disabled(bloqueada)
             .accessibilityLabel("Conectar \(vpn.name)")
-            .accessibilityValue(efectivo.descripcion())
+            .accessibilityValue(descripcion(.now))
             .modifier(AtajoNumerico(numero: atajo))
         } else {
             contenidoEncabezado
@@ -164,16 +167,16 @@ struct FilaVPN: View {
                 .truncationMode(.middle)
                 .help(vpn.name)
             TimelineView(.periodic(from: .now, by: efectivo.enCurso ? 1 : 30)) { contexto in
-                Text(efectivo.descripcion(ahora: contexto.date))
+                Text(descripcion(contexto.date))
                     .font(Tipo.estadoFila)
                     .monospacedDigit()
-                    .foregroundStyle(colorDescripcion)
+                    .foregroundStyle(pidePermiso ? Paleta.avisoTexto : colorDescripcion)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             // El cronómetro no se anuncia segundo a segundo.
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(efectivo.descripcion())
+            .accessibilityLabel(descripcion(.now))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -196,8 +199,17 @@ struct FilaVPN: View {
     }
 
     private var conectaDesdeFila: Bool {
-        if case .desconectada = efectivo { return true }
+        if case .desconectada = efectivo { return !esperandoPermiso }
         return false
+    }
+
+    private var pidePermiso: Bool {
+        if case .desconectada = efectivo { return esperandoPermiso }
+        return false
+    }
+
+    private var descripcion: (Date) -> String {
+        { ahora in pidePermiso ? "Esperando tu permiso" : efectivo.descripcion(ahora: ahora) }
     }
 
     private var circulo: some View {
@@ -222,6 +234,8 @@ struct FilaVPN: View {
     @ViewBuilder
     private var accesorio: some View {
         switch efectivo.accion {
+        case .conectar where pidePermiso:
+            EmptyView()
         case .conectar:
             Text("Conectar")
                 .font(Tipo.apoyo)
@@ -422,6 +436,7 @@ private struct AtajoOpcional: ViewModifier {
 struct PanelVPN: View {
     @Environment(\.openSettings) private var openSettings
     @ObservedObject var modelo: VPNModel
+    @ObservedObject private var salud = SaludNuvex.shared
 
     private var resumen: String {
         if modelo.errorConsulta != nil || modelo.errorCargaConfiguracion != nil { return "Requiere atención" }
@@ -467,6 +482,8 @@ struct PanelVPN: View {
             .padding(.horizontal, Espacio.m)
             .padding(.top, Espacio.s)
             .padding(.bottom, Espacio.s)
+            // Al abrir el panel: ¿macOS debe autorizar antes las contraseñas?
+            .task { await salud.refrescarAlmacen() }
 
             // Primero lo que espera a la persona o bloquea las conexiones; los
             // avisos informativos quedan debajo de la lista.
@@ -543,7 +560,8 @@ struct PanelVPN: View {
                         alCancelar: { modelo.cancelarConexion(vpn.id) },
                         alComprobar: { modelo.refrescar() },
                         alPrepararAyudante: { modelo.instalarAyudante() },
-                        accionGlobalVisible: modelo.errorConsulta != nil)
+                        accionGlobalVisible: modelo.errorConsulta != nil,
+                        esperandoPermiso: salud.requierePermiso)
             }
         }
     }
@@ -603,7 +621,9 @@ struct PanelVPN: View {
                 .font(Tipo.nota).padding(.horizontal, Espacio.m)
             }
         }
-        if let chequeo = modelo.chequeo {
+        if salud.requierePermiso {
+            AvisoPermiso(salud: salud, modelo: modelo)
+        } else if let chequeo = modelo.chequeo {
             AvisosChequeo(chequeo: chequeo, modelo: modelo, parte: .llavero)
         }
         if let actualizaciones = modelo.actualizaciones {
@@ -717,6 +737,38 @@ private struct NotaConAccion: View {
         .font(Tipo.nota)
         .padding(.horizontal, Espacio.m)
         .padding(.vertical, Espacio.xs)
+    }
+}
+
+/// Tras actualizar Nuvex, macOS pide una sola vez el permiso de la clave que
+/// protege todas las contraseñas guardadas.
+private struct AvisoPermiso: View {
+    @ObservedObject var salud: SaludNuvex
+    @ObservedObject var modelo: VPNModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Espacio.s) {
+            Text("Nuvex se actualizó").font(Tipo.cuerpoEnfasis)
+            Text("macOS pedirá permiso una vez para usar tus contraseñas guardadas.")
+                .font(Tipo.apoyo).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let error = salud.errorPermiso {
+                Text(error).font(Tipo.nota).foregroundStyle(Paleta.errorTexto)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: Espacio.m) {
+                Button("Permitir…") { Task { await salud.permitir(modelo) } }
+                    .estiloBoton(.principal)
+                    .disabled(salud.ocupado)
+                if salud.permitiendo { ProgressView().controlSize(.small) }
+            }
+        }
+        .padding(Espacio.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle.nuvex(Radio.m).fill(Paleta.aviso.opacity(0.12)))
+        .padding(.horizontal, Espacio.s)
+        .padding(.bottom, Espacio.s)
+        .accessibilityElement(children: .contain)
     }
 }
 

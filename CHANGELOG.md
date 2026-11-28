@@ -6,8 +6,17 @@ Este archivo sigue el formato de [Keep a Changelog](https://keepachangelog.com/e
 
 Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pasa a `## [4.0.0] - AAAA-MM-DD`.
 
+### Novedades
+- **Nuevo icono Hexa**: tres nodos que se completan al conectar, con el núcleo en verde cuando hay una VPN activa y una insignia con el número cuando hay varias. El sobre indica que se espera un código y el signo de admiración, que algo necesita atención. Con «Reducir movimiento» las animaciones se sustituyen por un dibujo fijo.
+- **General con un solo estado**: arriba aparece «Todo listo» o lo primero que falta, con el botón que lo resuelve. Terminal y asistentes, el ayudante, las copias de seguridad y el diagnóstico pasan a «Avanzado».
+- **Permiso tras actualizar**: si macOS necesita tu permiso para usar las contraseñas, el panel y General lo explican con **Permitir…**. Mientras tanto, las conexiones indican «Esperando tu permiso» en lugar de fallar al conectar.
+
 ### Mejoras
 - Las contraseñas y la sesión de Google se guardan cifradas con una sola clave en el Llavero. Tras cada actualización, macOS pide permiso una vez para todas, en lugar de una vez por contraseña.
+- Cuenta de Google pasa a llamarse «Códigos por correo» y muestra qué conexiones la usan. En cada conexión, «Si el servidor pide un código» se elige entre «Lo escribo yo» y «Leerlo de Gmail».
+- La página de cada conexión reúne nombre, servidor, usuario y contraseña en un solo bloque, y explica el último fallo junto a su estado.
+- Si el archivo de contraseñas no se puede abrir, «Empezar de nuevo…» lo guarda aparte, sin borrarlo, y conserva las conexiones.
+- **Añadir conexión** queda al final de la lista de conexiones; importar perfiles se hace desde Copias de seguridad.
 
 ### Correcciones
 - Si el servidor rechaza un código que llegó más de un minuto después de pedirlo, Nuvex lo señala como causa probable: «El correo con el código llegó tarde», con cuánto tardó, y ofrece **Reintentar**.

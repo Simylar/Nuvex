@@ -328,7 +328,7 @@ Button("Eliminar conexión…", role: .destructive, action: eliminar)
 | `.secundario` | Alternativas y acciones de fila | — |
 | `.link` | Salir, ver más, abrir el registro | Nunca para cambiar datos |
 | `.destructivo` | Eliminar, olvidar | `role: .destructive`, confirmación previa y nunca la acción por omisión. Usa el botón con borde del sistema (el de sus vecinos en un formulario) con el texto en `errorTexto`; el sistema añade un fondo rojo muy tenue |
-| Icono (`.borderless`) | «+ −», «⋯», copiar | `.help` y `.accessibilityLabel` obligatorios |
+| Icono (`.borderless`) | Copiar | `.help` y `.accessibilityLabel` obligatorios |
 
 Tamaños: `.small` en el panel, normal en formularios, `.large` en diálogos.
 
@@ -432,7 +432,8 @@ Cuando está desconectada, toda la fila es un botón con `EstiloFila` y el texto
 
 ### Navegación
 
-- **Barra lateral:** `List` con `.listStyle(.sidebar)`: primero la sección «Conexiones» y debajo «Nuvex» (General, Actualización, Ayudante de red, Automatización y Cuenta de Google); iconos cuadrados de 22 pt y, al pie, «+ −» y «⋯» como botones sin borde.
+- **Barra lateral:** `List` con `.listStyle(.sidebar)`: primero la sección «Conexiones», que termina con la fila «Añadir conexión», y debajo «Nuvex» (Códigos por correo y General); iconos cuadrados de 22 pt. Las filas solo llevan indicador cuando requieren atención. Las páginas que se abren desde General (Actualización, Ayudante, Terminal y asistentes, Copias y Diagnóstico) mantienen General seleccionado y vuelven con ⌘[.
+- **General:** arriba un solo estado de salud («Todo listo» o lo primero que falta, con su botón), después los interruptores, Actualizaciones y un `DisclosureGroup` «Avanzado».
 - **Elementos de menú del panel:** `ElementoMenu`, con resaltado de acento en `Radio.s` y atajo alineado a la derecha.
 
 ### Diálogos, menús, popovers y tooltips
@@ -475,6 +476,7 @@ Cuando está desconectada, toda la fila es un botón con `EstiloFila` y el texto
 - **Tamaños:** junto a texto, heredan el estilo. Dentro de formas fijas: 10 pt (chevron), 12 pt (círculo), 50 % del lado (iconos cuadrados) y 44 pt (resultado).
 - **Renderizado:** monocromo; `.hierarchical` en los símbolos grandes de resultado.
 - **Bienvenida:** `server.rack`, `lock.shield` y `menubar.arrow.up.rectangle` en el acento, a `Tipo.titulo`.
+- **Barra de menús:** `IconoBarra` dibuja el icono Hexa de 18 pt como plantilla: tres nodos unidos por un hexágono. Conectando y desconectando animan un segmento; código añade un sobre, atención un signo de admiración y varias una insignia con el número («+» a partir de 10). Solo el núcleo de una conexión activa es verde (`#3FA227`). Con «Reducir movimiento» se usa un fotograma fijo.
 - **Logotipo:** `LogoNuvex` aparece solo en bienvenida, novedades, actualización, el estado vacío del panel y la portada de la guía. Nunca en barras ni cabeceras.
 
 ## 11. Animaciones y microinteracciones

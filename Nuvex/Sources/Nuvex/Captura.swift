@@ -7,6 +7,40 @@ import SwiftUI
 /// No ejecuta el motor ni lee el Llavero.
 @MainActor
 enum Captura {
+    /// Estado de salud y Avanzado: tras actualizar (falta el permiso de las
+    /// contraseñas) y con todo listo, en ambas apariencias y tamaños.
+    static func capturarSalud(modelo: VPNModel, borradores: BorradoresAjustes, en carpeta: String) {
+        let defaults = EntornoNuvex.defaults
+        defaults.set(true, forKey: "avanzadoAbierto")
+        // Uso ya confirmado: así se ve «Todo listo» como en el prototipo.
+        let confirmado = defaults.bool(forKey: SecurityPreferences.authorizedKey)
+        defaults.set(true, forKey: SecurityPreferences.authorizedKey)
+        defer { defaults.set(confirmado, forKey: SecurityPreferences.authorizedKey) }
+        for oscuro in [false, true] {
+            let sufijo = oscuro ? "oscuro" : "claro"
+            SaludNuvex.shared.simular(requierePermiso: false)
+            borradores.seleccion = .general
+            for (ancho, alto) in [(CGFloat(780), CGFloat(580)), (CGFloat(1180), CGFloat(820))] {
+                guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: ancho, height: alto),
+                        nombre: "ajustes-general-avanzado-\(Int(ancho))-\(sufijo)", en: carpeta, oscuro: oscuro)
+            }
+            borradores.seleccion = .diagnostico
+            guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 820, height: 900),
+                    nombre: "ajustes-diagnostico-\(sufijo)", en: carpeta, oscuro: oscuro)
+            SaludNuvex.shared.simular(requierePermiso: true)
+            guardar(PanelVPN(modelo: modelo).background(.background),
+                    nombre: "panel-tras-actualizar-\(sufijo)", en: carpeta, oscuro: oscuro)
+            borradores.seleccion = .general
+            guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 780, height: 580),
+                    nombre: "ajustes-general-tras-actualizar-\(sufijo)", en: carpeta, oscuro: oscuro)
+            borradores.seleccion = .conexion("oficina")
+            guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 820, height: 640),
+                    nombre: "ajustes-conexion-tras-actualizar-\(sufijo)", en: carpeta, oscuro: oscuro)
+        }
+        SaludNuvex.shared.simular(requierePermiso: false)
+        defaults.removeObject(forKey: "avanzadoAbierto")
+    }
+
     static func ejecutar(en carpeta: String) {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
@@ -162,6 +196,7 @@ enum Captura {
         borradores.seleccion = .ayudante
         guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 820, height: 640),
                 nombre: "ajustes-ayudante-claro", en: carpeta, oscuro: false)
+        capturarSalud(modelo: modelo, borradores: borradores, en: carpeta)
         let notas = """
         ### Mejoras
         - Instalación más clara y confiable.
@@ -375,16 +410,17 @@ enum Captura {
 
 /// Estados del icono sobre una barra de menús, a 1x y ampliados.
 private struct HojaIconos: View {
+    @Environment(\.colorScheme) private var apariencia
     private let estados: [(String, IconoBarra.Estado)] = [
-        ("Sin conexión", .desconectado), ("Conectando", .conectando(0)), ("", .conectando(2)),
-        ("", .conectando(4)), ("Conectada", .conectado), ("Atención", .atencion),
+        ("Sin conexión", .desconectado), ("Conectando", .conectando(0)), ("", .conectando(4)),
+        ("Código", .esperandoCodigo), ("Desconectando", .desconectando(3)), ("Conectada", .conectado),
+        ("Varias", .varias(2)), ("Atención", .atencion),
     ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 18) {
                 ForEach(Array(estados.enumerated()), id: \.offset) { _, par in icono(par.1) }
-                HStack(spacing: 3) { icono(.conectado); Text("2").monospacedDigit() }
             }
             .padding(.horizontal, 12).frame(height: 24)
             .background(.bar)
@@ -402,7 +438,7 @@ private struct HojaIconos: View {
     }
 
     private func icono(_ estado: IconoBarra.Estado) -> some View {
-        Image(nsImage: IconoBarra.imagen(estado))
+        Image(nsImage: IconoBarra.imagen(estado, oscuro: apariencia == .dark))
             .renderingMode(estado.tieneColor ? .original : .template)
             .foregroundStyle(.primary)
     }

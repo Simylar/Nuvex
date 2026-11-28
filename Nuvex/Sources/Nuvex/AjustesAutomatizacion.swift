@@ -631,7 +631,7 @@ struct AjustesAutomatizacion: View {
             }
         }
         .formularioNuvex()
-        .navigationTitle("Automatización")
+        .navigationTitle("Terminal y asistentes")
         .onAppear(perform: refrescar)
         .task { await comprobarPreparacion() }
     }

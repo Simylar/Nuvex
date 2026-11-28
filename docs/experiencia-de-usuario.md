@@ -3,6 +3,84 @@
 La [auditoría Calm Security](calm-security.md) documenta la exploración anterior
 del panel, la verificación y Ajustes.
 
+## Nuvex 4.0, fase 4: Ajustes con un solo estado e icono Hexa
+
+Se aplica la propuesta aprobada: Ajustes con un estado único de salud y un
+icono nuevo para la barra de menús.
+
+- **Salud**: `EstadoSalud.calcular` da prioridad al almacén ilegible, después
+  al permiso pendiente del Llavero y por último al primer pendiente de
+  `EstadoCapacidades`, sin contar los de acceso al Llavero por contraseña, que
+  sustituye el almacén cifrado. `SaludNuvex` comprueba el estado fuera del hilo
+  principal y sin interacción: consultarlo no abre diálogos de macOS.
+- **Permiso tras actualizar**: el panel muestra «Nuvex se actualizó» con
+  **Permitir…**, y General muestra el mismo problema como estado. Las filas y
+  la página de cada conexión dicen «Esperando tu permiso» y no ofrecen
+  Conectar hasta que se concede, de modo que no se encadena un diálogo por
+  conexión.
+- **Ajustes**: la barra lateral muestra Conexiones con «Añadir conexión» al
+  final, y debajo Nuvex con «Códigos por correo» y General. General reúne el
+  estado, tres interruptores, Actualizaciones y Avanzado, que agrupa Terminal y
+  asistentes, el ayudante, las copias y el diagnóstico. Las subpáginas
+  Copias y Diagnóstico mantienen General seleccionado y vuelven con ⌘[.
+- **Icono Hexa**: `IconoBarra` dibuja los estados sin conexión, conectando
+  (12 fotogramas), código, desconectando (6 fotogramas), conectada, varias
+  (insignia con el número, «+» a partir de 10) y atención. Solo el núcleo es
+  verde (#3FA227); el resto es plantilla y lo colorea macOS. Con «Reducir
+  movimiento» se usa un fotograma fijo.
+
+### Diferencias con el prototipo
+
+- Se conservan el campo Nombre, «Mostrar en la barra de menús»,
+  «Personalizar remitente y formato…» y «Probar».
+- Avanzado añade los botones Restaurar… y Detalles…, que abren las subpáginas.
+- El estilo de los avisos solo aparece en General cuando requiere una acción.
+  La frecuencia y la sección de permisos completa pasan a Diagnóstico.
+- Se retiran los botones −/⋯ de la barra lateral. Importar pasa a Copias.
+- «Códigos por correo» sigue pidiendo el archivo del cliente OAuth, porque el
+  cliente propio de Nuvex aún no existe.
+- La contraseña guardada se describe como «Guardada en el Llavero».
+- «Todo listo» dice «Tus contraseñas y el ayudante de red están listos.»: el
+  estado de salud no consulta el actualizador, así que no afirma que las
+  actualizaciones estén al día. La fila de Actualizaciones solo lo dice cuando
+  la última búsqueda lo confirmó.
+- La página de automatización se titula «Terminal y asistentes», como su fila
+  en Avanzado. La skill instalada, las reglas de los agentes y el CLI
+  conservan su texto para no forzar una nueva autorización al actualizar.
+
+### Revisión previa al commit
+
+Codex revisó la fase dos veces. Se corrigió lo siguiente:
+
+- «Comprobar acceso…» lee la contraseña indicada en lugar de desbloquear solo
+  la clave del almacén.
+- El almacén avisa cuando la clave queda disponible o se aparta, desde
+  cualquier pantalla, y la salud se vuelve a consultar. Así, Conectar no queda
+  bloqueado tras conceder el permiso en otra página.
+- Solo se publica la consulta del almacén más reciente.
+- Una comprobación interactiva en curso bloquea las pulsaciones repetidas.
+
+`comprobarAvisoDisponibilidad` cubre el aviso y se verificó por mutación.
+
+### Verificación
+
+- **Pruebas automáticas**: `test_configuracion` cubre la prioridad de
+  `EstadoSalud`. `test_icono` cubre el tamaño de 18 pt, la condición de
+  plantilla, que todos los estados y fotogramas sean distintos, el color del
+  núcleo en ambas apariencias y la caché. Además se ejecutó la suite completa.
+- **Inspección de renderizados** (`Nuvex/scripts/capturas.sh`, datos
+  ficticios): hoja de iconos clara y oscura, General con Avanzado a 780 y
+  1180 pt en ambas apariencias, Diagnóstico, panel, General y conexión tras
+  actualizar, y Códigos por correo.
+- **Límites de las muestras**: fuera de pantalla, el indicador de la barra
+  lateral sale blanco o hueco, Eliminar conserva el recuadro de fila y no se
+  representan la barra de herramientas ni el icono sobre la barra de menús
+  real.
+- **Validación manual pendiente** (fase 6): ver el icono a color sobre barras
+  claras, oscuras y translúcidas; el diálogo único del Llavero tras actualizar
+  desde 3.4 y 3.5; VoiceOver y teclado en General y en la página de cada
+  conexión.
+
 ## Mejora integral de estado, alta y automatización — noviembre de 2026
 
 Trabajo local en cuatro fases, cada una integrada, probada y revisada por un

@@ -4,9 +4,9 @@ Nuvex incluye el comando `nuvex`, pensado para que puedas pedirle a Claude Code 
 
 ## Activarlo
 
-En **Ajustes de Nuvex › Automatización**:
+En **Ajustes de Nuvex › General › Avanzado › Terminal y asistentes**:
 
-1. Revisa el permiso en **Terminal y asistentes**:
+1. Revisa el permiso:
    - **Conectar sin preguntar**: los asistentes conectan aunque no estés en la Mac.
    - **Pedir confirmación en la Mac**: aparece un diálogo que hay que aceptar.
    - **No permitir**: solo pueden consultar el estado.
@@ -38,7 +38,7 @@ El diagnóstico normal no conecta ninguna VPN ni lee el valor de las contraseña
 | 0 | Hecho |
 | 1 | Error de conexión |
 | 2 | Uso incorrecto o conexión no encontrada |
-| 3 | No permitido en Ajustes › Automatización |
+| 3 | No permitido en Ajustes › General › Avanzado › Terminal y asistentes |
 | 4 | Hace falta la persona en la Mac o el diagnóstico tiene pendientes |
 | 5 | Tiempo agotado |
 | 6 | Nuvex no responde |

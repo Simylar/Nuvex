@@ -164,13 +164,13 @@ struct SeccionPermisosNuvex: View {
                 }
                 ForEach(IntegracionAsistentes.destinos) { destino in
                     if let listo = agentes[destino.id] {
-                        LabeledContent(destino.nombre, value: listo ? "Integración configurada" : "Revisar en Automatización")
+                        LabeledContent(destino.nombre, value: listo ? "Integración configurada" : "Revisar en Terminal y asistentes")
                     }
                 }
                 TituloGrupoPermisos("Autorización conjunta")
                 VStack(alignment: .leading, spacing: Espacio.m) {
                     Text(estadoGlobal).font(Tipo.cuerpoEnfasis)
-                    Text("Autoriza el uso habitual de contraseñas y permite conectar y desconectar desde la Terminal y los asistentes sin confirmar cada operación. Configura el comando y los agentes detectados; conserva las conexiones excluidas en Automatización.")
+                    Text("Autoriza el uso habitual de contraseñas y permite conectar y desconectar desde la Terminal y los asistentes sin confirmar cada operación. Configura el comando y los agentes detectados; conserva las conexiones excluidas en Terminal y asistentes.")
                         .foregroundStyle(Paleta.textoSecundario)
                     HStack {
                         Button("Autorizar todas las capacidades de Nuvex…") { confirmarAutorizacion = true }

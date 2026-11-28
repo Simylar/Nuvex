@@ -48,13 +48,13 @@ El script compila, pasa las pruebas, guarda la versión anterior en un ZIP, reem
 
 Si ya tienes un archivo de Nuvex, **Importar…** permite recuperar sus conexiones sin volver a escribirlas. Gmail y los asistentes se pueden configurar más adelante.
 
-En el uso diario, abre Nuvex en la barra de menús y pulsa **Conectar**, **Desconectar** o **Cancelar**. **Código…** trae al frente una verificación pendiente. Los atajos **⌘1–⌘9** realizan la acción correspondiente a cada fila. **Añadir conexión…** (**⌘N**) vuelve a abrir el formulario. En **Ajustes de Nuvex…** (**⌘,**) puedes editar cada conexión y guardar con **⌘S**; **+** sigue disponible en la barra lateral. Las opciones de servidor personalizadas se muestran desplegadas para que puedas revisarlas.
+En el uso diario, abre Nuvex en la barra de menús y pulsa **Conectar**, **Desconectar** o **Cancelar**. **Código…** trae al frente una verificación pendiente. Los atajos **⌘1–⌘9** realizan la acción correspondiente a cada fila. **Añadir conexión…** (**⌘N**) vuelve a abrir el formulario. En **Ajustes de Nuvex…** (**⌘,**) puedes editar cada conexión y guardar con **⌘S**; **Añadir conexión** está al final de la lista de conexiones. Las opciones de servidor personalizadas se muestran desplegadas para que puedas revisarlas.
 
 En **General › Recuperación** puedes activar **Reconectar si se pierde la conexión**. Está desactivado por defecto. Tras una caída confirmada y cuando haya red, Nuvex programa un solo intento con los permisos existentes, que puedes cancelar. No instala el ayudante ni abre diálogos del Llavero en segundo plano. Si falta un permiso o falla el intento, ofrece reconexión manual. El servidor puede volver a pedir un código. La recuperación no se repite hasta que vuelvas a iniciar una conexión manualmente y no conecta perfiles al arrancar la app.
 
 El formulario inicial conserva los datos sin guardar al cerrar y reabrir la ventana durante la misma sesión. Cerrar la ventana no equivale a cancelar una operación; usa **Cancelar** para detener el intento. Reabrir Nuvex recupera primero una verificación o preparación pendiente; después muestra la conexión con error, en curso o activa, antes de recurrir a General. Los errores de guardado conservan la contraseña introducida para reintentar. Al terminar la app, los datos aún no guardados se pierden; las conexiones ya guardadas se recuperan normalmente. La ventana de Ajustes conserva sus borradores de perfil y descarta contraseñas introducidas al cerrarse.
 
-Los éxitos rutinarios de los asistentes no muestran avisos por defecto; puedes activarlos en Automatización. Si ya habías elegido recibirlos, se conserva esa preferencia.
+Los éxitos rutinarios de los asistentes no muestran avisos por defecto; puedes activarlos en General › Avanzado › Terminal y asistentes. Si ya habías elegido recibirlos, se conserva esa preferencia.
 
 La revisión de flujos, decisiones y verificaciones está en [Experiencia de usuario](docs/experiencia-de-usuario.md). La posibilidad de un cliente OAuth común se analiza por separado en [Cliente OAuth de Nuvex](docs/gmail-cliente-nuvex.md); no está implementada.
 
@@ -63,7 +63,7 @@ La confirmación local con Touch ID, cuando está disponible, se configura en **
 En **General › Permisos y capacidades**, **Autorizar todas las capacidades de
 Nuvex…** permite las operaciones rutinarias de Terminal y asistentes sin
 preguntar cada vez, completa la confirmación inicial y configura las
-integraciones detectadas. Conserva las conexiones excluidas en Automatización.
+integraciones detectadas. Conserva las conexiones excluidas en Terminal y asistentes.
 La decisión se guarda fuera de la app; las capacidades nuevas requieren otra
 decisión explícita. **Revocar…** bloquea la automatización, retira sus reglas
 gestionadas y restablece la confirmación inicial. No desconecta VPN activas ni

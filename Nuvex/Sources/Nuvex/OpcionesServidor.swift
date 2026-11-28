@@ -37,7 +37,7 @@ struct OpcionesServidor: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         } footer: {
-            Text("La configuración automática sirve para la mayoría de los servidores. Abre estas opciones si tu organización te dio un certificado o un grupo de acceso.")
+            Text("Certificado, grupo de acceso, rutas y DNS. Se abren solas si alguna ya está personalizada.")
                 .foregroundStyle(Paleta.textoSecundario)
         }
         .onAppear { expandida = personalizadas }

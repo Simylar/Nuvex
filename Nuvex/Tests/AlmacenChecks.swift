@@ -21,6 +21,7 @@ struct AlmacenChecks {
         comprobarDatosAsociados()
         comprobarConcurrencia()
         comprobarEnrutado()
+        comprobarAvisoDisponibilidad()
         print("Almacén: cifrado, migración desde 3.x, retirados, archivo ilegible y concurrencia comprobados")
     }
 
@@ -392,6 +393,49 @@ struct AlmacenChecks {
         precondition(estado == errSecInteractionNotAllowed && MemoriaLlavero.compartida.dialogos == dialogos,
                      "la actualización respeta el contexto de su consulta")
     }
+}
+
+extension AlmacenChecks {
+    /// Desbloquear la clave avisa a la interfaz aunque el permiso se conceda
+    /// desde otra pantalla; consultar sin éxito no avisa.
+    static func comprobarAvisoDisponibilidad() {
+        let almacen = almacenNuevo()
+        precondition(alta(almacen, "nuvex.aviso", "uno") == errSecSuccess)
+        almacen.olvidarClaveEnMemoria()
+        // El aviso del alta (clave creada) llega antes de empezar a contar.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        let avisos = AtomicoContador()
+        let observador = NotificationCenter.default.addObserver(
+            forName: AlmacenSecretos.cambioDisponibilidad, object: nil, queue: nil) { _ in avisos.sumar() }
+        defer { NotificationCenter.default.removeObserver(observador) }
+        func esperar() { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+
+        MemoriaLlavero.compartida.exigirPermiso(AlmacenSecretos.servicioClaveMaestra, true)
+        let bloqueado = DispatchSemaphore(value: 0)
+        var requiere = false
+        Thread { requiere = almacen.requierePermiso; bloqueado.signal() }.start()
+        bloqueado.wait()
+        esperar()
+        precondition(requiere && avisos.valor == 0, "una consulta sin permiso no avisa")
+        MemoriaLlavero.compartida.exigirPermiso(AlmacenSecretos.servicioClaveMaestra, false)
+
+        let hecho = DispatchSemaphore(value: 0)
+        var estado: OSStatus = 0
+        Thread { estado = almacen.desbloquear(); hecho.signal() }.start()
+        hecho.wait()
+        esperar()
+        precondition(estado == errSecSuccess && avisos.valor == 1, "desbloquear la clave avisa una vez")
+        precondition(!almacen.requierePermiso)
+        esperar()
+        precondition(avisos.valor == 1, "con la clave en memoria no se vuelve a avisar")
+    }
+}
+
+final class AtomicoContador: @unchecked Sendable {
+    private let cerrojo = NSLock()
+    private var cuenta = 0
+    func sumar() { cerrojo.lock(); cuenta += 1; cerrojo.unlock() }
+    var valor: Int { cerrojo.lock(); defer { cerrojo.unlock() }; return cuenta }
 }
 
 final class AtomicoBandera: @unchecked Sendable {

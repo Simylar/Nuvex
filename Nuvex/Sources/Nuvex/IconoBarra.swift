@@ -1,177 +1,184 @@
 import AppKit
 import SwiftUI
 
-/// Icono de la barra de menús. Todos los estados son imágenes de plantilla
-/// que macOS tiñe según la barra: un tramo que recorre el hexágono mientras
-/// conecta, el hexágono relleno con una marca recortada al estar conectada y
-/// una insignia con una exclamación recortada cuando algo requiere atención.
+/// Icono «Hexa» de la barra de menús (trazo de 2,1 pt). Los estados
+/// monocromos son plantillas que macOS tiñe según la barra; «Conectada» y
+/// «Varias conectadas» llevan el núcleo verde y se dibujan con el color de la
+/// barra (claro u oscuro), porque una plantilla no admite color.
 @MainActor
 enum IconoBarra {
     enum Estado: Hashable {
         case desconectado
-        /// Fotograma de la animación (0–5).
+        /// Fotograma de la animación (0–11).
         case conectando(Int)
+        case esperandoCodigo
+        /// Fotograma de la animación (0–5).
+        case desconectando(Int)
         case conectado
+        /// Varias conectadas: la cifra va en una insignia recortada (hasta 9).
+        case varias(Int)
         case atencion
 
-        /// Todos los estados son plantilla: macOS los tiñe según la barra.
-        var tieneColor: Bool { false }
+        /// Solo el núcleo verde necesita color; lo demás es plantilla.
+        var tieneColor: Bool {
+            switch self {
+            case .conectado, .varias: return true
+            default: return false
+            }
+        }
     }
 
-    static let fotogramas = 6
-    private static var cache: [Estado: NSImage] = [:]
+    static let fotogramasConectando = 12
+    static let fotogramasDesconectando = 6
+    static let intervaloConectando = Duration.milliseconds(75)
+    static let intervaloDesconectando = Duration.milliseconds(110)
+    /// Verde del núcleo, el mismo en ambas apariencias.
+    static let verdeNucleo = NSColor(srgbRed: 0x3F / 255, green: 0xA2 / 255, blue: 0x27 / 255, alpha: 1)
 
-    static func imagen(_ estado: Estado) -> NSImage {
-        if let imagen = cache[estado] { return imagen }
-        let imagen = dibujar(estado)
-        cache[estado] = imagen
+    private struct Clave: Hashable { let estado: Estado; let oscuro: Bool }
+    private static var cache: [Clave: NSImage] = [:]
+
+    /// `oscuro`: apariencia de la barra; solo cambia los estados con color.
+    static func imagen(_ estado: Estado, oscuro: Bool = false) -> NSImage {
+        let clave = Clave(estado: estado, oscuro: estado.tieneColor && oscuro)
+        if let imagen = cache[clave] { return imagen }
+        let imagen = dibujar(estado, oscuro: clave.oscuro)
+        cache[clave] = imagen
         return imagen
     }
 
-    /// Vértices del hexágono del logotipo (lienzo 0–100) en un icono de 18 pt,
-    /// alineados al medio punto para que el trazo caiga en píxeles enteros en
-    /// pantallas Retina.
-    private static let vertices: [NSPoint] = {
-        let escala: CGFloat = 0.16   // 80 unidades de alto → 12,8 pt; margen para los puntos
-        let desplazamiento = NSPoint(x: (18 - 68 * escala) / 2 - 16 * escala, y: (18 - 80 * escala) / 2 - 10 * escala)
-        let logo: [(CGFloat, CGFloat)] = [(50, 10), (84, 30), (84, 70), (50, 90), (16, 70), (16, 30)]
-        return logo.map { x, y in
-            NSPoint(x: ((desplazamiento.x + x * escala) * 2).rounded() / 2,
-                    y: ((desplazamiento.y + y * escala) * 2).rounded() / 2)
-        }
-    }()
+    // MARK: Geometría (lienzo de 18 pt, origen arriba a la izquierda)
 
-    private static func punto(_ centro: NSPoint, radio: CGFloat) -> NSBezierPath {
+    private static let trazo: CGFloat = 2.1
+    private static let trazoTramo: CGFloat = 2.35
+    private static let radioNodo: CGFloat = 2.35
+    private static let vertices: [NSPoint] = [(9, 2.5), (14.5, 5.5), (14.5, 12.5), (9, 15.5), (3.5, 12.5), (3.5, 5.5)].map(NSPoint.init)
+    private static let nodos: [NSPoint] = [(9, 2.5), (14.5, 12.5), (3.5, 12.5)].map(NSPoint.init)
+    private static let nucleo: [NSPoint] = [(9, 6.66), (10.98, 7.74), (10.98, 10.26), (9, 11.34), (7.02, 10.26), (7.02, 7.74)].map(NSPoint.init)
+
+    /// Tramo opaco que recorre el contorno mientras conecta: medio lado por fotograma.
+    private static let tramosConectando: [[NSPoint]] = [
+        [(9, 2.5), (14.5, 5.5), (14.5, 12.25)],
+        [(11.86, 4.06), (14.5, 5.5), (14.5, 12.5), (11.86, 13.94)],
+        [(14.5, 5.75), (14.5, 12.5), (9, 15.5)],
+        [(14.5, 9), (14.5, 12.5), (9, 15.5), (6.14, 13.94)],
+        [(14.5, 12.25), (14.5, 12.5), (9, 15.5), (3.5, 12.5), (3.5, 12.25)],
+        [(11.86, 13.94), (9, 15.5), (3.5, 12.5), (3.5, 9)],
+        [(9, 15.5), (3.5, 12.5), (3.5, 5.75)],
+        [(6.14, 13.94), (3.5, 12.5), (3.5, 5.5), (6.14, 4.06)],
+        [(3.5, 12.25), (3.5, 5.5), (9, 2.5)],
+        [(3.5, 9), (3.5, 5.5), (9, 2.5), (11.86, 4.06)],
+        [(3.5, 5.75), (3.5, 5.5), (9, 2.5), (14.5, 5.5), (14.5, 5.75)],
+        [(6.14, 4.06), (9, 2.5), (14.5, 5.5), (14.5, 9)],
+    ].map { $0.map(NSPoint.init) }
+
+    /// El contorno se borra lado a lado al desconectar (el primero, cerrado).
+    private static let tramosDesconectando: [[NSPoint]] = [
+        [(9, 2.5), (14.5, 5.5), (14.5, 12.5), (9, 15.5), (3.5, 12.5), (3.5, 5.5)],
+        [(9, 2.5), (14.5, 5.5), (14.5, 12.5), (9, 15.5), (3.5, 12.5), (3.5, 5.75)],
+        [(9, 2.5), (14.5, 5.5), (14.5, 12.5), (9, 15.5), (3.5, 12.5), (3.5, 12.25)],
+        [(9, 2.5), (14.5, 5.5), (14.5, 12.5), (9, 15.5)],
+        [(9, 2.5), (14.5, 5.5), (14.5, 12.25)],
+        [(9, 2.5), (14.5, 5.5), (14.5, 5.75)],
+    ].map { $0.map(NSPoint.init) }
+
+    private static func linea(_ puntos: [NSPoint], cerrada: Bool = false, ancho: CGFloat) -> NSBezierPath {
+        let camino = NSBezierPath()
+        camino.move(to: puntos[0])
+        puntos.dropFirst().forEach { camino.line(to: $0) }
+        if cerrada { camino.close() }
+        camino.lineWidth = ancho
+        camino.lineCapStyle = .round
+        camino.lineJoinStyle = .round
+        return camino
+    }
+
+    private static func circulo(_ centro: NSPoint, _ radio: CGFloat) -> NSBezierPath {
         NSBezierPath(ovalIn: NSRect(x: centro.x - radio, y: centro.y - radio, width: radio * 2, height: radio * 2))
     }
 
-    /// Contorno tenue, un tramo opaco que avanza por él y los tres puntos del
-    /// logotipo.
-    private static func dibujarConectando(fotograma: Int, hexagono: NSBezierPath) {
-        NSColor.black.withAlphaComponent(0.35).set()
-        hexagono.stroke()
-        let inicio = fotograma % fotogramas
-        let tramo = NSBezierPath()
-        tramo.move(to: vertices[inicio])
-        tramo.line(to: vertices[(inicio + 1) % 6])
-        tramo.line(to: vertices[(inicio + 2) % 6])
-        tramo.lineWidth = 1.7
-        tramo.lineCapStyle = .round
-        tramo.lineJoinStyle = .round
-        NSColor.black.set()
-        tramo.stroke()
-        for indice in [0, 2, 4] { punto(vertices[indice], radio: 1.5).fill() }
+    private static func dibujarNodos(_ color: NSColor) {
+        color.setFill()
+        nodos.forEach { circulo($0, radioNodo).fill() }
     }
 
-    private static func dibujar(_ estado: Estado) -> NSImage {
-        let imagen = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
-            let hexagono = NSBezierPath()
-            hexagono.move(to: vertices[0])
-            vertices.dropFirst().forEach { hexagono.line(to: $0) }
-            hexagono.close()
-            hexagono.lineJoinStyle = .round
-            hexagono.lineWidth = 1.5
+    /// Contorno, nodos y, si se pide, el núcleo.
+    private static func dibujarBase(_ color: NSColor, nucleoColor: NSColor? = nil) {
+        color.setStroke()
+        linea(vertices, cerrada: true, ancho: trazo).stroke()
+        dibujarNodos(color)
+        if let nucleoColor {
+            let camino = linea(nucleo, cerrada: true, ancho: trazo)
+            nucleoColor.setFill(); nucleoColor.setStroke()
+            camino.fill(); camino.stroke()
+        }
+    }
 
-            NSColor.black.set()
+    /// Recorta (borra) lo ya dibujado con la figura indicada.
+    private static func recortar(_ figura: () -> Void) {
+        NSGraphicsContext.current?.compositingOperation = .clear
+        figura()
+        NSGraphicsContext.current?.compositingOperation = .sourceOver
+    }
+
+    private static func dibujar(_ estado: Estado, oscuro: Bool) -> NSImage {
+        let imagen = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            let tinta: NSColor = estado.tieneColor ? (oscuro ? .white : .black) : .black
             switch estado {
-            case .conectado:
-                // Relleno con la marca recortada: conectada se reconoce de un vistazo.
-                NSColor.black.set()
-                hexagono.fill()
-                hexagono.stroke()
-                let centro = NSPoint(x: (vertices[1].x + vertices[4].x) / 2, y: (vertices[0].y + vertices[3].y) / 2)
-                let marca = NSBezierPath()
-                marca.move(to: NSPoint(x: centro.x - 2.6, y: centro.y + 0.1))
-                marca.line(to: NSPoint(x: centro.x - 0.7, y: centro.y + 2.0))
-                marca.line(to: NSPoint(x: centro.x + 2.7, y: centro.y - 1.8))
-                marca.lineWidth = 1.6
-                marca.lineCapStyle = .round
-                marca.lineJoinStyle = .round
-                NSGraphicsContext.current?.compositingOperation = .clear
-                marca.stroke()
-                NSGraphicsContext.current?.compositingOperation = .sourceOver
+            case .desconectado:
+                dibujarBase(tinta)
             case .conectando(let fotograma):
-                dibujarConectando(fotograma: fotograma, hexagono: hexagono)
-            case .desconectado, .atencion:
-                hexagono.stroke()
-                // Los tres puntos del logotipo.
-                for indice in [0, 2, 4] { punto(vertices[indice], radio: 1.5).fill() }
-            }
-            if estado == .atencion {
-                // Insignia de aviso: se recorta el fondo para que se lea sobre el contorno.
-                let insignia = NSRect(x: 10.5, y: 10.5, width: 7.5, height: 7.5)
-                NSGraphicsContext.current?.compositingOperation = .clear
-                NSBezierPath(ovalIn: insignia.insetBy(dx: -1, dy: -1)).fill()
-                NSGraphicsContext.current?.compositingOperation = .sourceOver
-                NSColor.black.set()
-                NSBezierPath(ovalIn: insignia).fill()
-                NSGraphicsContext.current?.compositingOperation = .clear
-                NSBezierPath(roundedRect: NSRect(x: 13.7, y: 11.9, width: 1.1, height: 2.9), xRadius: 0.55, yRadius: 0.55).fill()
-                NSBezierPath(ovalIn: NSRect(x: 13.65, y: 15.25, width: 1.2, height: 1.2)).fill()
-                NSGraphicsContext.current?.compositingOperation = .sourceOver
+                tinta.withAlphaComponent(0.3).setStroke()
+                linea(vertices, cerrada: true, ancho: trazo).stroke()
+                tinta.setStroke()
+                linea(tramosConectando[fotograma % fotogramasConectando], ancho: trazoTramo).stroke()
+                dibujarNodos(tinta)
+            case .desconectando(let fotograma):
+                let indice = fotograma % fotogramasDesconectando
+                tinta.setStroke()
+                linea(tramosDesconectando[indice], cerrada: indice == 0, ancho: trazo).stroke()
+                dibujarNodos(tinta)
+            case .esperandoCodigo:
+                // Sobre recortado en la esquina: espera el código.
+                dibujarBase(tinta)
+                recortar { NSBezierPath(roundedRect: NSRect(x: 9, y: 10.2, width: 10, height: 8.6), xRadius: 2.4, yRadius: 2.4).fill() }
+                tinta.setFill()
+                NSBezierPath(roundedRect: NSRect(x: 10, y: 11.2, width: 8, height: 5.8), xRadius: 1.4, yRadius: 1.4).fill()
+                recortar {
+                    let solapa = linea([NSPoint(x: 10.9, y: 12.3), NSPoint(x: 14, y: 14.6), NSPoint(x: 17.1, y: 12.3)], ancho: 1.15)
+                    solapa.stroke()
+                }
+            case .atencion:
+                dibujarBase(tinta)
+                tinta.setStroke()
+                linea([NSPoint(x: 9, y: 6.4), NSPoint(x: 9, y: 9.6)], ancho: trazo).stroke()
+                tinta.setFill()
+                circulo(NSPoint(x: 9, y: 12.2), 1.16).fill()
+            case .conectado:
+                dibujarBase(tinta, nucleoColor: verdeNucleo)
+            case .varias(let cantidad):
+                dibujarBase(tinta, nucleoColor: verdeNucleo)
+                let centro = NSPoint(x: 14.3, y: 14.3)
+                recortar { circulo(centro, 4.9).fill() }
+                tinta.setFill()
+                circulo(centro, 3.9).fill()
+                recortar { dibujarCifra(cantidad > 9 ? "+" : "\(cantidad)", centro: centro) }
             }
             return true
         }
         imagen.isTemplate = !estado.tieneColor
         return imagen
     }
-}
 
-struct EtiquetaBarra: View {
-    @ObservedObject var modelo: VPNModel
-    @Environment(\.openSettings) private var openSettings
-    @Environment(\.accessibilityReduceMotion) private var reducirMovimiento
-    @State private var fotograma = 0
-
-    private var estado: IconoBarra.Estado {
-        if modelo.requiereAtencion { return .atencion }
-        if modelo.hayConectando { return .conectando(reducirMovimiento ? 0 : fotograma) }
-        return modelo.conectadas > 0 ? .conectado : .desconectado
-    }
-
-    private var descripcion: String {
-        if modelo.errorConsulta != nil || modelo.errorCargaConfiguracion != nil { return "Nuvex, estado sin comprobar" }
-        // Lo mismo que resume la cabecera del panel, sin ocultar las activas.
-        let conteo = modelo.conteoPanel
-        let resumen = Formato.resumenPanel(conectadas: conteo.conectadas, conectando: conteo.conectando,
-                                           desconectando: conteo.desconectando, hayVisibles: false, separador: ", ")
-        return resumen.isEmpty ? "Nuvex, sin VPN conectadas" : "Nuvex, " + resumen
-    }
-
-    var body: some View {
-        HStack(spacing: 3) {
-            Image(nsImage: IconoBarra.imagen(estado))
-                .renderingMode(estado.tieneColor ? .original : .template)
-            // Un conteo de una consulta fallida no está confirmado.
-            if modelo.conectadas > 1 && modelo.errorConsulta == nil {
-                Text("\(modelo.conectadas)").monospacedDigit()
-            }
-        }
-        .onAppear { AperturaAjustes.accion = openSettings }
-        // La animación solo corre mientras hay una conexión en curso.
-        .task(id: modelo.hayConectando && !reducirMovimiento) {
-            guard modelo.hayConectando && !reducirMovimiento else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(150))
-                fotograma = (fotograma + 1) % IconoBarra.fotogramas
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(descripcion + (modelo.requiereAtencion ? ", requiere atención" : ""))
-    }
-}
-
-/// Abre la ventana de Ajustes desde código AppKit (avisos, enlaces). SwiftUI
-/// solo ofrece openSettings dentro de las vistas; la etiqueta de la barra, que
-/// siempre está activa, la deja aquí al aparecer.
-@MainActor
-enum AperturaAjustes {
-    static var accion: OpenSettingsAction?
-
-    static func abrir(_ modelo: VPNModel, conexion id: String? = nil, pagina: PaginaAjustes? = nil) {
-        if let id { modelo.settingsTargetID = id }
-        if let pagina { modelo.paginaDestino = pagina }
-        NSApp.activate(ignoringOtherApps: true)
-        accion?()
+    /// Cifra de 6,4 pt en negrita, centrada en la insignia, con su línea base
+    /// en y = 16,45 como en el diseño.
+    private static func dibujarCifra(_ texto: String, centro: NSPoint) {
+        let fuente = NSFont.systemFont(ofSize: 6.4, weight: .bold)
+        let atributos: [NSAttributedString.Key: Any] = [.font: fuente, .foregroundColor: NSColor.black]
+        let cadena = NSAttributedString(string: texto, attributes: atributos)
+        let ancho = cadena.size().width
+        // En un contexto invertido, `draw(at:)` coloca el origen arriba del texto.
+        let origen = NSPoint(x: centro.x - ancho / 2, y: 16.45 - fuente.ascender)
+        cadena.draw(at: origen)
     }
 }

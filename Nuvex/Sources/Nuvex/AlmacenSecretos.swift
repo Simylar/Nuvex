@@ -111,6 +111,14 @@ final class AlmacenSecretos: @unchecked Sendable {
 
     init(ruta: URL? = nil) { rutaFija = ruta }
 
+    /// Se publica en el hilo principal cuando la clave queda disponible o se
+    /// aparta el almacén, venga de donde venga: la interfaz vuelve a consultar.
+    static let cambioDisponibilidad = Notification.Name("NuvexAlmacenDisponibilidad")
+
+    private func avisarCambio() {
+        DispatchQueue.main.async { NotificationCenter.default.post(name: Self.cambioDisponibilidad, object: nil) }
+    }
+
     var ruta: URL {
         rutaFija ?? URL(fileURLWithPath: EntornoNuvex.hogar + "/.config/nuvex/secretos.json")
     }
@@ -324,6 +332,7 @@ final class AlmacenSecretos: @unchecked Sendable {
                 .appendingPathComponent("secretos-ilegible-\(formato.string(from: ahora)).json")
             guard !FileManager.default.fileExists(atPath: destino.path), rename(ruta.path, destino.path) == 0 else { return nil }
             claveMaestra = nil
+            avisarCambio()
             return destino
         } ?? nil
     }
@@ -399,7 +408,7 @@ final class AlmacenSecretos: @unchecked Sendable {
         if case .failure(let fallo) = leida, fallo.estado == errSecItemNotFound {
             // Sigue abajo: quizá haya que crearla.
         } else {
-            if case .success(let clave) = leida { claveMaestra = clave }
+            if case .success(let clave) = leida { claveMaestra = clave; avisarCambio() }
             return leida
         }
         // Sin clave solo se crea una si no hay secretos cifrados que dependan
@@ -420,7 +429,7 @@ final class AlmacenSecretos: @unchecked Sendable {
             return crearClave()
         }
         guard let creada else { return .failure(FalloLlavero(estado: errSecIO)) }
-        if case .success(let clave) = creada { claveMaestra = clave }
+        if case .success(let clave) = creada { claveMaestra = clave; avisarCambio() }
         return creada
     }
 

@@ -103,3 +103,55 @@ struct EstadoCapacidades {
         return lista.enumerated().sorted { ($0.element.tarea, $0.offset) < ($1.element.tarea, $1.offset) }.map(\.element)
     }
 }
+
+/// Un solo estado de salud para Ajustes y la barra de menús: «Todo listo» o
+/// el problema más importante con la acción que lo resuelve. Nunca una lista
+/// de permisos: el detalle completo vive en General › Avanzado › Diagnóstico.
+struct EstadoSalud: Equatable {
+    enum Accion: Equatable {
+        /// Pide a macOS, una sola vez, el permiso de la clave de las contraseñas.
+        case permitirContrasenas
+        /// Aparta el almacén que no se puede abrir, tras confirmarlo.
+        case empezarDeNuevo
+        case pendiente(PendienteCapacidad.Destino)
+    }
+
+    struct Problema: Equatable {
+        let titulo: String
+        let detalle: String
+        let boton: String
+        let accion: Accion
+    }
+
+    let problema: Problema?
+
+    var listo: Bool { problema == nil }
+
+    static let tituloListo = "Todo listo"
+    static let detalleListo = "Tus contraseñas y el ayudante de red están listos."
+
+    /// Orden: lo que impide usar cualquier contraseña, después lo que impide
+    /// conectar y, por último, lo opcional (códigos y automatización).
+    static func calcular(almacenIlegible: Bool, requierePermiso: Bool,
+                         pendientes: [PendienteCapacidad]) -> EstadoSalud {
+        if almacenIlegible {
+            return EstadoSalud(problema: .init(
+                titulo: "No se pudieron abrir tus contraseñas",
+                detalle: "La clave que las protege no coincide o falta. Nuvex no las modifica; puedes empezar de nuevo y volver a escribirlas.",
+                boton: "Empezar de nuevo…", accion: .empezarDeNuevo))
+        }
+        if requierePermiso {
+            return EstadoSalud(problema: .init(
+                titulo: "Falta tu permiso para usar las contraseñas",
+                detalle: "Nuvex se actualizó. macOS lo pide una sola vez para todas.",
+                boton: "Permitir…", accion: .permitirContrasenas))
+        }
+        // Con el permiso ya resuelto, un acceso pendiente por contraseña es el
+        // mismo problema dicho de otro modo: no se repite.
+        guard let primero = pendientes.first(where: { !$0.id.hasPrefix("llavero.") }) ?? pendientes.first else {
+            return EstadoSalud(problema: nil)
+        }
+        return EstadoSalud(problema: .init(titulo: primero.funcion, detalle: primero.detalle,
+                                           boton: primero.accion, accion: .pendiente(primero.destino)))
+    }
+}

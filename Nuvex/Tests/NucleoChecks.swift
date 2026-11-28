@@ -140,7 +140,7 @@ struct NucleoChecks {
 
         // Migraciones: la primera instalación no es una actualización; una
         // versión nueva copia la configuración; repetir no hace nada.
-        let defaults = UserDefaults(suiteName: "NuvexNucleo.\(UUID().uuidString)")!
+        let defaults = EntornoNuvex.preferenciasDePrueba("NuvexNucleo.\(UUID().uuidString)")
         let perfiles = base.appendingPathComponent("profiles.json")
         let perfilesJSON = #"{"version":2,"profiles":[{"id":"vpn-a","name":"Oficina","server":"vpn.empresa.com:443","username":"ana","trust":"system","realm":"","manageRoutes":true,"manageDNS":true,"enabled":true}]}"#
         var perfilEtiqueta = VPNProfile.nuevo()
@@ -264,7 +264,7 @@ struct NucleoChecks {
         precondition(!PresentacionErrorActualizacion.mensaje(desconocido).contains("ruta privada"),
                      "la interfaz no debe exponer detalles internos del error")
 
-        let defaultsActualizacion = UserDefaults(suiteName: "NuvexActualizacion.\(UUID().uuidString)")!
+        let defaultsActualizacion = EntornoNuvex.preferenciasDePrueba("NuvexActualizacion.\(UUID().uuidString)")
         precondition(RegistroInstalacionActualizacion.comenzar(
             version: "3.2.0", compilacion: "131", actual: actual,
             defaults: defaultsActualizacion, ahora: Date(timeIntervalSince1970: 1)))
@@ -313,12 +313,12 @@ struct NucleoChecks {
                      "las notas HTML no deben conservar recursos ni contenido ejecutable")
 
         // Instalación nueva, sin conexiones: no es una actualización.
-        let limpia = UserDefaults(suiteName: "NuvexNucleo.\(UUID().uuidString)")!
+        let limpia = EntornoNuvex.preferenciasDePrueba("NuvexNucleo.\(UUID().uuidString)")
         let instalacion = Migraciones.ejecutar(defaults: limpia, version: v31, base: base, perfiles: perfiles)
         precondition(!instalacion.versionNueva && instalacion.anterior == nil)
         // Con conexiones y sin registro, se viene de Nuvex 3.0.
         try Data(perfilesJSON.utf8).write(to: perfiles)
-        let legada = UserDefaults(suiteName: "NuvexNucleo.\(UUID().uuidString)")!
+        let legada = EntornoNuvex.preferenciasDePrueba("NuvexNucleo.\(UUID().uuidString)")
         let desde30 = Migraciones.ejecutar(defaults: legada, version: v31, base: base, perfiles: perfiles)
         precondition(desde30.versionNueva && desde30.anterior == "3.0" && desde30.copia != nil)
         precondition(Migraciones.perfiles(en: desde30.copia!)?.count == 1)

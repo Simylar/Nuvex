@@ -25,8 +25,8 @@ struct SeccionPermisosNuvex: View {
     @ObservedObject private var preferencias = Preferencias.shared
     @ObservedObject private var cuenta = CuentaGoogle.shared
     @ObservedObject private var autorizacion = AutorizacionCapacidades.shared
-    @AppStorage(SecurityPreferences.authorizedKey) private var usoAutorizado = false
-    @AppStorage(SecurityPreferences.confirmationKey) private var confirmar = true
+    @AppStorage(SecurityPreferences.authorizedKey, store: EntornoNuvex.defaults) private var usoAutorizado = false
+    @AppStorage(SecurityPreferences.confirmationKey, store: EntornoNuvex.defaults) private var confirmar = true
     @State private var confirmarAutorizacion = false
     @State private var confirmarRevocacion = false
     @State private var comprobandoContrasenas = false

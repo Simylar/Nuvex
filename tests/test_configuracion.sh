@@ -10,6 +10,7 @@ mkdir -p "$CLANG_MODULE_CACHE_PATH"
 temporal="$(mktemp -d)"
 trap 'rm -rf "$temporal"' EXIT
 swiftc -sdk "$SDKROOT" -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+  -D NUVEX_PRUEBAS "$ROOT/Nuvex/Sources/Nuvex/EntornoNuvex.swift" \
   "$ROOT/Nuvex/Sources/Nuvex/Modelos.swift" \
   "$ROOT/Nuvex/Sources/Nuvex/BorradorBienvenida.swift" \
   "$ROOT/Nuvex/Sources/Nuvex/Preferencias.swift" \

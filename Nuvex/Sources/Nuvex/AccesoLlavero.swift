@@ -37,6 +37,6 @@ enum AccesoLlavero: Equatable, Sendable {
             kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var dato: CFTypeRef?
-        return AccesoLlavero(codigo: SecItemCopyMatching(consulta as CFDictionary, &dato))
+        return AccesoLlavero(codigo: LlaveroSistema.copiar(consulta, &dato))
     }
 }

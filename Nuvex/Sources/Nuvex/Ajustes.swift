@@ -334,9 +334,9 @@ struct ConfigurationView: View {
 private struct AjustesGenerales: View {
     @ObservedObject var modelo: VPNModel
     @ObservedObject var borradores: BorradoresAjustes
-    @AppStorage("avisarDesconexion") private var avisarDesconexion = true
-    @AppStorage("intervaloRevision") private var intervaloRevision = 5
-    @AppStorage("reconectarAutomaticamente") private var reconectarAutomaticamente = false
+    @AppStorage("avisarDesconexion", store: EntornoNuvex.defaults) private var avisarDesconexion = true
+    @AppStorage("intervaloRevision", store: EntornoNuvex.defaults) private var intervaloRevision = 5
+    @AppStorage("reconectarAutomaticamente", store: EntornoNuvex.defaults) private var reconectarAutomaticamente = false
     @State private var inicioActivo = false
     @State private var inicioPendiente = false
     @State private var errorInicio: String?

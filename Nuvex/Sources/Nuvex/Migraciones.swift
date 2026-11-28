@@ -67,7 +67,7 @@ enum Migraciones {
 
     /// Se llama al arrancar, antes de leer la configuración.
     @discardableResult
-    static func ejecutar(defaults: UserDefaults = .standard,
+    static func ejecutar(defaults: UserDefaults = EntornoNuvex.defaults,
                          version: InfoVersion = .actual,
                          base: URL = Preferencias.directorio,
                          perfiles: URL = URL(fileURLWithPath: Paths.perfiles),

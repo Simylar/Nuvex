@@ -345,6 +345,47 @@ detecta una ruta de socket perdida y la recrea, sin abrir dos escuchas.
 
 ## Pruebas y límites
 
+### Entorno aislado
+
+`EntornoNuvex` decide una sola vez, al arrancar, si Nuvex usa la Mac real o un
+entorno aislado. Es el único punto que lee el hogar registrado por macOS, que
+habla con el Llavero y que elige las preferencias.
+
+| Proceso | Entorno |
+| --- | --- |
+| App publicada (`build.sh`, identificador `local.gertcode.nuvex`) | Mac real: rutas, Llavero, preferencias y socket de siempre |
+| Pruebas (`tests/*.sh`, compiladas con `-D NUVEX_PRUEBAS`) | Aislado siempre |
+| Depuración (`swift build`), capturas y `--verificar-interfaz` | Aislado; fuera de las muestras, `NUVEX_ENTORNO=real` usa la Mac real |
+| Ejecutable publicado con otro identificador | No arranca |
+
+El entorno aislado vive en `/private/tmp/nvx-XXXXXX` (permisos 0700, ruta corta
+para que quepa el socket de control). Allí están el hogar, el registro,
+`ajustes.json`, los perfiles, el socket y un archivo de preferencias propio. El
+Llavero es un almacén en memoria con los mismos códigos de estado. Al terminar,
+la carpeta se borra; `NUVEX_CONSERVAR_ENTORNO=1` la conserva para revisarla.
+
+Desde el entorno aislado, ejecutar el ayudante, `openfortivpn`, `sudo`,
+`osascript` o `security` (también a través de un intérprete), pedir Touch ID o
+cambiar el inicio de sesión detiene el proceso con `fatalError`. Los avisos de
+macOS no se publican. `tests/test_entorno.sh` comprueba ese comportamiento y
+revisa el código para que ningún archivo vuelva a usar el Llavero, el hogar, las
+preferencias o un proceso sin pasar por `EntornoNuvex`.
+
+En el entorno aislado no se crea el actualizador de Sparkle, que usa las
+preferencias y cachés de la Mac real. El comando `nuvex` de depuración tampoco
+habla con la app instalada: necesita `NUVEX_SOCKET` con el socket de una Nuvex
+aislada (por ejemplo, conservada con `NUVEX_CONSERVAR_ENTORNO=1`) o
+`NUVEX_ENTORNO=real` para usar la Nuvex instalada.
+
+Queda fuera de este control `tests/test_actualizacion_e2e.sh`. El instalador de
+Sparkle se lanza mediante `launchd` y no hereda un hogar temporal, así que crea
+su caché y su dominio de preferencias con el identificador de prueba
+`mx.edu.iebo.nuvex.prueba.actualizacion-e2e` en el hogar real. Además,
+`generate_appcast` guarda en `~/Library/Caches/Sparkle_generate_appcast` una
+entrada por cada paquete de prueba, nombrada con su SHA-256. La prueba solo
+borra esas rutas propias al empezar y al terminar, y la carpeta de
+`generate_appcast` únicamente si la creó ella y quedó vacía.
+
 Las pruebas automatizadas cubren extracción y fallback a HTML, árboles MIME
 inline y con `attachmentId`, tamaño acumulado máximo, clasificación de errores,
 backoff y `Retry-After`, protocolo compatible, socket privado, detección de una

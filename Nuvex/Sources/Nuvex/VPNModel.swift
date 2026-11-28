@@ -100,9 +100,9 @@ final class VPNModel: ObservableObject {
 
     /// Modelo vacío sin consultar el motor; permite muestras y pruebas aisladas.
     init(sinArrancar: Void, permiteRecuperacion: @escaping @MainActor () -> Bool = {
-        UserDefaults.standard.bool(forKey: "reconectarAutomaticamente") && !SecurityPreferences.needsInitialConfirmation()
+        EntornoNuvex.defaults.bool(forKey: "reconectarAutomaticamente") && !SecurityPreferences.needsInitialConfirmation()
     }, notificarDesconexion: @escaping @MainActor (VPNStatus, Date) -> Void = { vpn, fecha in
-        if UserDefaults.standard.object(forKey: "avisarDesconexion") as? Bool ?? true {
+        if EntornoNuvex.defaults.object(forKey: "avisarDesconexion") as? Bool ?? true {
             VPNNotifications.shared.disconnected(id: vpn.id, name: vpn.name, fecha: fecha)
         }
     }) {
@@ -188,7 +188,7 @@ final class VPNModel: ObservableObject {
     func arrancar() {
         guard timer == nil else { refrescar(); return }
         refrescar()
-        let configured = UserDefaults.standard.object(forKey: "intervaloRevision") as? Int ?? 5
+        let configured = EntornoNuvex.defaults.object(forKey: "intervaloRevision") as? Int ?? 5
         timer = Timer.scheduledTimer(withTimeInterval: TimeInterval(max(2, min(60, configured))), repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refrescar() }
         }
@@ -678,7 +678,7 @@ final class VPNModel: ObservableObject {
             self.inicioConexion.removeValue(forKey: vpn.id)
             self.estados[vpn.id] = .error(e.falloParaFila)
             let avisarAutomaticamente = automaticamente &&
-                (UserDefaults.standard.object(forKey: "avisarDesconexion") as? Bool ?? true)
+                (EntornoNuvex.defaults.object(forKey: "avisarDesconexion") as? Bool ?? true)
             if self.reconexionesDesdeAviso.remove(vpn.id) != nil || avisarAutomaticamente {
                 VPNNotifications.shared.reconexionFallida(id: vpn.id, name: vpn.name, fallo: e.falloParaFila)
             }

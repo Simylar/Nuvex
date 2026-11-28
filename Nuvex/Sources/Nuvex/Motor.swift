@@ -50,10 +50,11 @@ extension VPNModel {
             return .failure(ErrorVPN(mensaje: "Conexión cancelada.", fallo: .canceladaPorPersona))
         }
         return await withCheckedContinuation { cont in
+            EntornoNuvex.autorizarProceso(Paths.nuvexctl)
             let p = Process()
             p.executableURL = URL(fileURLWithPath: Paths.nuvexctl)
             p.arguments = ["connect", id, "--password-stdin"]
-            p.environment = Paths.environment
+            p.environment = EntornoNuvex.entornoProceso(Paths.environment)
 
             // La salida normal va a la misma tubería que los errores: así se
             // lee entera y no puede llenarse sin que nadie la vacíe.
@@ -361,9 +362,11 @@ enum DetallesTunel {
     }
 
     private static func ejecutar(_ ruta: String, _ args: [String]) -> String {
+        EntornoNuvex.autorizarProceso(ruta, argumentos: args)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: ruta)
         p.arguments = args
+        if let entorno = EntornoNuvex.entornoProceso(nil) { p.environment = entorno }
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice

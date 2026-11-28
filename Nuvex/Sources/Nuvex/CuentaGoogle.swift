@@ -552,7 +552,7 @@ final class CuentaGoogle: ObservableObject {
                                        kSecUseAuthenticationContext as String: contexto,
                                        kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         var resultado: CFTypeRef?
-        let estado = SecItemCopyMatching(consulta as CFDictionary, &resultado)
+        let estado = LlaveroSistema.copiar(consulta, &resultado)
         return (resultado as? Data, estado)
     }
 
@@ -564,12 +564,12 @@ final class CuentaGoogle: ObservableObject {
     private static func escribirDatosLlavero(_ datos: Data) -> Bool {
         let consulta: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                        kSecAttrService as String: servicio, kSecAttrAccount as String: cuenta]
-        let actualizado = SecItemUpdate(consulta as CFDictionary, [kSecValueData as String: datos] as CFDictionary)
+        let actualizado = LlaveroSistema.actualizar(consulta, [kSecValueData as String: datos])
         if actualizado == errSecItemNotFound {
             var nuevo = consulta
             nuevo[kSecValueData as String] = datos
             nuevo[kSecAttrLabel as String] = "Nuvex: cuenta de Google para códigos"
-            return SecItemAdd(nuevo as CFDictionary, nil) == errSecSuccess
+            return LlaveroSistema.agregar(nuevo) == errSecSuccess
         }
         return actualizado == errSecSuccess
     }
@@ -577,7 +577,7 @@ final class CuentaGoogle: ObservableObject {
     private static func borrarLlavero() -> Bool {
         let consulta: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                        kSecAttrService as String: servicio, kSecAttrAccount as String: cuenta]
-        let resultado = SecItemDelete(consulta as CFDictionary)
+        let resultado = LlaveroSistema.borrar(consulta)
         return resultado == errSecSuccess || resultado == errSecItemNotFound
     }
 }

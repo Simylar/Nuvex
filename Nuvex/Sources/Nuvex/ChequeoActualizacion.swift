@@ -24,7 +24,7 @@ final class ChequeoActualizacion: ObservableObject {
     private var avisoAyudanteEnviado = false
     private let versionNueva: Bool
 
-    init(migracion: Migraciones.Resultado, defaults: UserDefaults = .standard) {
+    init(migracion: Migraciones.Resultado, defaults: UserDefaults = EntornoNuvex.defaults) {
         self.defaults = defaults
         versionNueva = migracion.versionNueva
         let huella = Self.huellaFirma()

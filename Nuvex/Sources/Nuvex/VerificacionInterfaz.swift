@@ -689,9 +689,7 @@ enum VerificacionInterfaz {
     }
 
     private static func comprobarReconciliacionLlavero() {
-        let dominio = "NuvexVerificacionLlavero.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: dominio)!
-        defer { defaults.removePersistentDomain(forName: dominio) }
+        let defaults = EntornoNuvex.preferenciasDePrueba("NuvexVerificacionLlavero.\(UUID().uuidString)")
         defaults.set(true, forKey: ChequeoActualizacion.claveLlaveroPendiente)
         let migracion = Migraciones.Resultado(versionNueva: false, anterior: nil, copia: nil)
         let chequeo = ChequeoActualizacion(migracion: migracion, defaults: defaults)

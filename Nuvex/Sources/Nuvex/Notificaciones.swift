@@ -30,7 +30,8 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
     }
 
     /// Sin paquete .app (compilaciones de depuración) el centro de avisos no existe.
-    private var disponible: Bool { Bundle.main.bundleIdentifier != nil }
+    /// En pruebas y depuración tampoco se usa: los avisos son de la Mac real.
+    private var disponible: Bool { Bundle.main.bundleIdentifier != nil && !EntornoNuvex.aislado }
 
     func start() {
         guard disponible else { return }

@@ -33,9 +33,7 @@ private final class RenovacionSimulada {
 struct SecurityPreferencesChecks {
     private static func withDefaults(_ body: (UserDefaults) -> Void) {
         let name = "NuvexTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = EntornoNuvex.preferenciasDePrueba(name)
         body(defaults)
     }
 
@@ -73,8 +71,7 @@ struct SecurityPreferencesChecks {
             precondition(SecurityPreferences.needsInitialConfirmation(defaults: defaults) == false)
         }
         let nombre = "NuvexTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: nombre)!
-        defer { defaults.removePersistentDomain(forName: nombre) }
+        let defaults = EntornoNuvex.preferenciasDePrueba(nombre)
         let confirmacion = ConfirmacionInicial(defaults: defaults)
         let autenticacion = AutenticacionSimulada()
         let primera = Task { try await confirmacion.confirmar { try await autenticacion.autenticar() } }
@@ -88,7 +85,7 @@ struct SecurityPreferencesChecks {
         precondition(llamadas == 1, "dos conexiones comparten una sola confirmación")
         precondition(!SecurityPreferences.needsInitialConfirmation(defaults: defaults))
 
-        let reabierta = ConfirmacionInicial(defaults: UserDefaults(suiteName: nombre)!)
+        let reabierta = ConfirmacionInicial(defaults: EntornoNuvex.preferenciasDePrueba(nombre))
         try await reabierta.confirmar { preconditionFailure("no debe autenticar al reabrir") }
 
         confirmacion.revocar()
@@ -176,11 +173,10 @@ struct SecurityPreferencesChecks {
         try await comprobarRenovacionCompartidaCaducada()
         try await comprobarCorreoUsado()
         try await comprobarCierrePermisosCorreo()
-        if ProcessInfo.processInfo.environment["NUVEX_VALIDAR_LLAVERO"] == "1" {
-            let resultado = AccesoLlavero.comprobar(servicio: "nuvex.prueba.\(UUID().uuidString)", cuenta: "inexistente")
-            precondition(resultado == .ausente, "la consulta real sin diálogos debe distinguir una entrada inexistente: \(resultado)")
-            print("Llavero de macOS: consulta real sin interacción sobre servicio inexistente verificada")
-        }
+        // El Llavero de las pruebas está en memoria: una entrada inexistente se
+        // distingue sin consultar el de la Mac.
+        let resultado = AccesoLlavero.comprobar(servicio: "nuvex.prueba.\(UUID().uuidString)", cuenta: "inexistente")
+        precondition(resultado == .ausente, "una entrada inexistente debe leerse como ausente: \(resultado)")
         print("SecurityPreferences: migración, concurrencia, reapertura, revocación, recuperación y clasificación verificadas")
     }
 

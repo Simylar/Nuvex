@@ -58,6 +58,13 @@ struct AutorizacionAgentesChecks {
         precondition(aplicados == ["habilidad.claude", "acceso.claude"], "el reintento incluye los requisitos pendientes")
     }
 
+    /// Los asistentes instalados se ejecutan con el hogar aislado de la
+    /// prueba: no leen ni escriben su configuración real.
+    private static func entornoAgente() -> [String: String] {
+        ["HOME": EntornoNuvex.hogar, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+         "TMPDIR": NSTemporaryDirectory(), "CODEX_HOME": EntornoNuvex.hogar + "/.codex"]
+    }
+
     static func main() throws {
         comprobarPreparacionPorComponente()
         let archivos = FileManager.default
@@ -97,6 +104,7 @@ struct AutorizacionAgentesChecks {
             let proceso = Process()
             let salida = Pipe()
             proceso.executableURL = URL(fileURLWithPath: codex)
+            proceso.environment = entornoAgente()
             proceso.arguments = ["execpolicy", "check", "--pretty", "--rules", reglaCodex.path,
                                   "--", comando, "estado", "--json"]
             proceso.standardOutput = salida
@@ -146,6 +154,7 @@ struct AutorizacionAgentesChecks {
             let proceso = Process()
             let salida = Pipe()
             proceso.executableURL = URL(fileURLWithPath: claudeBin)
+            proceso.environment = entornoAgente()
             proceso.arguments = ["--settings", ajustesClaude.path, "--version"]
             proceso.standardOutput = salida
             proceso.standardError = salida

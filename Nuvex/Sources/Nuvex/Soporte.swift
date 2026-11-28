@@ -64,14 +64,9 @@ enum Log {
 // carpeta de scripts, para poder ejecutar la app desde cualquier sitio.
 enum Paths {
     // Un lanzador puede heredar HOME/XDG_CONFIG_HOME de otra app. Los perfiles
-    // deben resolverse siempre desde el hogar real del usuario de macOS.
-    static let userHome: String = {
-        guard let record = getpwuid(getuid()),
-              let home = String(validatingCString: record.pointee.pw_dir) else {
-            return NSHomeDirectory()
-        }
-        return home
-    }()
+    // se resuelven desde el hogar que fija el entorno: el registrado por macOS
+    // en la app publicada o una carpeta temporal en pruebas y depuración.
+    static var userHome: String { EntornoNuvex.hogar }
     static let environment: [String: String] = {
         var values = ProcessInfo.processInfo.environment
         values["HOME"] = userHome
@@ -87,15 +82,17 @@ enum Paths {
 /// Abrir al iniciar sesión mediante el registro de ítems de inicio de macOS.
 @MainActor
 enum InicioDeSesion {
-    static var activo: Bool { SMAppService.mainApp.status == .enabled }
-    static var requiereAprobacion: Bool { SMAppService.mainApp.status == .requiresApproval }
+    static var activo: Bool { !EntornoNuvex.aislado && SMAppService.mainApp.status == .enabled }
+    static var requiereAprobacion: Bool { !EntornoNuvex.aislado && SMAppService.mainApp.status == .requiresApproval }
 
     static func cambiar(_ activar: Bool) throws {
+        EntornoNuvex.exigirMacReal("cambiar el inicio de sesión de macOS")
         if activar { try SMAppService.mainApp.register() }
         else { try SMAppService.mainApp.unregister() }
     }
 
     static func abrirAjustesDelSistema() {
+        EntornoNuvex.exigirMacReal("abrir los ítems de inicio de sesión de macOS")
         SMAppService.openSystemSettingsLoginItems()
     }
 }

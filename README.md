@@ -101,6 +101,8 @@ for prueba in tests/test_*.sh; do bash "$prueba"; done
 cd Nuvex && ./build.sh
 ```
 
+Las pruebas, las capturas y la verificación de interfaz no usan los datos de tu Mac: trabajan en una carpeta temporal con un Llavero en memoria, y un intento de usar el ayudante, Touch ID o el inicio de sesión las detiene. Una compilación de depuración también queda aislada; para probarla contra la Mac real, ejecútala con `NUVEX_ENTORNO=real`. Los detalles están en [arquitectura y operación](docs/arquitectura-y-operacion.md#entorno-aislado).
+
 La prueba `tests/test_actualizacion_e2e.sh` levanta un servidor local y actualiza únicamente una copia temporal firmada con una clave efímera. No modifica `/Applications`, el Llavero ni conexiones VPN reales.
 
 Nuvex se valida y se publica con el Xcode y el SDK de macOS fijados en `Nuvex/TOOLCHAIN`. `Nuvex/scripts/herramientas.sh` muestra los que están en uso, y la publicación se detiene si no coinciden. GitHub Actions pasa las mismas pruebas en cada pull request y en cada cambio de `main` (`.github/workflows/pruebas.yml`).

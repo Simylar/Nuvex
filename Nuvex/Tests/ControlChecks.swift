@@ -4,6 +4,16 @@ import Foundation
 /// Comprobaciones del protocolo y del socket de control con un servidor real.
 @main
 struct ControlChecks {
+    /// Los clientes de prueba no heredan el hogar real: reciben uno temporal.
+    static func entornoHijo() -> [String: String] {
+        let hogar = NSTemporaryDirectory() + "nvx-hogar-\(getpid())"
+        try? FileManager.default.createDirectory(atPath: hogar, withIntermediateDirectories: true)
+        var entorno = ProcessInfo.processInfo.environment
+        entorno["HOME"] = hogar
+        entorno["CFFIXED_USER_HOME"] = hogar
+        return entorno
+    }
+
     static func main() async throws {
         // Modo auxiliar: informa la disponibilidad que ve un proceso aislado.
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--sondear" {
@@ -169,6 +179,7 @@ struct ControlChecks {
         let salidaCliente = Pipe()
         procesoCliente.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
         procesoCliente.arguments = ["--cliente", ruta]
+        procesoCliente.environment = entornoHijo()
         procesoCliente.standardOutput = salidaCliente
         procesoCliente.standardError = salidaCliente
         try procesoCliente.run()
@@ -185,6 +196,7 @@ struct ControlChecks {
             aislado.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
             aislado.arguments = ["-p", "(version 1)(allow default)(deny network*)",
                                  CommandLine.arguments[0], "--sondear", ruta]
+            aislado.environment = entornoHijo()
             let salida = Pipe()
             aislado.standardOutput = salida
             try aislado.run()

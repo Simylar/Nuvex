@@ -152,6 +152,10 @@ func asegurarApp(ruta: String, json: Bool) {
     case .bloqueada: salirAislado(json: json)
     case .cerrada: break
     }
+    #if DEBUG
+    // El comando de depuración no abre la Nuvex instalada salvo que se pida.
+    guard entornoReal else { salir(.sinApp, "nuvex (depuración): la Nuvex aislada no está abierta en \(ruta)") }
+    #endif
     let aislado = procesoAislado()
     let app = rutaApp()
     guard FileManager.default.fileExists(atPath: app) else { salir(.sinApp, "nuvex: no se encontró Nuvex en \(app)") }
@@ -226,7 +230,18 @@ func mostrar(_ mensaje: Mensaje, json: Bool) {
 
 signal(SIGPIPE, SIG_IGN)
 let opciones = leerOpciones()
+#if DEBUG
+// Igual que la app de depuración, este comando no toca la Mac real salvo con
+// NUVEX_ENTORNO=real. Con NUVEX_SOCKET habla con una Nuvex aislada.
+let entornoReal = ProcessInfo.processInfo.environment["NUVEX_ENTORNO"] == "real"
+let socketAislado = ProcessInfo.processInfo.environment["NUVEX_SOCKET"].flatMap { $0.isEmpty ? nil : $0 }
+guard entornoReal || socketAislado != nil else {
+    salir(.uso, "nuvex (depuración): define NUVEX_SOCKET con el socket de una Nuvex aislada, o NUVEX_ENTORNO=real para usar la Nuvex instalada")
+}
+let ruta = entornoReal ? RutaControl.socket(home: RutaControl.homeUsuarioActual) : socketAislado!
+#else
 let ruta = RutaControl.socket(home: RutaControl.homeUsuarioActual)
+#endif
 
 var peticion = Peticion(comando: opciones.comando, vpn: opciones.vpn, todas: opciones.todas ? true : nil,
                         esperar: opciones.esperar, limite: opciones.limite,

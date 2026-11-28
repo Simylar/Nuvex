@@ -337,7 +337,7 @@ enum RegistroInstalacionActualizacion {
     @discardableResult
     static func comenzar(version: String, compilacion: String,
                          actual: InfoVersion = .actual,
-                         defaults: UserDefaults = .standard,
+                         defaults: UserDefaults = EntornoNuvex.defaults,
                          ahora: Date = Date()) -> Bool {
         guard let compilacionEsperada = Int(compilacion),
               compilacionEsperada > actual.compilacion else { return false }
@@ -351,7 +351,7 @@ enum RegistroInstalacionActualizacion {
     }
 
     static func resolver(actual: InfoVersion = .actual,
-                         defaults: UserDefaults = .standard) -> ResultadoInstalacionActualizacion? {
+                         defaults: UserDefaults = EntornoNuvex.defaults) -> ResultadoInstalacionActualizacion? {
         guard let datos = defaults.data(forKey: clave),
               let registro = try? JSONDecoder().decode(InstalacionActualizacionPendiente.self, from: datos) else {
             defaults.removeObject(forKey: clave)
@@ -367,11 +367,11 @@ enum RegistroInstalacionActualizacion {
 
     /// El fallo se conserva entre aperturas hasta que la pantalla de
     /// actualización haya tenido oportunidad de mostrárselo al usuario.
-    static func confirmarLectura(defaults: UserDefaults = .standard) {
+    static func confirmarLectura(defaults: UserDefaults = EntornoNuvex.defaults) {
         defaults.removeObject(forKey: clave)
     }
 
-    static func cancelar(defaults: UserDefaults = .standard) {
+    static func cancelar(defaults: UserDefaults = EntornoNuvex.defaults) {
         defaults.removeObject(forKey: clave)
     }
 }

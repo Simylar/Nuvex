@@ -41,6 +41,7 @@
 
 - Revisa el diff completo y evita archivos temporales o cambios ajenos.
 - Ejecuta las pruebas pertinentes; agrega regresiones cuando cambie el comportamiento. Comandos en `README.md`.
+- Las pruebas y las muestras de depuración se ejecutan en `EntornoNuvex` aislado: no toques el Llavero, el hogar, las preferencias ni procesos de la Mac real fuera de ese punto; `tests/test_entorno.sh` lo vigila.
 - `bash Nuvex/scripts/capturas.sh` genera muestras de depuración; sus servicios de cuenta y permisos usan datos ficticios. Las capturas no validan interacciones, VoiceOver, diálogos de macOS ni conexiones VPN reales.
 - `bash tests/test_interaccion.sh` comprueba eventos locales en una ventana de muestra, solo después de compilar correctamente. No es un recorrido humano ni valida VoiceOver.
 - Inspecciona las pantallas modificadas en ambas apariencias y tamaños mínimos. Distingue pruebas automáticas, inspección de renderizados y validación manual en `docs/experiencia-de-usuario.md`.

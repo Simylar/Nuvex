@@ -13,11 +13,11 @@ extension VPNModel {
         let data = Data(password.utf8)
         let attributes: [String: Any] = [kSecValueData as String: data,
                                          kSecAttrLabel as String: profile.etiquetaLlavero]
-        let update = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        let update = LlaveroSistema.actualizar(query, attributes)
         if update == errSecItemNotFound {
             var item = query
             item.merge(attributes) { _, nuevo in nuevo }
-            let added = SecItemAdd(item as CFDictionary, nil)
+            let added = LlaveroSistema.agregar(item)
             guard added == errSecSuccess else { throw ErrorVPN(mensaje: "El Llavero devolvió \(added)") }
         } else if update != errSecSuccess {
             throw ErrorVPN(mensaje: "El Llavero devolvió \(update)")
@@ -30,8 +30,7 @@ extension VPNModel {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: "nuvex.\(profile.id)",
                                     kSecAttrAccount as String: profile.username]
-        let status = SecItemUpdate(query as CFDictionary,
-                                   [kSecAttrLabel as String: profile.etiquetaLlavero] as CFDictionary)
+        let status = LlaveroSistema.actualizar(query, [kSecAttrLabel as String: profile.etiquetaLlavero])
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw ErrorVPN(mensaje: "No se pudo actualizar el nombre visible de la contraseña de \(profile.name).")
         }
@@ -41,7 +40,7 @@ extension VPNModel {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: "nuvex.\(profile.id)",
                                     kSecAttrAccount as String: profile.username]
-        let status = SecItemDelete(query as CFDictionary)
+        let status = LlaveroSistema.borrar(query)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw ErrorVPN(mensaje: "No se pudo retirar del Llavero la contraseña anterior de \(profile.name).")
         }
@@ -49,19 +48,8 @@ extension VPNModel {
 
     nonisolated static func passwordStatus(id: String, username: String) -> PasswordStatus {
         guard !username.isEmpty else { return .missing }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-        process.arguments = ["find-generic-password", "-s", "nuvex.\(id)", "-a", username]
-        process.environment = Paths.environment
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-        } catch {
-            return .error(-1)
-        }
-        switch process.terminationStatus {
+        switch LlaveroSistema.estadoSinLeer(servicio: "nuvex.\(id)", cuenta: username, entorno: Paths.environment) {
+        case -1: return .error(-1)
         case 0: return .saved
         case 44: return .missing
         case let code: return .error(code)
@@ -109,7 +97,7 @@ extension VPNModel {
                                     kSecUseAuthenticationContext as String: context,
                                     kSecMatchLimit as String: kSecMatchLimitOne]
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = LlaveroSistema.copiar(query, &result)
         if status == errSecSuccess, let data = result as? Data,
            let password = String(data: data, encoding: .utf8), !password.isEmpty {
             return password
@@ -138,6 +126,7 @@ extension VPNModel {
 
     nonisolated static func confirmarUsoInicial(razon: String, intentoConexion: String? = nil) async throws {
         try await ConfirmacionInicial.shared.confirmar {
+            EntornoNuvex.exigirMacReal("pedir Touch ID o la contraseña del equipo")
             let context = LAContext()
             if let intentoConexion { IntentosConexion.registrarContexto(intentoConexion, contexto: context) }
             defer {
@@ -165,6 +154,7 @@ extension VPNModel {
     /// confirmación de la persona (Touch ID o la contraseña del equipo) para
     /// todo el lote. Las que no estén guardadas no se incluyen.
     nonisolated static func leerParaExportar(_ perfiles: [VPNProfile], razon: String) async throws -> [String: String] {
+        EntornoNuvex.exigirMacReal("pedir Touch ID o la contraseña del equipo para exportar")
         let contexto = LAContext()
         do {
             try await contexto.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: razon)
@@ -180,7 +170,7 @@ extension VPNModel {
                                            kSecUseAuthenticationContext as String: contexto,
                                            kSecMatchLimit as String: kSecMatchLimitOne]
             var dato: CFTypeRef?
-            let estado = SecItemCopyMatching(consulta as CFDictionary, &dato)
+            let estado = LlaveroSistema.copiar(consulta, &dato)
             if estado == errSecSuccess,
                let datos = dato as? Data, let password = String(data: datos, encoding: .utf8), !password.isEmpty {
                 resultado[perfil.id] = password

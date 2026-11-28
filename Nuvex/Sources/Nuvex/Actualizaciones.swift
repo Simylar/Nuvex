@@ -112,7 +112,9 @@ final class Actualizaciones: NSObject, ObservableObject {
             estado = .error(verificacionInicial?.mensaje ?? "No se pudo verificar la última actualización.")
             requiereAtencion = true
         }
-        guard configuradas else { return }
+        // Sparkle usa las preferencias y cachés de la Mac real: en el entorno
+        // aislado no se crea; las muestras usan su servicio simulado.
+        guard configuradas, !EntornoNuvex.aislado else { return }
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
         self.updater = updater
         // SPUUpdater publica sus cambios en el hilo principal.
@@ -250,7 +252,7 @@ final class Actualizaciones: NSObject, ObservableObject {
     /// Deja la versión descargada para instalarla al cerrar Nuvex.
     func instalarAlCerrar() {
         guard let version = estado.version else { return }
-        UserDefaults.standard.set(true, forKey: Self.claveNovedadesAlIniciar)
+        EntornoNuvex.defaults.set(true, forKey: Self.claveNovedadesAlIniciar)
         registrarInstalacion(version: version.version, compilacion: version.compilacion)
         responderLista?(.dismiss)
         responderLista = nil
@@ -274,7 +276,7 @@ final class Actualizaciones: NSObject, ObservableObject {
 
     private func prepararReinicio() {
         // La versión nueva mostrará sus novedades al abrirse.
-        UserDefaults.standard.set(true, forKey: Self.claveNovedadesAlIniciar)
+        EntornoNuvex.defaults.set(true, forKey: Self.claveNovedadesAlIniciar)
     }
 
     private func registrarInstalacion(version: String, compilacion: String) {
@@ -302,10 +304,10 @@ final class Actualizaciones: NSObject, ObservableObject {
     }
 
     var recibirBeta: Bool {
-        get { esMuestra ? false : UserDefaults.standard.bool(forKey: Self.claveBeta) }
+        get { esMuestra ? false : EntornoNuvex.defaults.bool(forKey: Self.claveBeta) }
         set {
             guard !esMuestra else { return }
-            UserDefaults.standard.set(newValue, forKey: Self.claveBeta)
+            EntornoNuvex.defaults.set(newValue, forKey: Self.claveBeta)
             objectWillChange.send()
             updater?.resetUpdateCycleAfterShortDelay()
         }

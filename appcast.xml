@@ -3,6 +3,45 @@
     <channel>
         <title>Nuvex</title>
         <item>
+            <title>3.5.0</title>
+            <pubDate>Sat, 28 Nov 2026 08:52:21 +0000</pubDate>
+            <link>https://github.com/Simylar/Nuvex</link>
+            <sparkle:version>180</sparkle:version>
+            <sparkle:shortVersionString>3.5.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[### Novedades
+- **Aspecto de macOS**: botones, formularios, fondos y el panel del código usan los controles del sistema. El campo del código recibe el borde, el foco y la tipografía de macOS en los modos claro y oscuro.
+- **Ajustes empieza por tus conexiones**: General, Actualización, Ayudante, Automatización y Cuenta de Google se agrupan en la sección «Nuvex». Todas las conexiones comparten un mismo color, y el color queda para indicar su estado.
+- **Alta sin perder de vista los datos**: al pulsar **Conectar**, el formulario sigue visible mientras la barra inferior muestra cada paso: guardado, autorización de macOS, conexión con el servidor, código o error.
+
+### Mejoras
+- El panel de la barra de menús es más ligero y su cabecera resume todas las conexiones, por ejemplo «1 conectada · 1 conectando», sin ocultar la que ya está activa. VoiceOver anuncia el mismo resumen.
+- El icono de la barra de menús se adapta al color de la barra en todos los estados.
+- Cuenta de Google se abre desde cada conexión. Al autorizar, Nuvex vuelve a esa conexión con la lectura de correo activada. Si la conexión cambió o ya no existe, la autorización se conserva sin activar nada.
+- La cabecera de Automatización indica lo primero que falta y cómo resolverlo, y solo nombra los asistentes instalados.
+- Si el ayudante no responde, Nuvex lo explica y ofrece prepararlo desde Ajustes, el alta, la exportación y los avisos.
+
+### Correcciones
+- `nuvex conectar` solo informa de una conexión correcta cuando su estado se ha confirmado. Una caída o una comprobación que quedó anticuada por un cambio de red devuelven su resultado concreto.
+- Después de un error de certificado, de servidor o de grupo de acceso, guardar la corrección en Ajustes vuelve a ofrecer **Conectar**, sin tener que escribir otra vez la contraseña.
+- Si el servidor acepta la contraseña pero no completa el acceso después de pedir el código, por ejemplo porque el correo llegó tarde, Nuvex lo indica como «Verificación no completada» y ofrece **Reintentar** en lugar de pedir que cambies tus datos.
+- Después de un rechazo de autenticación, de túnel o de servidor, puedes **Reintentar sin cambios** desde los detalles de la conexión, su menú contextual o Ajustes.
+- Las cuentas de macOS con un punto en el nombre (por ejemplo, `nombre.apellido`) ya pueden usar el ayudante. Basta con prepararlo una vez desde Ajustes › Ayudante.
+- Preparar el ayudante en dos cuentas de la misma Mac, o mientras empieza una conexión, ya no reemplaza el motor en uso. Nuvex espera a que termine la otra preparación o pide cancelar ese intento.
+
+### Compatibilidad
+- Se conservan el identificador de la app, el protocolo del comando, los perfiles y las entradas del Llavero.
+- Al actualizar no se vuelve a pedir la autorización de administrador mientras el ayudante instalado siga funcionando.
+- Continúan los requisitos de Apple Silicon y macOS 14 o posterior. La app se compila con Xcode 27.2 y el SDK de macOS 27.2.
+
+]]></description>
+            <enclosure url="https://github.com/Simylar/Nuvex/releases/download/v3.5.0/Nuvex-3.5.0.zip" length="6505523" type="application/octet-stream" sparkle:edSignature="l2ut7jw6i3G5x2eg7XmD/5FgpLkpUhIqS18RQrJd+fBHv19XFReIhJUVOkLIwLfYmY9Uca/N0+gCgOUGrblqBw=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/Simylar/Nuvex/releases/download/v3.5.0/Nuvex180-165.delta" sparkle:deltaFrom="165" length="1224094" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977616" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="BMTVF39UX39crBL5kvHEnzcjvCrKU0lQR316H7cEaXQGFDJZvNb37lD8tYQ8VT5yqbChXbyqgv6b5ktVMZZuAA=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>3.4.0</title>
             <pubDate>Fri, 30 Oct 2026 14:51:24 +0000</pubDate>
             <link>https://github.com/Simylar/Nuvex</link>
@@ -93,23 +132,6 @@
             <enclosure url="https://github.com/Simylar/Nuvex/releases/download/v3.3.0/Nuvex-3.3.0.zip" length="6079867" type="application/octet-stream" sparkle:edSignature="O4DT4rm1zCyhwz6QSiVZaiOvzBa12ULP9JpRJ05buf2H8rSwBqhz+A5a9ggyB+pEdCIfOrNzvD8OUIPBR5FMBA=="/>
             <sparkle:deltas>
                 <enclosure url="https://github.com/Simylar/Nuvex/releases/download/v3.3.0/Nuvex159-137.delta" sparkle:deltaFrom="137" length="866818" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977616" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="GAxp+f0fGoXUWaHhVZioKuNWE3gs98Xc78ZpF0Ck0Ag5dYqFqOwQrwlPwrE5fses35YhOr397CwdJJGdt8nlBw=="/>
-            </sparkle:deltas>
-        </item>
-        <item>
-            <title>3.2.1</title>
-            <pubDate>Tue, 20 Oct 2026 08:31:19 +0000</pubDate>
-            <link>https://github.com/Simylar/Nuvex</link>
-            <sparkle:version>137</sparkle:version>
-            <sparkle:shortVersionString>3.2.1</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[### Correcciones
-- Codex y Claude Code ya no se quedan esperando cuando su sandbox impide abrir Nuvex: el comando `nuvex` lo detecta al momento y les indica repetir la orden fuera del sandbox, sin abrir la app de forma insegura. Pulsa **Actualizar** en las habilidades de **Ajustes › Automatización** para que los asistentes reciban estas instrucciones.
-
-]]></description>
-            <enclosure url="https://github.com/Simylar/Nuvex/releases/download/v3.2.1/Nuvex-3.2.1.zip" length="5891525" type="application/octet-stream" sparkle:edSignature="jRjprwIHgFGpeFusmYQFndSAAOc5I+/DaClNIH9koHII/iEpC5uPIg7obWePP7yFUv7LEVYz2OLrkOYzMIIBAA=="/>
-            <sparkle:deltas>
-                <enclosure url="https://github.com/Simylar/Nuvex/releases/download/v3.2.1/Nuvex137-135.delta" sparkle:deltaFrom="135" length="143594" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977616" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="wn5bMKQcE+TlIgLA52dTIa/H8JhTeFK+ammC5umqkqTW54dLjebULxQpiYCeFNSqg2KqZhuN6+wM/GDRIVJKCw=="/>
             </sparkle:deltas>
         </item>
     </channel>

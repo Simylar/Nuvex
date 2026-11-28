@@ -598,6 +598,37 @@ enum EstadoUI: Equatable {
     case conectando
     case conectada
     case error(Fallo)
+
+    /// Conexiones cuyo error de configuración queda sin efecto con un guardado
+    /// que cambió el dato del que depende. Sin borrarlo, Ajustes no ofrecería
+    /// Conectar después de la corrección; Conectar vuelve a comprobarlo todo.
+    static func erroresResueltos(_ estados: [String: EstadoUI], antes: [VPNProfile],
+                                 despues: [VPNProfile]) -> Set<String> {
+        let anteriores = Dictionary(antes.map { ($0.id, $0) }, uniquingKeysWith: { primero, _ in primero })
+        var resueltos = Set<String>()
+        for perfil in despues {
+            guard case .error(let fallo)? = estados[perfil.id], let previo = anteriores[perfil.id],
+                  fallo.seCorrige(de: previo, a: perfil) else { continue }
+            resueltos.insert(perfil.id)
+        }
+        return resueltos
+    }
+}
+
+extension Fallo {
+    /// El cambio de `antes` a `despues` afecta al dato que provocó este fallo
+    /// de configuración. Los fallos de contraseña o del Llavero no se corrigen
+    /// así y se conservan hasta repararlos.
+    func seCorrige(de antes: VPNProfile, a despues: VPNProfile) -> Bool {
+        guard case .ajustes = accion else { return false }
+        let servidor = antes.server != despues.server
+        switch codigo {
+        case .certificado: return servidor || antes.trust != despues.trust
+        case .servidorNoEncontrado: return servidor
+        case .tunelRechazado: return servidor || antes.realm != despues.realm || antes.username != despues.username
+        default: return false
+        }
+    }
 }
 
 /// Qué se guardó y qué quedó pendiente al guardar conexiones. Guardar tiene

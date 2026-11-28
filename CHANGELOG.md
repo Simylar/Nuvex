@@ -18,6 +18,7 @@ Este archivo sigue el formato de [Keep a Changelog](https://keepachangelog.com/e
 
 ### Correcciones
 - `nuvex conectar` solo informa de una conexión correcta cuando su estado se ha confirmado. Una caída o una comprobación que quedó anticuada por un cambio de red devuelven su resultado concreto.
+- Después de un error de certificado, de servidor o de grupo de acceso, guardar la corrección en Ajustes vuelve a ofrecer **Conectar**, sin tener que escribir otra vez la contraseña.
 - Las cuentas de macOS con un punto en el nombre (por ejemplo, `nombre.apellido`) ya pueden usar el ayudante. Basta con prepararlo una vez desde Ajustes › Ayudante.
 - Preparar el ayudante en dos cuentas de la misma Mac, o mientras empieza una conexión, ya no reemplaza el motor en uso. Nuvex espera a que termine la otra preparación o pide cancelar ese intento.
 

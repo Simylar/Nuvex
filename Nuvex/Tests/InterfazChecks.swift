@@ -261,7 +261,75 @@ struct InterfazChecks {
         comprobarIdentidadCredencial()
         comprobarAltaPorCampo()
         comprobarReaperturaYBusqueda()
+        comprobarErroresResueltosAlGuardar()
         print("Interfaz: comprobaciones superadas")
+    }
+
+    /// Tras un error de configuración, guardar la corrección devuelve Conectar
+    /// sin volver a escribir la contraseña. Los fallos del Llavero se conservan.
+    static func comprobarErroresResueltosAlGuardar() {
+        func perfil(_ id: String = "a", servidor: String = "vpn.empresa.com", usuario: String = "ana",
+                    trust: String = "system", realm: String = "", rutas: Bool = true, dns: Bool = true,
+                    nombre: String = "Oficina", visible: Bool = true) -> VPNProfile {
+            VPNProfile(id: id, name: nombre, server: servidor, username: usuario, trust: trust, realm: realm,
+                       manageRoutes: rutas, manageDNS: dns, enabled: visible)
+        }
+        typealias E = EstadoUI
+        let antes = perfil()
+        let huella = "sha256:" + String(repeating: "a", count: 64)
+        let cambios: [String: VPNProfile] = [
+            "servidor": perfil(servidor: "vpn2.empresa.com"), "usuario": perfil(usuario: "luis"),
+            "confianza": perfil(trust: huella), "grupo": perfil(realm: "oficina"),
+            "rutas": perfil(rutas: false), "dns": perfil(dns: false),
+            "nombre": perfil(nombre: "Otra"), "visibilidad": perfil(visible: false),
+        ]
+        func resuelve(_ fallo: Fallo, _ cambio: String) -> Bool {
+            E.erroresResueltos(["a": .error(fallo)], antes: [antes], despues: [cambios[cambio]!]) == ["a"]
+        }
+        // Cada fallo de configuración se resuelve solo con el dato del que depende.
+        let esperados: [(Fallo, Set<String>)] = [
+            (Fallo.interpretar("NUVEX_TLS_VERIFY_FAILED"), ["servidor", "confianza"]),
+            (Fallo.interpretar("getaddrinfo failed"), ["servidor"]),
+            (Fallo.interpretar("only tunnel mode is allowed"), ["servidor", "usuario", "grupo"]),
+        ]
+        for (fallo, resuelven) in esperados {
+            guard case .ajustes = fallo.accion else { preconditionFailure("\(fallo.titulo) se corrige en Ajustes") }
+            for cambio in cambios.keys {
+                precondition(resuelve(fallo, cambio) == resuelven.contains(cambio), "\(fallo.titulo) · \(cambio)")
+            }
+        }
+        // Contraseña, Llavero, autenticación, reintentos: ningún cambio de opciones los resuelve.
+        let conservados = [
+            Fallo(titulo: "Contraseña guardada no válida", detalle: "", accion: .ajustes("Cambiar…")),
+            Fallo(titulo: "No se pudo usar la contraseña", detalle: "", accion: .ajustes("Revisar…")),
+            Fallo(titulo: "Falta la contraseña", detalle: "", accion: .ajustes("Añadir…")),
+            Fallo.credencialDeOtroDestino,
+            Fallo.interpretar("Could not authenticate to gateway"),
+            Fallo(titulo: "Sin respuesta", detalle: "", accion: .reintentar("Reintentar"), codigo: .certificado),
+        ]
+        for fallo in conservados {
+            for cambio in cambios.keys {
+                precondition(!resuelve(fallo, cambio), "\(fallo.titulo) no se corrige con \(cambio)")
+            }
+        }
+        // Una conexión activa, nueva o eliminada no tiene un error que resolver.
+        let certificado = Fallo.interpretar("NUVEX_TLS_VERIFY_FAILED")
+        precondition(E.erroresResueltos(["a": .conectada], antes: [antes], despues: [cambios["confianza"]!]).isEmpty)
+        precondition(E.erroresResueltos(["a": .error(certificado)], antes: [], despues: [cambios["confianza"]!]).isEmpty)
+        precondition(E.erroresResueltos(["a": .error(certificado)], antes: [antes], despues: []).isEmpty)
+        // Aplicado al estado, Ajustes vuelve a ofrecer Conectar.
+        var estados: [String: EstadoUI] = ["a": .error(certificado), "b": .error(certificado)]
+        func accion(_ id: String) -> EstadoEfectivo.Accion {
+            EstadoEfectivo.calcular(.init(estado: estados[id] ?? .desconectada, configurada: true,
+                                          ayudanteListo: true, contrasena: .saved)).accion
+        }
+        precondition(accion("a") != .conectar && accion("b") != .conectar)
+        for id in E.erroresResueltos(estados, antes: [antes, perfil("b")],
+                                      despues: [cambios["confianza"]!, perfil("b", rutas: false)]) {
+            estados.removeValue(forKey: id)
+        }
+        precondition(accion("a") == .conectar, "corregir el certificado devuelve Conectar")
+        precondition(accion("b") != .conectar, "cambiar las rutas no corrige un certificado")
     }
 
     /// Consulta fallida, prioridad del estado efectivo, acción única y

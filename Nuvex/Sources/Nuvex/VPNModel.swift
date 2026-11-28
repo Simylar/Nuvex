@@ -1345,6 +1345,9 @@ final class VPNModel: ObservableObject {
                     self.vinculos = vinculosNuevos
                     self.vinculosPorRegistrar = porRegistrar
                     for id in savedPasswordIDs { self.estados.removeValue(forKey: id) }
+                    for id in EstadoUI.erroresResueltos(self.estados, antes: previousProfiles, despues: profiles) {
+                        self.estados.removeValue(forKey: id)
+                    }
                     self.refrescar()
                     if shouldInstall && prepararAhora {
                         self.instalarAyudante(desdeGuardado: true, errorPrevio: keychainError, alTerminar: { paso in

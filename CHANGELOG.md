@@ -6,6 +6,9 @@ Este archivo sigue el formato de [Keep a Changelog](https://keepachangelog.com/e
 
 Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pasa a `## [4.0.0] - AAAA-MM-DD`.
 
+### Mejoras
+- Las contraseñas y la sesión de Google se guardan cifradas con una sola clave en el Llavero. Tras cada actualización, macOS pide permiso una vez para todas, en lugar de una vez por contraseña.
+
 ### Correcciones
 - Si el servidor rechaza un código que llegó más de un minuto después de pedirlo, Nuvex lo señala como causa probable: «El correo con el código llegó tarde», con cuánto tardó, y ofrece **Reintentar**.
 - **Cancelar** solo informa de que se canceló cuando el estado del túnel lo confirma. Si el túnel sigue activo, Nuvex vuelve a detenerlo y, si no lo consigue, lo indica en lugar de darlo por cancelado.
@@ -14,6 +17,8 @@ Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pa
 
 ### Compatibilidad
 - El ayudante de red pasa a la versión 4. Al actualizar, macOS pide una vez la autorización de administrador para instalarlo.
+- Las contraseñas guardadas con cualquier 3.x se copian cifradas la primera vez que se usan; los originales del Llavero se conservan. La primera vez puede pedir un permiso por cada una.
+- `nuvexctl.sh connect` sin `--password-stdin` deja de leer el Llavero cuando existe el almacén cifrado; usa `nuvex conectar`.
 
 ## [3.5.0] - 2026-11-28
 

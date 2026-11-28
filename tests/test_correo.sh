@@ -10,7 +10,7 @@ mkdir -p "$CLANG_MODULE_CACHE_PATH"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 swiftc -sdk "$SDKROOT" -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
-  -D NUVEX_PRUEBAS "$ROOT/Nuvex/Sources/Nuvex/EntornoNuvex.swift" \
+  -D NUVEX_PRUEBAS "$ROOT/Nuvex/Sources/Nuvex/EntornoNuvex.swift" "$ROOT/Nuvex/Sources/Nuvex/AlmacenSecretos.swift" \
   "$ROOT/Nuvex/Sources/Nuvex/ExtractorCodigo.swift" "$ROOT/Nuvex/Sources/Nuvex/ProblemaGmail.swift" "$ROOT/Nuvex/Sources/Nuvex/GmailSupport.swift" "$ROOT/Nuvex/Sources/Nuvex/Preferencias.swift" "$ROOT/Nuvex/Sources/Nuvex/Soporte.swift" \
   "$ROOT/Nuvex/Sources/Nuvex/UsoCorreoGmail.swift" \
   "$ROOT/Nuvex/Sources/Nuvex/PapeleraGmail.swift" \

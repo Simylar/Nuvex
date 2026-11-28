@@ -149,6 +149,12 @@ struct AjustesCuentaGoogle: View {
                         .foregroundStyle(Paleta.errorTexto).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if cuenta.requierePermisoContrasenas {
+                    // Un único permiso de macOS para la clave de todas las contraseñas.
+                    Button("Permitir…") { Task { await cuenta.permitirContrasenas() } }
+                        .estiloBoton(.principal)
+                        .accessibilityHint("macOS pedirá permiso una vez para usar tus contraseñas guardadas")
+                }
             } footer: {
                 Text("Nuvex busca los correos del remitente que indiques en cada conexión, recibidos después de empezar a conectar. Por defecto solo solicita lectura. Mover los correos usados a la papelera requiere tu autorización adicional.")
                     .foregroundStyle(Paleta.textoSecundario)

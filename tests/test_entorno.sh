@@ -88,7 +88,7 @@ mkdir -p "$CLANG_MODULE_CACHE_PATH"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 swiftc -sdk "$SDKROOT" -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
-  -D NUVEX_PRUEBAS "$APP/EntornoNuvex.swift" \
+  -D NUVEX_PRUEBAS "$APP/EntornoNuvex.swift" "$APP/AlmacenSecretos.swift" \
   "$APP/Modelos.swift" "$APP/Soporte.swift" "$APP/Preferencias.swift" \
   "$APP/Proceso.swift" "$APP/AccesoLlavero.swift" \
   "$CHECKS/EntornoChecks.swift" \
@@ -123,7 +123,7 @@ echo 'Entorno: el ayudante, sudo, intérpretes, security y el inicio de sesión 
 # Sin -D NUVEX_PRUEBAS, un ejecutable que no es la app publicada no arranca:
 # olvidar la marca no puede dejar una prueba con los datos reales.
 swiftc -sdk "$SDKROOT" -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
-  "$APP/EntornoNuvex.swift" \
+  "$APP/EntornoNuvex.swift" "$APP/AlmacenSecretos.swift" \
   "$APP/Modelos.swift" "$APP/Soporte.swift" "$APP/Preferencias.swift" \
   "$APP/Proceso.swift" "$APP/AccesoLlavero.swift" \
   "$CHECKS/EntornoChecks.swift" \

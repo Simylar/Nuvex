@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import Security
 
 /// Dónde vive el estado de Nuvex.
@@ -189,8 +190,10 @@ enum EntornoNuvex {
 
 /// Único punto de Nuvex que habla con el Llavero de macOS. En el entorno
 /// aislado responde un almacén en memoria con los mismos códigos de estado,
-/// así las pruebas y las capturas nunca leen ni crean entradas reales.
-enum LlaveroSistema {
+/// así las pruebas y las capturas nunca leen ni crean entradas reales. La app
+/// no lo usa directamente: pasa por `LlaveroSistema`, que lleva los secretos de
+/// Nuvex al almacén cifrado.
+enum LlaveroBase {
     static func copiar(_ consulta: [String: Any], _ resultado: inout CFTypeRef?) -> OSStatus {
         guard EntornoNuvex.aislado else { return SecItemCopyMatching(consulta as CFDictionary, &resultado) }
         return MemoriaLlavero.compartida.copiar(consulta, &resultado)
@@ -252,6 +255,18 @@ final class MemoriaLlavero: @unchecked Sendable {
 
     private let cerrojo = NSLock()
     private var elementos: [Clave: Elemento] = [:]
+    #if NUVEX_PRUEBAS
+    /// Servicios cuya lectura sin interacción responde como si macOS pidiera
+    /// permiso (`errSecInteractionNotAllowed`). Una lectura que sí permite
+    /// interacción cuenta como un diálogo mostrado.
+    private var conPermiso: Set<String> = []
+    private var dialogosMostrados = 0
+    var dialogos: Int { cerrojo.lock(); defer { cerrojo.unlock() }; return dialogosMostrados }
+    func exigirPermiso(_ servicio: String, _ exigir: Bool) {
+        cerrojo.lock(); defer { cerrojo.unlock() }
+        if exigir { conPermiso.insert(servicio) } else { conPermiso.remove(servicio) }
+    }
+    #endif
 
     func copiar(_ consulta: [String: Any], _ resultado: inout CFTypeRef?) -> OSStatus {
         cerrojo.lock(); defer { cerrojo.unlock() }
@@ -259,7 +274,20 @@ final class MemoriaLlavero: @unchecked Sendable {
         guard let clave = coincidencias(filtro).first, let elemento = elementos[clave] else {
             return errSecItemNotFound
         }
-        if consulta[kSecReturnData as String] as? Bool == true { resultado = elemento.datos as CFData }
+        #if NUVEX_PRUEBAS
+        if conPermiso.contains(clave.servicio), consulta[kSecReturnData as String] as? Bool == true {
+            if (consulta[kSecUseAuthenticationContext as String] as? LAContext)?.interactionNotAllowed == true {
+                return errSecInteractionNotAllowed
+            }
+            dialogosMostrados += 1
+        }
+        #endif
+        if consulta[kSecReturnAttributes as String] as? Bool == true {
+            var atributos: [String: Any] = [kSecAttrService as String: clave.servicio, kSecAttrAccount as String: clave.cuenta]
+            if let etiqueta = elemento.etiqueta { atributos[kSecAttrLabel as String] = etiqueta }
+            if consulta[kSecReturnData as String] as? Bool == true { atributos[kSecValueData as String] = elemento.datos }
+            resultado = atributos as CFDictionary
+        } else if consulta[kSecReturnData as String] as? Bool == true { resultado = elemento.datos as CFData }
         return errSecSuccess
     }
 

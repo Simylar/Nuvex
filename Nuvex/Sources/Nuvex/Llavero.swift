@@ -112,6 +112,10 @@ extension VPNModel {
                                         detalle: "Pulsa Conectar para desbloquear el Llavero o autorizar el acceso de Nuvex.",
                                         accion: .reintentar("Conectar")))
         }
+        if status == errSecDecode {
+            throw ErrorVPN(mensaje: "No se pudieron abrir las contraseñas guardadas de Nuvex.",
+                           fallo: .almacenIlegible)
+        }
         if status == errSecItemNotFound {
             throw ErrorVPN(mensaje: "No hay contraseña guardada para \(name). Agrégala en Ajustes.",
                            fallo: Fallo(titulo: "Falta la contraseña", detalle: "No hay contraseña guardada en el Llavero para esta conexión.", accion: .ajustes("Añadir…")))

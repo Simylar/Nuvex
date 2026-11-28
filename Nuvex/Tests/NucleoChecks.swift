@@ -339,6 +339,18 @@ struct NucleoChecks {
         precondition(Migraciones.copias(base: base).first?.etiqueta == "v3.0.0")
         precondition(Migraciones.copias(base: base).count == 2)
 
+        // El almacén cifrado de contraseñas viaja en la copia, también 0600.
+        let secretos = perfiles.deletingLastPathComponent().appendingPathComponent("secretos.json")
+        try Data(#"{"formato":1,"elementos":[],"retirados":[]}"#.utf8).write(to: secretos)
+        guard let conSecretos = try Migraciones.crearCopia(etiqueta: "manual", base: base, perfiles: perfiles) else {
+            preconditionFailure("debe haber copia")
+        }
+        let secretosCopiados = conSecretos.appendingPathComponent("secretos.json")
+        precondition(FileManager.default.fileExists(atPath: secretosCopiados.path), "la copia incluye el almacén")
+        let permisosSecretos = try FileManager.default.attributesOfItem(atPath: secretosCopiados.path)[.posixPermissions] as? Int
+        precondition(permisosSecretos == 0o600)
+        try FileManager.default.removeItem(at: secretos)
+
         // Rotación: se conservan las más recientes.
         for n in 0..<12 {
             _ = try Migraciones.crearCopia(etiqueta: "manual", base: base, perfiles: perfiles,

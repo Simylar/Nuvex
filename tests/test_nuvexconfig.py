@@ -680,6 +680,15 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.assertEqual(CONNECT.connect([str(fake)], "app", io.StringIO("secret\n123456\n"), errors), 0)
         self.assertEqual(errors.getvalue().count("NUVEX_OTP_REQUIRED"), 1)
 
+    def test_terminal_connect_refuses_stale_keychain_copy_once_the_store_exists(self):
+        """Con el almacén cifrado, la copia del Llavero de 3.x puede estar
+        desfasada: conectar con ella podría bloquear la cuenta."""
+        control = self.write_control({"helper_is_current() {": "helper_is_current() { return 0; }\nhelper_is_current_original() {"})
+        (Path(self.tmp.name) / "nuvex" / "secretos.json").write_text('{"formato":1,"elementos":[],"retirados":[]}')
+        result = subprocess.run([str(control), "connect", "prepa"], env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("nuvex conectar", result.stderr)
+
     def test_connect_tool_forwards_the_attempt_id_to_the_helper(self):
         """El identificador del intento llega al ayudante para poder cancelarlo."""
         recibidos = []

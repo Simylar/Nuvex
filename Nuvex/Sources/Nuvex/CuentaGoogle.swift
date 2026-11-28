@@ -64,6 +64,9 @@ final class CuentaGoogle: ObservableObject {
     @Published private(set) var error: String?
     @Published private(set) var avisoPapelera: String?
     @Published private(set) var comprobandoLlavero = false
+    /// Una escritura no se hizo porque macOS debe autorizar antes el uso de las
+    /// contraseñas guardadas (tras actualizar Nuvex).
+    @Published private(set) var requierePermisoContrasenas = false
     @Published private var permisoPapeleraRechazado = false
     /// Cómo terminó el último inicio de sesión, con su intento.
     @Published private(set) var desenlace: RetornoGmail.Desenlace?
@@ -217,9 +220,14 @@ final class CuentaGoogle: ObservableObject {
         }
         let nuevo = Guardado(clienteID: id, secreto: secreto)
         guard escribirLlavero(nuevo) else {
-            error = "No se pudo guardar el cliente en el Llavero."
+            if comprobarPermisoContrasenas() {
+                error = "macOS debe autorizar el uso de tus contraseñas guardadas. Pulsa Permitir… y vuelve a guardar el cliente."
+            } else {
+                error = "No se pudo guardar el cliente en el Llavero."
+            }
             return false
         }
+        requierePermisoContrasenas = false
         cancelarInicio()
         invalidarRenovacion()
         guardado = nuevo
@@ -540,6 +548,25 @@ final class CuentaGoogle: ObservableObject {
     }
 
     // MARK: Llavero
+
+    /// Anota si la escritura falló por falta de permiso para la clave de las
+    /// contraseñas (en el entorno aislado, el almacén de prueba).
+    private func comprobarPermisoContrasenas() -> Bool {
+        requierePermisoContrasenas = AlmacenSecretos.compartido.requierePermiso
+        return requierePermisoContrasenas
+    }
+
+    /// Pide a macOS, fuera del hilo principal, el permiso para la clave de
+    /// las contraseñas guardadas. Un único permiso vale para todas.
+    func permitirContrasenas() async {
+        let estado = await Task.detached(priority: .userInitiated) { AlmacenSecretos.compartido.desbloquear() }.value
+        if estado == errSecSuccess {
+            requierePermisoContrasenas = false
+            error = nil
+        } else if estado != errSecUserCanceled {
+            error = "macOS no autorizó el uso de las contraseñas guardadas (código \(estado))."
+        }
+    }
 
     nonisolated private static let servicio = "nuvex.google"
     nonisolated private static let cuenta = "cuenta"

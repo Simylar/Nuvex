@@ -10,7 +10,7 @@ Nuvex es una app de barra de menús para macOS con la que puedes configurar y co
 
 - Hasta 64 conexiones, cada una con servidor, usuario, confianza TLS, realm y opciones de rutas y DNS.
 - Varias VPN simultáneas, con avisos cuando sus rutas o DNS pueden entrar en conflicto.
-- Contraseñas en el Llavero de macOS y códigos de verificación solicitados solo cuando el servidor los pide.
+- Contraseñas cifradas con una clave maestra guardada en el Llavero de macOS (un solo permiso tras cada actualización) y códigos de verificación solicitados solo cuando el servidor los pide.
 - Instalación del ayudante de red desde la app, con autorización de macOS cuando haga falta.
 - Estado y reconexión desde la barra de menús, con un aviso de desconexión que ofrece **Reconectar**.
 - Lectura opcional del código de verificación desde Gmail. Puede enviar el correo usado a la papelera con una opción y autorización adicionales ([guía](docs/gmail.md)).

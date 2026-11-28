@@ -581,6 +581,13 @@ struct Fallo: Equatable {
         return resto == 0 ? "\(minutos) min" : "\(minutos) min \(resto) s"
     }
 
+    /// El almacén cifrado existe pero no se puede abrir con la clave del
+    /// Llavero. Nuvex no lo sobrescribe; la persona decide qué hacer.
+    static let almacenIlegible = Fallo(
+        titulo: "No se pudieron abrir tus contraseñas",
+        detalle: "El archivo cifrado con tus contraseñas no se puede abrir con la clave guardada en el Llavero. Nuvex no lo modifica para no perder nada; revisa el estado en Ajustes.",
+        accion: .ajustes("Revisar…"))
+
     static let cancelacionSinConfirmar = Fallo(
         titulo: "No se pudo confirmar la cancelación",
         detalle: "Nuvex pidió detener el intento, pero el estado del túnel no confirmó que se detuviera. Comprueba el estado antes de volver a conectar.",

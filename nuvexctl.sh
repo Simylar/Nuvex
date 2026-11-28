@@ -876,6 +876,11 @@ cmd_connect() {
       "$PYTHON" "$CONNECT_TOOL" "$HELPER" "$p" app
     fi
   else
+    # Desde Nuvex 4 las contraseñas están cifradas en el almacén de la app y
+    # la copia del Llavero puede estar desfasada: probarla podría bloquear la
+    # cuenta por intentos fallidos.
+    [ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/nuvex/secretos.json" ] ||
+      die "las contraseñas de Nuvex están cifradas en la app; conecta con «nuvex conectar» o desde la app"
     password=$(security find-generic-password -s "$(profile_keychain "$p")" -a "$(profile "$p" username)" -w) || die "falta la contraseña en el Llavero"
     [ -n "$password" ] || die "contraseña vacía"
     printf '%s\n' "$password" | "$PYTHON" "$CONNECT_TOOL" "$HELPER" "$p" terminal

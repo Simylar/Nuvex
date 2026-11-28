@@ -172,15 +172,70 @@ Claude Code combina `permissions.allow` con `sandbox.excludedCommands`. Nuvex
 preserva las demás reglas, no habilita modos globales y permite revocar lo que
 añadió.
 
+## Almacén cifrado de secretos
+
+Sin firma de Apple, macOS asocia cada entrada del Llavero a la huella de la
+compilación que la creó, y tras cada actualización pide permiso de nuevo por
+cada entrada. Desde la 4.0, las contraseñas y la sesión de Google viven en
+`~/.config/nuvex/secretos.json` (0600, carpeta 0700), cifradas con AES-GCM
+(CryptoKit) y una clave maestra de 256 bits guardada en el Llavero como
+servicio `nuvex-almacen`, cuenta `clave-maestra`. Tras actualizar, macOS pide
+permiso una sola vez, para la clave.
+
+- `LlaveroSistema` (en `AlmacenSecretos.swift`) conserva la forma de las
+  funciones del Llavero: las contraseñas genéricas `nuvex.*` van al almacén y el
+  resto llega a `LlaveroBase`, el único código que llama a `SecItem*` (en
+  `EntornoNuvex.swift`, con el Llavero en memoria en el entorno aislado).
+- El índice (servicio, cuenta y nombre visible) está en claro: saber si hay una
+  contraseña guardada no pide permisos. Cada secreto se autentica con su
+  servicio y su cuenta, así que un sellado copiado a otra entrada no se abre.
+- La escritura es atómica: archivo temporal 0600, `fsync` y `rename`. Cada
+  cambio (leer, modificar, escribir) y el alta de la clave van bajo `flock`
+  sobre `.secretos.lock`, que vale entre hilos, instancias y procesos.
+- Una clave del Llavero que no abre ninguno de los secretos guardados se trata
+  como incorrecta: ni se lee ni se escribe con ella.
+- El archivo guarda una huella (HMAC-SHA256) de su clave. Antes de cada
+  escritura cifrada se comprueba, bajo el mismo `flock`, que la clave en memoria
+  es la del archivo; en un almacén sin secretos, que es la del Llavero. Si otra
+  instancia apartó el almacén y creó otra clave, la clave en memoria se olvida y
+  la escritura se repite una vez con la del Llavero. Si la del Llavero no se
+  puede comprobar (por ejemplo, pide permiso en una operación sin interacción),
+  no se escribe. La comprobación usa el mismo contexto de autorización que la
+  operación.
+- El hilo principal nunca espera un diálogo: sin la clave en memoria, la pide
+  sin interacción y no espera a otro hilo que la esté pidiendo; si hace falta
+  permiso, responde `errSecInteractionNotAllowed` y la acción se ofrece aparte.
+- La clave se crea al guardar el primer secreto o al copiar uno de 3.x, nunca
+  si ya hay secretos cifrados. Si falta la clave o el archivo no se puede leer
+  (o es de un formato posterior), lecturas y escrituras devuelven
+  `errSecDecode`: la app muestra «No se pudieron abrir tus contraseñas» y no
+  sobrescribe nada. `apartarIlegible()` (archivo roto, clave perdida o
+  incorrecta, nunca una clave que solo pide permiso) lo renombra a
+  `secretos-ilegible-<fecha>.json`, solo tras confirmarlo la persona.
+- Migración desde cualquier 3.x, sin pasos previos: un secreto que sigue en el
+  Llavero se lee allí la primera vez que se necesita, se cifra, se comprueba y se
+  guarda con su nombre visible; el original se conserva. Actualizar un secreto que aún no se copió
+  responde «no encontrado», de modo que quien guarda lo añade al almacén sin
+  leer el original. Borrar lo retira del almacén, lo anota como retirado para que
+  la copia de 3.x no reaparezca y borra también esa copia; si macOS no lo
+  permite, devuelve el error para poder reintentarlo. La
+  primera migración puede pedir un permiso por secreto antiguo; las siguientes
+  actualizaciones, solo el de la clave.
+- La copia previa a actualizar incluye `secretos.json`; restaurar una copia no
+  lo devuelve a su sitio.
+- `nuvexctl.sh connect` sin `--password-stdin` (uso manual desde Terminal) se
+  niega si existe el almacén: la copia de 3.x podría estar desfasada y probarla
+  bloquearía la cuenta. `nuvex conectar` sigue funcionando a través de la app.
+
 ## Modelo de permisos
 
 | Autorización | Quién la controla | Persistencia | Cuándo reaparece |
 | --- | --- | --- | --- |
-| Contraseña VPN | Llavero de macOS | Entrada por perfil y usuario | ACL revocada, firma distinta o entrada nueva |
+| Contraseña VPN | Almacén cifrado de Nuvex + clave maestra en el Llavero | Una entrada del Llavero para todas | ACL de la clave revocada o compilación distinta: un solo permiso |
 | Confirmación inicial | Nuvex + LocalAuthentication | Marca local de Nuvex | Tras revocarla; reactivar el interruptor conserva una confirmación ya completada |
 | Ayudante de red | macOS/admin + sudoers acotado | Mientras binario/configuración coincidan | Motor, perfil firmado o ayudante cambian |
 | Avisos | TCC/Notificaciones de macOS | Decisión del sistema | Solo si se revoca; Nuvex la pide desde Ajustes |
-| Gmail | Google OAuth | Refresh token en Llavero | Revocación, cliente borrado o app OAuth en prueba |
+| Gmail | Google OAuth | Refresh token en el almacén cifrado | Revocación, cliente borrado o app OAuth en prueba |
 | Inicio de sesión | `SMAppService.mainApp` | Registro de macOS | Si el usuario lo desactiva o macOS exige aprobación |
 | Asistentes | Política interna de Nuvex | `ajustes.json` | Solo al cambiarla; puede limitarse por conexión |
 | Sandbox de agentes | Codex o Claude Code | Regla exacta y revocable para el CLI | Si se revoca, se mueve la ruta o una política administrada la prohíbe |
@@ -233,7 +288,8 @@ numérico se rechaza sin reemplazar el archivo.
 
 `ConfirmacionInicial` comparte una sola tarea de autenticación entre operaciones
 concurrentes; su generación impide que una respuesta tardía restaure una marca
-revocada. El acceso al Llavero sigue siendo independiente y por entrada.
+revocada. Para lo que ya está en el almacén, el acceso del Llavero es el de la
+clave maestra; los secretos que siguen en 3.x conservan su acceso por entrada.
 `AccesoLlavero` comprueba sin interacción: disponible ahora, ausente, requiere
 interacción, cancelado o fallo. Un error de autenticación no permite distinguir
 con certeza una ACL denegada de un Llavero bloqueado. La prueba interactiva

@@ -94,7 +94,13 @@ struct EntornoChecks {
 
         precondition(LlaveroSistema.actualizar(base, [kSecValueData as String: Data("nuevo".utf8),
                                                       kSecAttrLabel as String: "Nuvex: renombrada"]) == errSecSuccess)
-        precondition(MemoriaLlavero.compartida.etiqueta(servicio: servicio, cuenta: "persona") == "Nuvex: renombrada")
+        precondition(AlmacenSecretos.compartido.etiqueta(servicio: servicio, cuenta: "persona") == "Nuvex: renombrada")
+        // El secreto vive cifrado en el almacén: el Llavero solo guarda la clave maestra.
+        precondition(LlaveroBase.estadoSinLeer(servicio: servicio, cuenta: "persona", entorno: [:]) == 44)
+        precondition(LlaveroBase.estadoSinLeer(servicio: AlmacenSecretos.servicioClaveMaestra,
+                                               cuenta: AlmacenSecretos.cuentaClaveMaestra, entorno: [:]) == 0)
+        precondition(AlmacenSecretos.compartido.ruta.path.hasPrefix(EntornoNuvex.hogar),
+                     "el almacén de las pruebas vive en el hogar aislado")
         datos = nil
         precondition(LlaveroSistema.copiar(lectura, &datos) == errSecSuccess && (datos as? Data) == Data("nuevo".utf8))
         precondition(LlaveroSistema.copiar([kSecAttrService as String: servicio], &nada) == errSecParam,

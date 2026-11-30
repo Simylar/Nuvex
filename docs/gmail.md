@@ -2,7 +2,7 @@
 
 Algunas VPN envían un código por correo cada vez que te conectas. Nuvex puede leerlo de tu Gmail y usarlo sin que lo copies, también cuando le pides a Claude Code o a Codex que conecten estando fuera de casa.
 
-Por defecto Nuvex pide permiso de **lectura** (`gmail.readonly`). Solo busca correos del remitente que indiques en cada conexión, recibidos después de empezar a conectar, y nunca guarda el código ni el contenido del correo. Opcionalmente puede enviar a la papelera el mensaje cuyo código completó una conexión, con un permiso adicional explicado más abajo.
+Por defecto Nuvex pide permiso de **lectura** (`gmail.readonly`). Solo busca correos del remitente que indiques en cada conexión, recibidos después de empezar a conectar, y nunca guarda el código ni el contenido del correo. En una conexión que aún no lee Gmail, cuando el servidor pide un código, busca además durante un minuto el correo de FortiToken (`DoNotReply@notification.fortinet.net`) solo para proponértelo: nunca lo envía sin que pulses **Enviar código**. Opcionalmente puede enviar a la papelera el mensaje cuyo código completó una conexión, con un permiso adicional explicado más abajo.
 
 Nuvex trae su propio cliente de Google: no hace falta crear nada en Google Cloud. Si tu organización exige su propio proyecto de Google, puedes usar un cliente propio (al final de esta guía).
 
@@ -23,14 +23,28 @@ es necesario importar de nuevo el cliente.
 
 ## 2. Activa la lectura en cada conexión
 
-En **Ajustes de Nuvex › (tu conexión) › Código de verificación**:
+No hace falta saberlo de antemano. Nuvex aprende en el primer **Conectar** qué
+pide cada servidor y lo recuerda por conexión:
 
-La conexión debe estar guardada. Un borrador nuevo no escribe ajustes del lector
-hasta guardarse. Si Nuvex no pudo leer los ajustes o estos requieren una versión
-posterior, los controles quedan bloqueados y se explica el motivo. Los fallos de
-escritura se muestran en la sección y no se anuncian como un guardado correcto.
+- Si el servidor no pide código, la conexión no muestra nada sobre códigos.
+- Si lo pide y el correo de FortiToken llega a tu Gmail, la ventana del código
+  lo propone con **Leerlo de Gmail las próximas veces** marcado: basta con
+  **Enviar código**. Si lo desmarcas, la conexión muestra después «Este servidor
+  te envía el código por correo» con **Leerlo de Gmail**.
+- Si lo pide y no llega por correo (SMS, FortiToken), la conexión muestra «El
+  servidor pide un código · Lo escribes al conectar» con **Me llega por
+  correo…** por si lo recibes desde otra dirección.
 
-1. Elige **Leer de Gmail**. Los campos se rellenan con el formato de FortiToken por correo, que es el habitual:
+Las conexiones que ya leían Gmail conservan la lectura. La sección está en
+**Ajustes de Nuvex › (tu conexión) › Código de verificación**; para dejar de
+leerlo, pulsa **Prefiero escribirlo yo**.
+
+La conexión debe estar guardada. Si Nuvex no pudo leer los ajustes o estos
+requieren una versión posterior, los controles quedan bloqueados y se explica el
+motivo. Los fallos de escritura se muestran en la sección y no se anuncian como
+un guardado correcto.
+
+1. Al activar la lectura, los campos se rellenan con el formato de FortiToken por correo, que es el habitual:
    - Remitente: `DoNotReply@notification.fortinet.net`
    - Asunto contiene: `AuthCode`
 

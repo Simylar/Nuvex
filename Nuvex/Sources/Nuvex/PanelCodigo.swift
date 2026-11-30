@@ -38,8 +38,18 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         case noConfigurado
         case problema(ProblemaGmail)
         case disponible(cuenta: String, tarea: Task<LectorGmail.Resultado, Never>)
+        /// La conexión no lee Gmail, pero hay una cuenta conectada: se busca el
+        /// correo de Fortinet solo para proponerlo. Nunca se envía solo.
+        case descubrir(cuenta: String, tarea: Task<LectorGmail.Resultado, Never>)
     }
     static var lector: Lector?
+    /// Un código que llegó a Gmail sin que la conexión lo leyera: su remitente
+    /// y los segundos desde que el servidor lo pidió.
+    static var alDetectarCorreo: (@MainActor (_ perfilID: String, _ remitente: String, _ segundos: Int?) -> Void)?
+    /// La persona aceptó leer de Gmail los próximos códigos de la conexión.
+    static var alActivarLectura: (@MainActor (_ perfilID: String) -> Bool)?
+    /// La persona desmarcó leerlos: no se vuelve a proponer.
+    static var alRechazarLectura: (@MainActor (_ perfilID: String) -> Void)?
 
     /// Solicitudes abiertas, por conexión, para que `nuvex code` pueda responder.
     /// Cada cambio se anuncia con `.solicitudCodigoCambio`.
@@ -52,6 +62,14 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     @Published private(set) var estadoCorreo: EstadoCorreo = .noConfigurado
     /// Código del correo a punto de enviarse; se puede detener.
     @Published private(set) var envioAutomatico: CodigoRecibido?
+    /// El código llegó a Gmail sin que la conexión lo leyera: se propone, y se
+    /// ofrece leer los próximos (`leerSiempre`).
+    @Published private(set) var propuestoDelCorreo = false
+    @Published var leerSiempre = true
+    /// La búsqueda en curso solo propone el código.
+    private(set) var descubriendo = false
+    /// Cuándo pidió el servidor el código.
+    private let pedido = Date()
 
     private var continuacion: CheckedContinuation<EntregaCodigo?, Never>?
     private var codigoDelCorreo: CodigoRecibido?
@@ -83,12 +101,26 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         }
     }
 
+    /// Igual, con un código que llegó a Gmail en una conexión que no lo lee.
+    static func proponerDeMuestra(_ recibido: CodigoRecibido,
+                                  accion: (SolicitudCodigo) -> Void) async -> EntregaCodigo? {
+        let solicitud = SolicitudCodigo(perfilID: "verificacion-correo", nombre: "Muestra", inicio: Date())
+        return await withCheckedContinuation { continuacion in
+            solicitud.continuacion = continuacion
+            solicitud.descubriendo = true
+            solicitud.proponerDelCorreo(recibido)
+            accion(solicitud)
+        }
+    }
+
     /// Solicitud de ejemplo para las capturas: no abre ventanas ni espera.
-    static func muestra(nombre: String, codigo: String = "", correo: EstadoCorreo, automatico: Bool = false) -> SolicitudCodigo {
+    static func muestra(nombre: String, codigo: String = "", correo: EstadoCorreo, automatico: Bool = false,
+                        propuesto: Bool = false) -> SolicitudCodigo {
         let solicitud = SolicitudCodigo(perfilID: "muestra", nombre: nombre, inicio: Date())
         solicitud.codigo = codigo
         solicitud.estadoCorreo = correo
         if automatico { solicitud.envioAutomatico = CodigoRecibido(codigo: codigo, remitente: "noreply@empresa.com") }
+        solicitud.propuestoDelCorreo = propuesto
         return solicitud
     }
     #endif
@@ -122,16 +154,26 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         }
         let cuenta: String
         let tarea: Task<LectorGmail.Resultado, Never>
+        descubriendo = false
+        propuestoDelCorreo = false
         switch Self.lector?(perfilID, inicio, alCambiar) ?? .noConfigurado {
         case .noConfigurado: estadoCorreo = .noConfigurado; return
         case .problema(let problema): estadoCorreo = .problema(problema); return
         case .disponible(let nombre, let lectura): cuenta = nombre; tarea = lectura
+        case .descubrir(let nombre, let lectura): cuenta = nombre; tarea = lectura; descubriendo = true
         }
         estadoCorreo = .buscando(desde: Date(), cuenta: cuenta)
         lectura = tarea
         tareaLectura = Task { [weak self] in
             let resultado = await tarea.value
             guard let self, !Task.isCancelled, self.continuacion != nil else { return }
+            if self.descubriendo {
+                // Sin correo, con un problema o con dudas, no se dice nada:
+                // la persona no pidió leer Gmail en esta conexión.
+                if case .codigo(let recibido) = resultado { self.proponerDelCorreo(recibido) }
+                else { self.estadoCorreo = .noConfigurado }
+                return
+            }
             switch resultado {
             case .codigo(let recibido):
                 self.usarDelCorreo(recibido)
@@ -184,12 +226,33 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         })
     }
 
+    /// Rellena el código sin enviarlo: la persona lo confirma con un clic.
+    private func proponerDelCorreo(_ recibido: CodigoRecibido) {
+        let recibido = CodigoRecibido(codigo: Self.limpiar(recibido.codigo), remitente: recibido.remitente,
+                                      mensaje: recibido.mensaje, llegada: recibido.llegada)
+        guard ExtractorCodigo.codigoValido(recibido.codigo) else { estadoCorreo = .noConfigurado; return }
+        if codigo.isEmpty { codigo = recibido.codigo }
+        estadoCorreo = .encontrado(remitente: recibido.remitente)
+        codigoDelCorreo = recibido
+        propuestoDelCorreo = true
+        Log.escribir("código de \(perfilID) encontrado en Gmail sin lectura configurada")
+        Self.alDetectarCorreo?(perfilID, recibido.remitente,
+                               recibido.llegada.map { Int($0.timeIntervalSince(pedido).rounded()) })
+    }
+
     // MARK: Acciones
 
     func enviar() {
         let limpio = Self.limpiar(codigo)
         guard ExtractorCodigo.codigoValido(limpio) else { return }
-        let delCorreo = codigoDelCorreo?.codigo == limpio ? codigoDelCorreo : nil
+        var delCorreo = codigoDelCorreo?.codigo == limpio ? codigoDelCorreo : nil
+        // Desmarcar la casilla se recuerda aunque se envíe otro código.
+        if propuestoDelCorreo, !leerSiempre { Self.alRechazarLectura?(perfilID) }
+        if propuestoDelCorreo, delCorreo != nil {
+            // Solo quien acepta leer Gmail en esta conexión deja que el correo
+            // usado siga las reglas de la lectura (por ejemplo, la papelera).
+            if !(leerSiempre && Self.alActivarLectura?(perfilID) == true) { delCorreo?.mensaje = nil }
+        }
         resolver(limpio, mensaje: delCorreo?.mensaje, llegada: delCorreo?.llegada)
     }
 
@@ -219,6 +282,7 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         codigo = ""
         envioAutomatico = nil
         codigoDelCorreo = nil
+        propuestoDelCorreo = false
         if Self.abiertas[perfilID] === self { Self.abiertas[perfilID] = nil }
         NotificationCenter.default.post(name: .solicitudCodigoCambio, object: perfilID)
         VentanaCodigo.cerrar(self)
@@ -415,7 +479,16 @@ struct PanelCodigoView: View {
                 }
             }
         case .encontrado(let remitente):
-            if solicitud.envioAutomatico != nil {
+            if solicitud.propuestoDelCorreo {
+                VStack(spacing: Espacio.s) {
+                    Label("Llegó a tu Gmail desde \(remitente)", systemImage: "envelope")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Toggle("Leerlo de Gmail las próximas veces", isOn: $solicitud.leerSiempre)
+                        .toggleStyle(.checkbox)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(Tipo.apoyo)
+            } else if solicitud.envioAutomatico != nil {
                 VStack(spacing: Espacio.xs) {
                     Label("Código recibido de \(remitente). Enviando…", systemImage: "checkmark.circle")
                     Button("Revisar") { solicitud.detenerEnvio() }

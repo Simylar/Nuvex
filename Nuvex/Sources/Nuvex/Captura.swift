@@ -298,6 +298,12 @@ enum Captura {
         guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.sesionCaducada))),
                 nombre: "codigo-sesion-caducada-oscuro", en: carpeta, oscuro: true)
         for (sufijo, oscuro) in [("claro", false), ("oscuro", true)] {
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", codigo: "482913",
+                                                        correo: .encontrado(remitente: ConfigCorreo.fortinet.remitente),
+                                                        propuesto: true)),
+                    nombre: "codigo-propuesto-\(sufijo)", en: carpeta, oscuro: oscuro)
+        }
+        for (sufijo, oscuro) in [("claro", false), ("oscuro", true)] {
             guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central",
                                                         correo: .ambiguo(AtribucionCodigo.Motivo.filtroCompartido.mensaje))),
                     nombre: "codigo-ambiguo-\(sufijo)", en: carpeta, oscuro: oscuro)
@@ -472,12 +478,21 @@ enum Captura {
         let cuenta = CuentaGoogle(lectorLlavero: { _ in (datos, 0) },
             escritorLlavero: { _ in false }, borradorLlavero: { false },
             pedirTokens: { _ in throw ErrorGoogle.sinSesion }, clienteNuvex: nil)
-        for caso in ["guardada", "nueva", "solo-lectura", "personalizada"] {
+        let servidor = "vpn.example.invalid"
+        for caso in ["guardada", "pide-codigo", "correo-detectado", "solo-lectura", "personalizada"] {
             let url = temporal.appendingPathComponent("\(caso)/ajustes.json")
             let preferencias = Preferencias(url: url)
-            if caso != "nueva" { preferencias.modificar { $0.correo["muestra"] = .fortinet } }
-            if caso == "personalizada" {
+            switch caso {
+            case "pide-codigo":
+                preferencias.modificar { $0.registrarPeticion(de: "muestra", servidor: servidor, pideCodigo: true) }
+            case "correo-detectado":
+                preferencias.modificar {
+                    $0.registrarCorreo(de: "muestra", servidor: servidor, remitente: ConfigCorreo.fortinet.remitente, segundos: 4)
+                }
+            case "personalizada":
                 preferencias.modificar { $0.correo["muestra"] = ConfigCorreo(remitente: "noreply@empresa.example", asunto: "Código de acceso") }
+            default:
+                preferencias.modificar { $0.correo["muestra"] = .fortinet }
             }
             if caso == "solo-lectura" {
                 guard let datos = try? Data(contentsOf: url),
@@ -490,7 +505,8 @@ enum Captura {
             }
             for oscuro in [false, true] {
                 guardar(Form {
-                    SeccionCodigoCorreo(perfilID: "muestra", perfilGuardado: caso != "nueva",
+                    AvisoCodigoCorreo(perfilID: "muestra", servidor: servidor, preferencias: preferencias)
+                    SeccionCodigoCorreo(perfilID: "muestra", servidor: servidor,
                         preferencias: preferencias, cuenta: cuenta)
                 }.formularioNuvex().frame(width: 540, height: 580),
                     nombre: "editor-correo-\(caso)-\(oscuro ? "oscuro" : "claro")", en: carpeta, oscuro: oscuro)

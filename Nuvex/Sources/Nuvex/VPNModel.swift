@@ -57,6 +57,11 @@ final class VPNModel: ObservableObject {
     private(set) var chequeo: ChequeoActualizacion?
     private(set) var control: ControlRemoto?
     private var cicloVida: CicloVidaMac?
+    /// Dónde se recuerda qué pidió cada servidor. Las pruebas usan otro archivo.
+    lazy var memoriaCodigo: Preferencias = .shared
+    /// Intentos que terminaron bien sin pedir código: se aprende «sin código»
+    /// solo cuando una consulta confirma el túnel de ese mismo intento.
+    private var sinCodigoPorConfirmar: [String: Date] = [:]
     #if DEBUG
     /// Modelo con datos de ejemplo para capturas: no consulta el motor.
     var esMuestra = false
@@ -186,20 +191,43 @@ final class VPNModel: ObservableObject {
         cargarConfiguracion()
         LectorGmail.solicitudesAbiertas = {
             SolicitudCodigo.abiertas.values.compactMap { solicitud in
-                Preferencias.shared.ajustes.correo[solicitud.perfilID].map {
-                    (AtribucionCodigo.filtro(remitente: $0.remitente), solicitud.inicio)
-                }
+                let remitente = Preferencias.shared.ajustes.correo[solicitud.perfilID]?.remitente
+                    ?? (solicitud.descubriendo ? ConfigCorreo.fortinet.remitente : nil)
+                return remitente.map { (AtribucionCodigo.filtro(remitente: $0), solicitud.inicio) }
             }
         }
         // El panel del código busca en Gmail si la conexión lo tiene configurado.
-        SolicitudCodigo.lector = { perfilID, desde, alCambiar in
-            guard let config = Preferencias.shared.ajustes.correo[perfilID] else { return .noConfigurado }
+        // Si no, y hay una cuenta conectada, busca el correo de Fortinet solo
+        // para proponerlo: así se aprende que el servidor lo envía por correo.
+        SolicitudCodigo.lector = { [weak self] perfilID, desde, alCambiar in
+            guard let config = Preferencias.shared.ajustes.correo[perfilID] else {
+                guard let servidor = self?.profiles.first(where: { $0.id == perfilID })?.server,
+                      self?.memoriaCodigo.ajustes.proponerDesdeCorreo(de: perfilID, servidor: servidor) == true,
+                      CuentaGoogle.shared.correo != nil, CuentaGoogle.shared.problemaParaLeerCorreo == nil
+                else { return .noConfigurado }
+                return .descubrir(cuenta: CuentaGoogle.shared.correo ?? "Gmail",
+                                  tarea: Task { await LectorGmail.esperar(ConfigCorreo.descubrimiento, desde: desde,
+                                                                          alCambiar: { _ in }) })
+            }
             guard !config.remitente.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return .problema(.remitenteNoConfigurado)
             }
             if let problema = CuentaGoogle.shared.problemaParaLeerCorreo { return .problema(problema) }
             return .disponible(cuenta: CuentaGoogle.shared.correo ?? "Gmail",
                               tarea: Task { await LectorGmail.esperar(config, desde: desde, alCambiar: alCambiar) })
+        }
+        SolicitudCodigo.alDetectarCorreo = { [weak self] id, remitente, segundos in
+            guard let self, let servidor = self.profiles.first(where: { $0.id == id })?.server else { return }
+            self.memoriaCodigo.modificar { $0.registrarCorreo(de: id, servidor: servidor, remitente: remitente, segundos: segundos) }
+        }
+        SolicitudCodigo.alRechazarLectura = { [weak self] id in
+            guard let self, let servidor = self.profiles.first(where: { $0.id == id })?.server else { return }
+            self.memoriaCodigo.modificar { $0.rechazarLectura(de: id, servidor: servidor, olvidarCorreo: false) }
+        }
+        SolicitudCodigo.alActivarLectura = { [weak self] id in
+            guard let self, self.profiles.contains(where: { $0.id == id }) else { return false }
+            if self.memoriaCodigo.ajustes.correo[id] != nil { return true }
+            return self.memoriaCodigo.modificarCorreo(de: id, perfilGuardado: true) { $0 = .fortinet }
         }
         let control = ControlRemoto(modelo: self)
         control.iniciar()
@@ -430,6 +458,10 @@ final class VPNModel: ObservableObject {
         for vpn in lista {
             let uso = usosCorreo[vpn.id]
             if vpn.connected {
+                if let intento = sinCodigoPorConfirmar.removeValue(forKey: vpn.id),
+                   VigenciaIntentoConexion.corresponde(intento, al: inicioConexion[vpn.id]) {
+                    registrarPeticionCodigo(vpn.id, pide: false)
+                }
                 uso?.confirmarTunel(consulta: consultasCorreo[vpn.id])
                 estados[vpn.id] = .conectada
                 inicioConexion.removeValue(forKey: vpn.id)
@@ -664,6 +696,21 @@ final class VPNModel: ObservableObject {
         return uso
     }
 
+    /// Lo que pidió el servidor de la conexión al conectar. Decide si Ajustes
+    /// muestra la sección del código.
+    func registrarPeticionCodigo(_ id: String, pide: Bool) {
+        guard let servidor = profiles.first(where: { $0.id == id })?.server else { return }
+        memoriaCodigo.modificar { $0.registrarPeticion(de: id, servidor: servidor, pideCodigo: pide) }
+    }
+
+    /// El servidor pidió un código en este intento. Un intento ya sustituido
+    /// por otro no cambia lo aprendido.
+    func registrarPeticionCodigo(_ id: String, intento: Date) {
+        guard VigenciaIntentoConexion.corresponde(intento, al: inicioConexion[id]) else { return }
+        sinCodigoPorConfirmar[id] = nil
+        registrarPeticionCodigo(id, pide: true)
+    }
+
     private func iniciarConexion(_ vpn: VPNStatus, automaticamente: Bool = false) {
         guard estado(vpn) != .conectando else { return }
         intentosIniciados[vpn.id, default: 0] &+= 1
@@ -672,6 +719,7 @@ final class VPNModel: ObservableObject {
         let usoCorreo = prepararUsoCorreo(para: vpn.id) { mensaje in
             Task { await CuentaGoogle.shared.moverCorreoUsado(mensaje) }
         }
+        sinCodigoPorConfirmar[vpn.id] = nil
         estados[vpn.id] = .conectando
         inicioConexion[vpn.id] = inicioIntento
         canceladas.remove(vpn.id)
@@ -683,18 +731,24 @@ final class VPNModel: ObservableObject {
         #endif
         IntentosConexion.preparar(vpn.id)
         Task.detached(priority: .userInitiated) {
+            let peticion = PeticionCodigoIntento()
             let resultado = await Self.conectarProceso(id: vpn.id, name: vpn.name, sinInteraccion: automaticamente,
+                alPedirCodigo: {
+                    peticion.pidio = true
+                    self.registrarPeticionCodigo(vpn.id, intento: inicioIntento)
+                },
                 alEntregarCodigo: { usoCorreo.registrarEntrega($0) })
             await MainActor.run {
                 self.finalizarIntentoConexion(vpn, inicioIntento: inicioIntento, resultado: resultado,
-                                              usoCorreo: usoCorreo, automaticamente: automaticamente)
+                                              usoCorreo: usoCorreo, automaticamente: automaticamente,
+                                              pidioCodigo: peticion.pidio)
             }
         }
     }
 
     func finalizarIntentoConexion(_ vpn: VPNStatus, inicioIntento: Date,
                                   resultado: Result<Void, ErrorVPN>, usoCorreo: UsoCorreoGmail,
-                                  automaticamente: Bool = false) {
+                                  automaticamente: Bool = false, pidioCodigo: Bool = false) {
         let id = vpn.id
         let final: ResolucionIntento.Final
         switch resultado {
@@ -725,6 +779,9 @@ final class VPNModel: ObservableObject {
             usoCorreo.cancelar()
             return
         case .confirmadoAntes:
+            // El servidor aceptó la contraseña sin pedir un código y el túnel
+            // ya está confirmado: la sección del código deja de mostrarse.
+            if !pidioCodigo { registrarPeticionCodigo(id, pide: false) }
             usoCorreo.confirmarProceso()
             refrescar()
             return
@@ -741,6 +798,7 @@ final class VPNModel: ObservableObject {
             usoCorreo.cancelar()
             return
         case .esperarConfirmacion:
+            if !pidioCodigo { sinCodigoPorConfirmar[id] = inicioIntento }
             usoCorreo.confirmarProceso()
             // El ayudante ya vio el túnel activo, pero el estado público
             // se confirma con `list`. Se conserva «conectando» para no
@@ -1402,4 +1460,10 @@ final class VPNModel: ObservableObject {
         }
     }
 
+}
+
+/// Si el servidor pidió un código durante un intento de conexión.
+@MainActor
+final class PeticionCodigoIntento {
+    var pidio = false
 }

@@ -414,9 +414,14 @@ struct AjustesCuentaGoogle: View {
 
 /// «Código de verificación» en el detalle de una conexión. Se guarda al
 /// momento en ajustes.json: no cambia la conexión ni reinstala el ayudante.
+/// «Código de verificación» de una conexión guardada. Solo aparece si el
+/// servidor pidió un código al conectar o si la conexión ya lo lee de Gmail.
+/// Cuando el código llegó a Gmail, lo ofrece `AvisoCodigoCorreo`.
 struct SeccionCodigoCorreo: View {
     let perfilID: String
     let perfilGuardado: Bool
+    /// Servidor guardado: lo aprendido al conectar vale solo para él.
+    let servidor: String
     @ObservedObject private var preferencias: Preferencias
     @ObservedObject private var cuenta: CuentaGoogle
     @State private var prueba: String?
@@ -429,16 +434,21 @@ struct SeccionCodigoCorreo: View {
     let solicitudRemitente: Int
     @FocusState private var remitenteEnfocado: Bool
 
-    init(perfilID: String, perfilGuardado: Bool = true, solicitudRemitente: Int = 0,
+    init(perfilID: String, perfilGuardado: Bool = true, servidor: String, solicitudRemitente: Int = 0,
          preferencias: Preferencias? = nil, cuenta: CuentaGoogle? = nil) {
         self.perfilID = perfilID
         self.perfilGuardado = perfilGuardado
+        self.servidor = servidor
         self.solicitudRemitente = solicitudRemitente
         self.preferencias = preferencias ?? .shared
         self.cuenta = cuenta ?? .shared
     }
 
     private var config: ConfigCorreo? { preferencias.ajustes.correo[perfilID] }
+
+    private var seccion: SeccionCodigo {
+        perfilGuardado ? preferencias.ajustes.seccionCodigo(de: perfilID, servidor: servidor) : .oculta
+    }
 
     private func guardar(_ cambio: (inout ConfigCorreo?) -> Void) {
         let guardado = preferencias.modificarCorreo(de: perfilID, perfilGuardado: perfilGuardado, cambio)
@@ -469,110 +479,154 @@ struct SeccionCodigoCorreo: View {
             && valor.patron.isEmpty
     }
 
-    private var usarCorreo: Binding<Bool> {
-        Binding(get: { config != nil }, set: { usar in
-            borrador = nil
-            guardar { config in
-                // Por defecto, el formato de FortiToken por correo; se puede cambiar.
-                config = usar ? ConfigCorreo.fortinet : nil
-            }
-        })
-    }
-
     private func campo(_ ruta: WritableKeyPath<ConfigCorreo, String>) -> Binding<String> {
         Binding(get: { valor?[keyPath: ruta] ?? "" }, set: { nuevo in cambiar { $0[keyPath: ruta] = nuevo } })
     }
 
-    var body: some View {
-        Section {
-            Group {
-                Picker("Si el servidor pide un código", selection: usarCorreo) {
-                    Text("Lo escribo yo").tag(false)
-                    Text("Leerlo de Gmail").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-                if config != nil && cuenta.correo == nil {
-                    LabeledContent {
-                        Button("Iniciar sesión…") { OrigenGmail.shared.configurar(desde: perfilID) }
-                    } label: {
-                        Label("Falta iniciar sesión en Gmail; mientras tanto escribirás el código al conectar.",
-                              systemImage: "exclamationmark.triangle.fill")
-                            .font(Tipo.apoyo).foregroundStyle(Paleta.avisoTexto)
-                    }
-                }
-                if let valor {
-                    if esFortinet && !personalizar {
-                        LabeledContent {
-                            Text(valor.remitente).textSelection(.enabled)
-                        } label: {
-                            Text("Remitente")
-                            Text("Nuvex busca el correo que llega después de pulsar Conectar.")
-                        }
-                        Button("Personalizar remitente y formato…") { personalizar = true }
-                            .buttonStyle(.link)
-                    } else {
-                        Desplegable("Remitente y formato", abierto: Binding(
-                            get: { personalizar || !esFortinet }, set: { personalizar = $0 })) {
-                            TextField("Remitente", text: campo(\.remitente), prompt: Text("noreply@empresa.com"))
-                                .focused($remitenteEnfocado)
-                            if let aviso = errores[.remitente] {
-                                Label(aviso, systemImage: "exclamationmark.triangle.fill")
-                                    .font(Tipo.apoyo).foregroundStyle(Paleta.avisoTexto)
-                                    .accessibilityLabel("Remitente: \(aviso)")
-                            }
-                            TextField("Asunto contiene", text: campo(\.asunto), prompt: Text("Opcional"))
-                            Picker("Esperar el correo", selection: Binding(get: { valor.espera }, set: { nuevo in cambiar { $0.espera = nuevo } })) {
-                                ForEach(Array(Set([60, 120, 180, valor.espera])).sorted(), id: \.self) { Text("Hasta \($0) s").tag($0) }
-                            }
-                            TextField("Patrón (expresión regular)", text: campo(\.patron), prompt: Text(#"Opcional, p. ej. Código: (\d{6})"#))
-                                .font(Tipo.mono)
-                            if let aviso = errores[.patron] {
-                                Label(aviso, systemImage: "exclamationmark.triangle.fill")
-                                    .font(Tipo.apoyo).foregroundStyle(Paleta.errorTexto)
-                            }
-                            if !esFortinet {
-                                Button("Usar el formato de FortiToken (DoNotReply@notification.fortinet.net)") {
-                                    cambiar { $0 = ConfigCorreo.fortinet }
-                                }
-                                .buttonStyle(.link)
-                            }
-                        }
-                    }
-                    if borrador != nil {
-                        Text("Los cambios no se guardan hasta corregirlos; sigue funcionando la configuración anterior.")
-                            .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    HStack {
-                        Button("Probar con el último correo") { if let config { probar(config) } }
-                            .disabled(probando || cuenta.correo == nil || config == nil)
-                            .help("Busca en Gmail el último correo de esta conexión con la configuración guardada.")
-                        if probando { ProgressView().controlSize(.small) }
-                        if let prueba { Text(prueba).font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario).textSelection(.enabled) }
-                    }
-                }
-            }
-            .disabled(!perfilGuardado || preferencias.soloLectura != nil)
-            if let error = preferencias.soloLectura ?? errorGuardado {
-                Text(error).foregroundStyle(Paleta.errorTexto)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if !perfilGuardado {
-                Text("Guarda la conexión para configurar la lectura automática de Gmail. Podrás escribir el código al conectar.")
-                    .foregroundStyle(Paleta.textoSecundario)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        } header: {
-            Text("Código de verificación")
+    /// «Me llega por correo…»: lee el formato de FortiToken y deja a la vista
+    /// el remitente por si el correo llega de otra dirección.
+    private func leerDeGmail() {
+        borrador = nil
+        guardar { $0 = .fortinet }
+        guard errorGuardado == nil else { return }
+        personalizar = true
+        enfocarRemitente()
+    }
+
+    /// «Prefiero escribirlo yo». La sección sigue a la vista y Nuvex deja de
+    /// proponer el código de Gmail al conectar.
+    private func escribirloYo() {
+        borrador = nil
+        personalizar = false
+        let guardado = perfilGuardado && preferencias.modificar {
+            $0.rechazarLectura(de: perfilID, servidor: servidor, olvidarCorreo: true)
         }
-        .onChange(of: perfilID) { _, _ in borrador = nil; personalizar = false; prueba = nil }
+        errorGuardado = guardado ? nil : "No se pudo guardar la lectura de códigos. Revisa el acceso a los ajustes y vuelve a intentarlo."
+        if guardado { prueba = nil }
+    }
+
+    private func enfocarRemitente() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            remitenteEnfocado = true
+        }
+    }
+
+    /// «Remitente … · asunto «…»» del lector guardado.
+    private var resumen: String {
+        guard let config else { return "" }
+        let asunto = config.asunto.trimmingCharacters(in: .whitespaces)
+        return "Remitente \(config.remitente)" + (asunto.isEmpty ? "" : " · asunto «\(asunto)»")
+    }
+
+    var body: some View {
+        Group {
+            switch seccion {
+            case .oculta, .correoDetectado:
+                EmptyView()
+            case .pideCodigo:
+                Section {
+                    LabeledContent {
+                        Button("Me llega por correo…", action: leerDeGmail)
+                            .buttonStyle(.link)
+                            .disabled(preferencias.soloLectura != nil)
+                    } label: {
+                        Text("El servidor pide un código")
+                        Text("Lo escribes al conectar.")
+                    }
+                    errorVisible
+                } header: {
+                    Text("Código de verificación")
+                }
+            case .gmail:
+                Section {
+                    lectura.disabled(preferencias.soloLectura != nil)
+                    errorVisible
+                } header: {
+                    Text("Código de verificación")
+                }
+            }
+        }
+        .onChange(of: perfilID) { _, _ in borrador = nil; personalizar = false; prueba = nil; errorGuardado = nil }
         .onChange(of: solicitudRemitente) { _, _ in
             personalizar = true
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(120))
-                remitenteEnfocado = true
+            enfocarRemitente()
+        }
+    }
+
+    @ViewBuilder
+    private var errorVisible: some View {
+        if let error = preferencias.soloLectura ?? errorGuardado {
+            Text(error).foregroundStyle(Paleta.errorTexto)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var lectura: some View {
+        LabeledContent {
+            Label("Activado", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(Paleta.exitoTexto)
+        } label: {
+            Text("Se lee de Gmail")
+            Text(resumen).textSelection(.enabled)
+        }
+        if cuenta.correo == nil {
+            LabeledContent {
+                Button("Iniciar sesión…") { OrigenGmail.shared.configurar(desde: perfilID) }
+            } label: {
+                Label("Falta iniciar sesión en Gmail; mientras tanto escribirás el código al conectar.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(Tipo.apoyo).foregroundStyle(Paleta.avisoTexto)
             }
         }
+        if let valor {
+            if esFortinet && !personalizar {
+                Button("Personalizar remitente y formato…") { personalizar = true }
+                    .buttonStyle(.link)
+            } else {
+                Desplegable("Remitente y formato", abierto: Binding(
+                    get: { personalizar || !esFortinet }, set: { personalizar = $0 })) {
+                    TextField("Remitente", text: campo(\.remitente), prompt: Text("noreply@empresa.com"))
+                        .focused($remitenteEnfocado)
+                    if let aviso = errores[.remitente] {
+                        Label(aviso, systemImage: "exclamationmark.triangle.fill")
+                            .font(Tipo.apoyo).foregroundStyle(Paleta.avisoTexto)
+                            .accessibilityLabel("Remitente: \(aviso)")
+                    }
+                    TextField("Asunto contiene", text: campo(\.asunto), prompt: Text("Opcional"))
+                    Picker("Esperar el correo", selection: Binding(get: { valor.espera }, set: { nuevo in cambiar { $0.espera = nuevo } })) {
+                        ForEach(Array(Set([60, 120, 180, valor.espera])).sorted(), id: \.self) { Text("Hasta \($0) s").tag($0) }
+                    }
+                    TextField("Patrón (expresión regular)", text: campo(\.patron), prompt: Text(#"Opcional, p. ej. Código: (\d{6})"#))
+                        .font(Tipo.mono)
+                    if let aviso = errores[.patron] {
+                        Label(aviso, systemImage: "exclamationmark.triangle.fill")
+                            .font(Tipo.apoyo).foregroundStyle(Paleta.errorTexto)
+                    }
+                    if !esFortinet {
+                        Button("Usar el formato de FortiToken (DoNotReply@notification.fortinet.net)") {
+                            cambiar { $0 = ConfigCorreo.fortinet }
+                        }
+                        .buttonStyle(.link)
+                    }
+                }
+            }
+            if borrador != nil {
+                Text("Los cambios no se guardan hasta corregirlos; sigue funcionando la configuración anterior.")
+                    .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Button("Probar con el último correo") { if let config { probar(config) } }
+                    .disabled(probando || cuenta.correo == nil || config == nil)
+                    .help("Busca en Gmail el último correo de esta conexión con la configuración guardada.")
+                if probando { ProgressView().controlSize(.small) }
+                if let prueba { Text(prueba).font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario).textSelection(.enabled) }
+            }
+        }
+        Button("Prefiero escribirlo yo", action: escribirloYo)
+            .buttonStyle(.link)
     }
 
     private func probar(_ config: ConfigCorreo) {
@@ -593,5 +647,59 @@ struct SeccionCodigoCorreo: View {
                 prueba = "\(problema.titulo). \(problema.detalle)"
             }
         }
+    }
+}
+
+/// Nuvex vio llegar a Gmail el código de una conexión que no lo lee: ofrece
+/// leerlo las próximas veces con un clic.
+struct AvisoCodigoCorreo: View {
+    let perfilID: String
+    let servidor: String
+    @ObservedObject private var preferencias: Preferencias
+    @State private var error: String?
+
+    init(perfilID: String, servidor: String, preferencias: Preferencias? = nil) {
+        self.perfilID = perfilID
+        self.servidor = servidor
+        self.preferencias = preferencias ?? .shared
+    }
+
+    var body: some View {
+        if case .correoDetectado(let remitente, let segundos) =
+            preferencias.ajustes.seccionCodigo(de: perfilID, servidor: servidor) {
+            Section {
+                HStack(spacing: Espacio.l) {
+                    Image(systemName: "envelope.fill")
+                        .foregroundStyle(Paleta.acento)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: Espacio.xxs) {
+                        Text("Este servidor te envía el código por correo")
+                            .font(Tipo.cuerpoEnfasis)
+                        Text(Self.detalle(remitente: remitente, segundos: segundos))
+                            .font(Tipo.apoyo)
+                            .foregroundStyle(Paleta.textoSecundario)
+                            .textSelection(.enabled)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: Espacio.m)
+                    Button("Leerlo de Gmail") {
+                        let guardado = preferencias.modificarCorreo(de: perfilID, perfilGuardado: true) { $0 = .fortinet }
+                        error = guardado ? nil : "No se pudo guardar la lectura de códigos. Revisa el acceso a los ajustes y vuelve a intentarlo."
+                    }
+                    .estiloBoton(.secundario)
+                    .disabled(preferencias.soloLectura != nil)
+                }
+                if let error = preferencias.soloLectura ?? error {
+                    Text(error).foregroundStyle(Paleta.errorTexto)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .onChange(of: perfilID) { _, _ in error = nil }
+        }
+    }
+
+    static func detalle(remitente: String, segundos: Int?) -> String {
+        guard let segundos else { return "Llegó a tu Gmail desde \(remitente) al conectar." }
+        return "Llegó a tu Gmail desde \(remitente), \(segundos) s después de pedirlo."
     }
 }

@@ -98,6 +98,7 @@ struct CorreoChecks {
 
     static func main() async throws {
         try comprobarPreferenciaPapelera()
+        try comprobarCodigoObservado()
         comprobarUsoCorreo()
         comprobarAtribucionCodigo()
         comprobarRedaccion()
@@ -297,6 +298,71 @@ struct CorreoChecks {
         precondition(!ProblemaGmail.servidor(503).detalle.contains("503"))
 
         print("Correo: comprobaciones superadas")
+    }
+
+    /// La sección del código depende de lo que pidió el servidor al conectar.
+    private static func comprobarCodigoObservado() throws {
+        let servidor = "VPN.example.invalid:10443 "
+        var ajustes = AjustesApp()
+        // Sin conectar todavía, no se sabe: no se muestra nada.
+        precondition(ajustes.seccionCodigo(de: "a", servidor: servidor) == .oculta)
+        ajustes.registrarPeticion(de: "a", servidor: servidor, pideCodigo: false)
+        precondition(ajustes.seccionCodigo(de: "a", servidor: servidor) == .oculta)
+        ajustes.registrarPeticion(de: "a", servidor: servidor, pideCodigo: true)
+        precondition(ajustes.seccionCodigo(de: "a", servidor: "vpn.example.invalid:10443") == .pideCodigo)
+        // Otro servidor, u otra conexión, no hereda lo aprendido.
+        precondition(ajustes.seccionCodigo(de: "a", servidor: "otra.example.invalid") == .oculta)
+        precondition(ajustes.seccionCodigo(de: "b", servidor: servidor) == .oculta)
+        ajustes.registrarCorreo(de: "a", servidor: servidor, remitente: ConfigCorreo.fortinet.remitente, segundos: -3)
+        precondition(ajustes.seccionCodigo(de: "a", servidor: servidor)
+                     == .correoDetectado(remitente: ConfigCorreo.fortinet.remitente, segundos: 0))
+        // Pedir otra vez el código conserva el correo visto; conectar sin código lo olvida.
+        ajustes.registrarPeticion(de: "a", servidor: servidor, pideCodigo: true)
+        precondition(ajustes.seccionCodigo(de: "a", servidor: servidor)
+                     == .correoDetectado(remitente: ConfigCorreo.fortinet.remitente, segundos: 0))
+        ajustes.registrarPeticion(de: "a", servidor: servidor, pideCodigo: false)
+        precondition(ajustes.seccionCodigo(de: "a", servidor: servidor) == .oculta)
+        precondition(ajustes.codigoServidor["a"]?.remitenteCorreo == nil)
+        // Quien ya lee Gmail conserva la sección aunque el servidor no lo pida.
+        ajustes.correo["a"] = .fortinet
+        precondition(ajustes.seccionCodigo(de: "a", servidor: servidor) == .gmail)
+        ajustes.registrarPeticion(de: "a", servidor: "", pideCodigo: true)
+        precondition(ajustes.codigoServidor["a"]?.pideCodigo == false, "un servidor vacío no cambia lo aprendido")
+
+        // «Prefiero escribirlo yo» deja la sección y deja de proponer Gmail;
+        // activar la lectura otra vez manda sobre esa decisión.
+        var rechazo = AjustesApp()
+        precondition(rechazo.proponerDesdeCorreo(de: "c", servidor: servidor))
+        rechazo.correo["c"] = .fortinet
+        precondition(!rechazo.proponerDesdeCorreo(de: "c", servidor: servidor), "con lectura no hace falta proponer")
+        rechazo.registrarCorreo(de: "c", servidor: servidor, remitente: ConfigCorreo.fortinet.remitente, segundos: 2)
+        rechazo.rechazarLectura(de: "c", servidor: servidor, olvidarCorreo: true)
+        precondition(rechazo.correo["c"] == nil && rechazo.seccionCodigo(de: "c", servidor: servidor) == .pideCodigo)
+        precondition(!rechazo.proponerDesdeCorreo(de: "c", servidor: servidor))
+        rechazo.registrarPeticion(de: "c", servidor: servidor, pideCodigo: false)
+        rechazo.registrarPeticion(de: "c", servidor: servidor, pideCodigo: true)
+        precondition(!rechazo.proponerDesdeCorreo(de: "c", servidor: servidor), "la decisión se conserva entre conexiones")
+        precondition(rechazo.proponerDesdeCorreo(de: "c", servidor: "otra.example.invalid"), "otro servidor, otra decisión")
+        // Desmarcar la casilla del panel conserva el aviso del correo en Ajustes.
+        rechazo.registrarCorreo(de: "d", servidor: servidor, remitente: ConfigCorreo.fortinet.remitente, segundos: 2)
+        rechazo.rechazarLectura(de: "d", servidor: servidor, olvidarCorreo: false)
+        precondition(rechazo.seccionCodigo(de: "d", servidor: servidor)
+                     == .correoDetectado(remitente: ConfigCorreo.fortinet.remitente, segundos: 2))
+        precondition(!rechazo.proponerDesdeCorreo(de: "d", servidor: servidor))
+
+        // Se guarda en ajustes.json, se conserva al releer y un valor ilegible
+        // se olvida sin perder el resto de los ajustes.
+        ajustes.registrarCorreo(de: "b", servidor: servidor, remitente: "noreply@example.invalid", segundos: 4)
+        let leido = try ArchivoAjustes.leer(try ArchivoAjustes.escribir(ajustes, sobre: [:]))
+        precondition(leido.ajustes.codigoServidor == ajustes.codigoServidor && leido.ajustes.correo == ajustes.correo)
+        let roto = try ArchivoAjustes.leer(Data(#"{"version":3,"correo":{"a":{"remitente":"x@example.invalid"}},"codigoServidor":{"a":7}}"#.utf8))
+        precondition(roto.ajustes.codigoServidor.isEmpty && roto.ajustes.correo["a"]?.remitente == "x@example.invalid")
+        let mixto = try ArchivoAjustes.leer(Data(#"{"version":3,"codigoServidor":{"a":7,"b":{"servidor":"vpn.example.invalid","pideCodigo":true,"lecturaRechazada":true}}}"#.utf8))
+        precondition(mixto.ajustes.codigoServidor["a"] == nil
+                     && !mixto.ajustes.proponerDesdeCorreo(de: "b", servidor: "vpn.example.invalid"),
+                     "una entrada ilegible no borra el rechazo de otra conexión")
+        precondition(ConfigCorreo.descubrimiento.remitente == ConfigCorreo.fortinet.remitente
+                     && ConfigCorreo.descubrimiento.espera < ConfigCorreo.fortinet.espera)
     }
 
     private static func comprobarPreferenciaPapelera() throws {

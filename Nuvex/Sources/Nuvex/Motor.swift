@@ -31,6 +31,7 @@ extension VPNModel {
     /// Conecta vigilando la salida del ayudante. Cuando el servidor pide el
     /// código por correo, lo solicita y lo entrega por entrada estándar.
     nonisolated static func conectarProceso(id: String, name: String, sinInteraccion: Bool = false,
+        alPedirCodigo: @escaping @MainActor @Sendable () -> Void = {},
         alEntregarCodigo: @escaping @MainActor @Sendable (MensajeCodigoGmail?) -> Void = { _ in }
     ) async -> Result<Void, ErrorVPN> {
         // Los correos con el código se buscan a partir de este momento.
@@ -75,6 +76,7 @@ extension VPNModel {
                 let necesitaCodigo = acumulado.anadir(texto)
                 guard necesitaCodigo else { return }
                 Task { @MainActor in
+                    alPedirCodigo()
                     if let entrega = await SolicitudCodigo.obtener(perfilID: id, nombre: name, inicio: inicioIntento,
                                                                   alAgotarse: { acumulado.marcarAgotado() }) {
                         // Si el motor ya terminó, escribir falla sin cerrar la app.

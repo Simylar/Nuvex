@@ -242,6 +242,19 @@ sondeo real en local.
 
 ### Lector de Gmail
 
+- Qué pidió cada servidor se aprende al conectar: `conectarProceso` avisa al
+  ver `NUVEX_OTP_REQUIRED` y se registra si el intento sigue vigente. «Sin
+  código» se registra cuando una consulta `list` confirma el túnel de ese mismo
+  intento (o ya lo había confirmado), nunca por el código cero del proceso. Se guarda en
+  `codigoServidor` de `ajustes.json`, por conexión y con el servidor normalizado;
+  `AjustesApp.seccionCodigo` decide la sección de Ajustes. Sin cambios en el
+  perfil, el motor ni el ayudante.
+- Sin lector configurado y con una cuenta de Google utilizable,
+  `SolicitudCodigo` recibe `.descubrir`: espera el correo de FortiToken con
+  `ConfigCorreo.descubrimiento` (60 s), entra en la atribución de solicitudes
+  abiertas y solo rellena el campo. El origen del mensaje se entrega (y puede
+  ir a la papelera) solo si la persona acepta leer Gmail en esa conexión.
+  Rechazarla (`lecturaRechazada`) detiene la búsqueda para ese servidor.
 - `enviarCorreoPapelera` vive en `ajustes.json`, desactivado de serie y sin
   ampliar el alcance de sesiones existentes. `CuentaGoogle` guarda los scopes
   concedidos en el Llavero; su ausencia en datos antiguos equivale a solo lectura.

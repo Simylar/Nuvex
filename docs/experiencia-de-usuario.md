@@ -259,6 +259,46 @@ icono nuevo para la barra de menús.
   de autoridades del ayudante). Muestra `alta-servidor-completado` en claro y
   oscuro. Pendiente de validación manual: conectar la conexión migrada con el
   ayudante nuevo, y VoiceOver.
+
+### Verificar el servidor, fase E: el primer Conectar decide lo del código
+
+- Criterio: la sección «Código de verificación» solo aparece en las conexiones
+  que lo piden. Antes de conectar no se puede saber sin enviar la contraseña,
+  así que Nuvex lo aprende al pulsar **Conectar** y lo recuerda por conexión en
+  `ajustes.json` (`codigoServidor`), junto al servidor: si cambia el servidor,
+  vuelve a no saberse. El perfil y el ayudante no cambian.
+- Lo último que hizo el servidor manda: si pidió código, la sección aparece; si
+  la conexión se completó sin código y una consulta confirmó el túnel, desaparece.
+  Un fallo antes del código, un túnel sin confirmar o un intento sustituido por
+  otro no enseñan nada. Las conexiones que ya leen Gmail conservan la sección.
+- Si el servidor pide un código, la conexión no lee Gmail y hay una cuenta de
+  Google conectada, Nuvex busca durante un minuto el correo de FortiToken del
+  intento. Si llega, la ventana del código lo rellena con «Llegó a tu Gmail
+  desde …» y **Leerlo de Gmail las próximas veces** marcado; nunca lo envía
+  solo. Con la casilla marcada, **Enviar código** activa la lectura. Sin correo,
+  con dudas de atribución o con un problema de Gmail, no muestra nada. Si la
+  persona desmarca la casilla o pulsa **Prefiero escribirlo yo**, Nuvex deja de
+  buscarlo para esa conexión y ese servidor hasta que vuelva a activar la lectura.
+- En Ajustes: «Este servidor te envía el código por correo · Llegó a tu Gmail
+  desde …, N s después de pedirlo» con **Leerlo de Gmail** si no se activó;
+  «El servidor pide un código · Lo escribes al conectar» con **Me llega por
+  correo…** si no llegó por correo; y, con la lectura activa, «Se lee de Gmail
+  · Activado» con el remitente y **Prefiero escribirlo yo**, que deja la
+  sección a la vista.
+- Diferencias con el prototipo aprobado: **Leerlo de Gmail** del aviso usa el
+  estilo secundario, porque la acción principal de la página es Conectar; el
+  subtítulo «No llegó por correo» se omite porque, sin cuenta de Google, Nuvex
+  no lo sabe; y el aviso de FortiToken en el móvil (`ftm_push`) no se distingue:
+  no pide escribir nada y la sección se oculta igual que sin código.
+- Pruebas: `tests/test_correo.sh` (reglas de lo aprendido, conservación en
+  `ajustes.json` y valores ilegibles) y `tests/test_interaccion.sh` (propuesta
+  del correo sin envío automático, activación y papelera solo con la lectura
+  aceptada, sin volver a proponer tras rechazarla, y aprendizaje solo del
+  intento vigente con el túnel confirmado). Muestras
+  `editor-correo-pide-codigo`, `editor-correo-correo-detectado` y
+  `codigo-propuesto` en claro y oscuro. Pendiente de validación manual:
+  conectar SICERT y Prepa con la cuenta de Google real, y VoiceOver.
+
 ### Diferencias con el prototipo
 
 - Se conservan el campo Nombre, «Mostrar en la barra de menús»,

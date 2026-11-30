@@ -22,6 +22,7 @@ enum VerificacionInterfaz {
         comprobarAvisoConAccion()
         comprobarComandoNuvex()
         comprobarUsoCorreoEnModelo()
+        comprobarAprendizajeCodigo()
         comprobarCaidasYReintentos()
         comprobarReconciliacionLlavero()
         comprobarConsultaFallidaConDatosPrevios()
@@ -180,6 +181,112 @@ enum VerificacionInterfaz {
             else if modo < 3 { precondition(entrega != nil && entrega?.mensaje == nil) }
             else { precondition(entrega == nil) }
         }
+
+        // Una conexión que no lee Gmail: el código se propone, nunca se envía
+        // solo, y aceptar leerlo activa la lectura para las próximas veces.
+        let detectar = SolicitudCodigo.alDetectarCorreo, activar = SolicitudCodigo.alActivarLectura
+        let rechazar = SolicitudCodigo.alRechazarLectura
+        defer {
+            SolicitudCodigo.alDetectarCorreo = detectar
+            SolicitudCodigo.alActivarLectura = activar
+            SolicitudCodigo.alRechazarLectura = rechazar
+        }
+        let llegada = Date().addingTimeInterval(3)
+        let propuesto = CodigoRecibido(codigo: "123456", remitente: ConfigCorreo.fortinet.remitente,
+                                       mensaje: mensaje, llegada: llegada)
+        for modo in 0...4 {
+            var detectados: [(String, Int?)] = []
+            var activaciones = 0, rechazos = 0
+            SolicitudCodigo.alDetectarCorreo = { _, remitente, segundos in detectados.append((remitente, segundos)) }
+            SolicitudCodigo.alActivarLectura = { _ in activaciones += 1; return true }
+            SolicitudCodigo.alRechazarLectura = { _ in rechazos += 1 }
+            let entrega = await SolicitudCodigo.proponerDeMuestra(propuesto) { solicitud in
+                precondition(solicitud.propuestoDelCorreo && solicitud.codigo == "123456" && solicitud.envioAutomatico == nil)
+                precondition(solicitud.leerSiempre, "leer los próximos códigos se ofrece marcado")
+                switch modo {
+                case 0: solicitud.enviar()
+                case 1: solicitud.leerSiempre = false; solicitud.enviar()
+                case 2: solicitud.codigo = "654321"; solicitud.enviar()
+                case 3: solicitud.leerSiempre = false; solicitud.codigo = "654321"; solicitud.enviar()
+                default: solicitud.cancelar()
+                }
+            }
+            precondition(detectados.count == 1 && detectados[0].0 == ConfigCorreo.fortinet.remitente
+                         && (detectados[0].1 ?? -1) >= 2, "se recuerda que el código llegó por correo")
+            switch modo {
+            case 0: precondition(activaciones == 1 && rechazos == 0 && entrega?.codigo == "123456" && entrega?.mensaje == mensaje)
+            case 1: precondition(activaciones == 0 && rechazos == 1 && entrega?.codigo == "123456" && entrega?.mensaje == nil,
+                                 "sin aceptar la lectura, el correo no sigue sus reglas y no se vuelve a proponer")
+            case 2: precondition(activaciones == 0 && rechazos == 0 && entrega?.codigo == "654321" && entrega?.mensaje == nil)
+            case 3: precondition(activaciones == 0 && rechazos == 1 && entrega?.codigo == "654321",
+                                 "desmarcar se recuerda aunque se envíe otro código")
+            default: precondition(activaciones == 0 && rechazos == 0 && entrega == nil)
+            }
+        }
+        // Si no se pudo guardar la lectura, el código se usa igual, sin el correo.
+        SolicitudCodigo.alActivarLectura = { _ in false }
+        let sinGuardar = await SolicitudCodigo.proponerDeMuestra(propuesto) { $0.enviar() }
+        precondition(sinGuardar?.codigo == "123456" && sinGuardar?.mensaje == nil)
+    }
+
+    /// Lo que pidió el servidor al conectar decide si se muestra la sección del código.
+    private static func comprobarAprendizajeCodigo() {
+        let id = "codigo-muestra"
+        let servidor = "vpn.example.invalid:10443"
+        let carpeta = FileManager.default.temporaryDirectory.appendingPathComponent("nuvex-codigo-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: carpeta) }
+        let memoria = Preferencias(url: carpeta.appendingPathComponent("ajustes.json"))
+        let modelo = VPNModel(sinArrancar: ())
+        modelo.esMuestra = true
+        modelo.memoriaCodigo = memoria
+        modelo.profiles = [VPNProfile(id: id, name: "Muestra", server: servidor, username: "persona", trust: "system",
+                                      realm: "", manageRoutes: true, manageDNS: true, enabled: true)]
+        func estado(_ conectada: Bool) -> VPNStatus {
+            VPNStatus(id: id, name: "Muestra", connected: conectada, pid: 0, ip: "", iface: "",
+                      networks: [], enabled: true, configured: true, helperReady: true)
+        }
+        func empezar() -> (Date, UsoCorreoGmail) {
+            let inicio = Date()
+            modelo.inicioConexion[id] = inicio
+            modelo.estados[id] = .conectando
+            return (inicio, modelo.prepararUsoCorreo(para: id) { _ in })
+        }
+        /// Un intento completo; `confirmar`: una consulta ve el túnel activo.
+        func intento(_ resultado: Result<Void, ErrorVPN>, pidio: Bool, confirmar: Bool = true) {
+            let (inicio, uso) = empezar()
+            if pidio { modelo.registrarPeticionCodigo(id, intento: inicio) }
+            modelo.finalizarIntentoConexion(estado(false), inicioIntento: inicio, resultado: resultado, usoCorreo: uso,
+                                            pidioCodigo: pidio)
+            if confirmar, case .success = resultado { modelo.aplicarEstadosConsultados([estado(true)], consultasCorreo: [:]) }
+        }
+        func seccion() -> SeccionCodigo { memoria.ajustes.seccionCodigo(de: id, servidor: servidor) }
+        precondition(seccion() == .oculta, "antes del primer Conectar no se muestra")
+        intento(.failure(ErrorVPN(mensaje: "rechazada")), pidio: false)
+        precondition(seccion() == .oculta, "un fallo sin código no enseña nada")
+        intento(.success(()), pidio: true)
+        precondition(seccion() == .pideCodigo)
+        intento(.failure(ErrorVPN(mensaje: "rechazada")), pidio: false)
+        precondition(seccion() == .pideCodigo, "un fallo no borra lo aprendido")
+        // Sin código, pero sin túnel confirmado: no se aprende todavía.
+        intento(.success(()), pidio: false, confirmar: false)
+        precondition(seccion() == .pideCodigo, "el código cero del proceso no basta")
+        modelo.aplicarEstadosConsultados([estado(false)], consultasCorreo: [:])
+        precondition(seccion() == .pideCodigo)
+        // Un intento reemplazado no cambia lo aprendido por el vigente.
+        let (anterior, usoAnterior) = empezar()
+        let (vigente, _) = empezar()
+        _ = vigente
+        modelo.registrarPeticionCodigo(id, intento: anterior)
+        modelo.finalizarIntentoConexion(estado(false), inicioIntento: anterior, resultado: .success(()),
+                                        usoCorreo: usoAnterior, pidioCodigo: false)
+        modelo.aplicarEstadosConsultados([estado(true)], consultasCorreo: [:])
+        precondition(seccion() == .pideCodigo, "un intento sustituido no enseña nada")
+        // Confirmado sin código: la sección desaparece.
+        intento(.success(()), pidio: false)
+        precondition(seccion() == .oculta, "la última conexión sin código oculta la sección")
+        // Al cambiar de servidor no se sabe qué pide el nuevo.
+        intento(.success(()), pidio: true)
+        precondition(memoria.ajustes.seccionCodigo(de: id, servidor: "otra.example.invalid") == .oculta)
     }
 
     private static func comprobarCaidasYReintentos() {

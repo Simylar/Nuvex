@@ -20,7 +20,7 @@ Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pa
 - **Textos sin jerga**: los avisos dejan de mostrar códigos de error, «cliente OAuth», «realm» o «autorización conjunta». Dicen qué pasa y qué hacer; los detalles técnicos quedan en «Detalles del problema» y en el registro. En General, la sección se llama **Permisos**, con **Autorizar todo…** y **Retirar autorización…**.
 - **Sin parpadeos al desconectar**: al desconectar una VPN, las demás conservan su estado y sus botones mientras Nuvex vuelve a comprobar la red; «Comprobando el estado…» solo aparece si tarda más de 3 segundos.
 - Las contraseñas y la sesión de Google se guardan cifradas con una sola clave en el Llavero. Tras cada actualización, macOS pide permiso una vez para todas, en lugar de una vez por contraseña.
-- Cuenta de Google pasa a llamarse «Códigos por correo» y muestra qué conexiones la usan. En cada conexión, «Si el servidor pide un código» se elige entre «Lo escribo yo» y «Leerlo de Gmail».
+- Cuenta de Google pasa a llamarse «Códigos por correo» y muestra qué conexiones la usan.
 - La página de cada conexión reúne nombre, servidor, usuario y contraseña en un solo bloque, y explica el último fallo junto a su estado.
 - Si el archivo de contraseñas no se puede abrir, «Empezar de nuevo…» lo guarda aparte, sin borrarlo, y conserva las conexiones.
 - **Añadir conexión** queda al final de la lista de conexiones; importar perfiles se hace desde Copias de seguridad.
@@ -29,6 +29,7 @@ Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pa
 - **Certificado propio en un clic**: si el servidor usa su propio certificado, como el de fábrica de FortiGate, Nuvex pregunta «¿Confías en este servidor?» y basta con **Confiar en este servidor**; los detalles y la comparación con la huella de tu organización quedan plegados. Si después el servidor cambia de certificado, Nuvex lo dice y la decisión vuelve a ser tuya.
 - **El certificado completo, sin pasos**: si el servidor no envía su certificado intermedio, Nuvex lo obtiene, comprueba que lo firma una autoridad de confianza y lo guarda con la conexión. Desaparece «Certificado incluido (Prepa)»: las conexiones que lo usaban pasan a la verificación automática sin hacer nada.
 - **Certificados más estrictos**: cada conexión confía solo en lo que eliges en **Opciones del servidor**. Con una huella, Nuvex acepta únicamente ese certificado; con la verificación automática, solo las autoridades públicas incluidas en macOS.
+- **El código, solo donde hace falta**: Nuvex aprende en el primer Conectar si el servidor pide un código. Las conexiones que no lo piden ya no muestran la sección. Si el código llega a tu Gmail, la ventana del código lo propone y basta con **Enviar código** para leerlo también las próximas veces; si llega por SMS o FortiToken, lo escribes al conectar.
 - Si escribes una dirección IPv6, el formulario explica que Nuvex conecta por IPv4 en lugar de fallar al conectar.
 
 ### Correcciones

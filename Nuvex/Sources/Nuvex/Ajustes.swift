@@ -1296,6 +1296,7 @@ private struct DetalleConexion: View {
                         .textSelection(.enabled)
                 }
             }
+            if !esNueva { AvisoCodigoCorreo(perfilID: id, servidor: guardado?.server ?? "") }
             Group {
                 Section {
                     TextField(esNueva ? "Nombre (opcional)" : "Nombre", text: $perfil.name,
@@ -1331,7 +1332,8 @@ private struct DetalleConexion: View {
                     }
                     filaContrasena
                 }
-                SeccionCodigoCorreo(perfilID: id, perfilGuardado: !esNueva, solicitudRemitente: solicitudRemitente)
+                SeccionCodigoCorreo(perfilID: id, perfilGuardado: !esNueva, servidor: guardado?.server ?? "",
+                                    solicitudRemitente: solicitudRemitente)
                 OpcionesServidor(perfil: $perfil, solicitud: solicitudOpciones, grupoDeDireccion: grupoDeDireccion)
                 Section {
                     Toggle("Mostrar en la barra de menús", isOn: $perfil.enabled)

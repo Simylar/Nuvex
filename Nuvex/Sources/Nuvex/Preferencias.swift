@@ -14,6 +14,9 @@ struct ConfigCorreo: Codable, Equatable, Sendable {
     /// Correo de FortiToken por email: asunto «AuthCode: 043051» y cuerpo
     /// «Your authentication token code is 043051.».
     static let fortinet = ConfigCorreo(remitente: "DoNotReply@notification.fortinet.net", asunto: "AuthCode")
+    /// Búsqueda para proponer el código en una conexión que no lee Gmail: el
+    /// correo de Fortinet llega en segundos, así que se espera menos.
+    static let descubrimiento = ConfigCorreo(remitente: fortinet.remitente, asunto: fortinet.asunto, espera: 60)
 
     init(remitente: String, asunto: String = "", espera: Int = 120, patron: String = "") {
         self.remitente = remitente
@@ -30,6 +33,38 @@ struct ConfigCorreo: Codable, Equatable, Sendable {
         espera = try c.decodeIfPresent(Int.self, forKey: .espera) ?? 120
         patron = try c.decodeIfPresent(String.self, forKey: .patron) ?? ""
     }
+}
+
+/// Lo que pidió el servidor de una conexión la última vez que se conectó. Se
+/// aprende al pulsar Conectar: antes, el servidor no lo revela sin la contraseña.
+struct CodigoObservado: Codable, Equatable, Sendable {
+    /// Servidor al que corresponde. Si la conexión cambia de servidor, no se
+    /// sabe qué pide el nuevo hasta conectar.
+    var servidor: String
+    var pideCodigo: Bool
+    /// Remitente del correo que trajo el código, si Nuvex lo vio llegar a Gmail.
+    var remitenteCorreo: String?
+    /// Segundos entre la petición del código y la llegada de ese correo.
+    var segundosCorreo: Int?
+    /// La persona prefirió escribir el código: Nuvex deja de buscarlo en Gmail
+    /// para proponerlo, hasta que vuelva a activar la lectura.
+    var lecturaRechazada: Bool?
+
+    static func clave(_ servidor: String) -> String {
+        servidor.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+}
+
+/// Qué muestra la sección «Código de verificación» de una conexión guardada.
+enum SeccionCodigo: Equatable {
+    /// No se sabe que el servidor pida un código: no se muestra nada.
+    case oculta
+    /// El servidor pidió un código y se escribe al conectar.
+    case pideCodigo
+    /// El servidor pidió un código y su correo llegó a Gmail: se ofrece leerlo.
+    case correoDetectado(remitente: String, segundos: Int?)
+    /// La conexión ya lee el código de Gmail.
+    case gmail
 }
 
 /// Qué pueden hacer la Terminal y los asistentes (Claude Code, Codex).
@@ -58,6 +93,9 @@ struct AjustesApp: Equatable {
     var autorizacionRevocada = false
 
     var correo: [String: ConfigCorreo] = [:]
+    /// Lo que pidió cada servidor al conectar, por conexión. Vive aquí y no en
+    /// el perfil: es un recuerdo de la app, no configuración del ayudante.
+    var codigoServidor: [String: CodigoObservado] = [:]
     /// Solo los mensajes cuyos códigos completaron una conexión confirmada.
     var enviarCorreoPapelera = false
     /// Una instalación nueva exige confirmación explícita. Quien ya eligió
@@ -86,6 +124,59 @@ struct AjustesApp: Equatable {
         politicaAsistentes = .noPermitir
     }
 
+    func seccionCodigo(de id: String, servidor: String) -> SeccionCodigo {
+        if correo[id] != nil { return .gmail }
+        guard let visto = codigoServidor[id], visto.servidor == CodigoObservado.clave(servidor),
+              visto.pideCodigo else { return .oculta }
+        if let remitente = visto.remitenteCorreo { return .correoDetectado(remitente: remitente, segundos: visto.segundosCorreo) }
+        return .pideCodigo
+    }
+
+    /// Lo último que hizo el servidor manda. Pedir de nuevo un código conserva
+    /// el correo ya visto de ese mismo servidor; la decisión sobre Gmail se
+    /// conserva mientras no cambie el servidor.
+    mutating func registrarPeticion(de id: String, servidor: String, pideCodigo: Bool) {
+        let clave = CodigoObservado.clave(servidor)
+        guard !clave.isEmpty else { return }
+        var visto = codigoServidor[id].flatMap { $0.servidor == clave ? $0 : nil }
+            ?? CodigoObservado(servidor: clave, pideCodigo: pideCodigo)
+        if !pideCodigo || !visto.pideCodigo { visto.remitenteCorreo = nil; visto.segundosCorreo = nil }
+        visto.pideCodigo = pideCodigo
+        codigoServidor[id] = visto
+    }
+
+    mutating func registrarCorreo(de id: String, servidor: String, remitente: String, segundos: Int?) {
+        let clave = CodigoObservado.clave(servidor)
+        guard !clave.isEmpty else { return }
+        let anterior = codigoServidor[id].flatMap { $0.servidor == clave ? $0 : nil }
+        codigoServidor[id] = CodigoObservado(servidor: clave, pideCodigo: true, remitenteCorreo: remitente,
+                                             segundosCorreo: segundos.map { max(0, $0) },
+                                             lecturaRechazada: anterior?.lecturaRechazada)
+    }
+
+    /// La persona no quiere leer el código de Gmail en esta conexión. Desde
+    /// Ajustes (`olvidarCorreo`) la sección queda en «El servidor pide un
+    /// código»; desde la ventana del código se conserva el aviso del correo.
+    mutating func rechazarLectura(de id: String, servidor: String, olvidarCorreo: Bool) {
+        correo[id] = nil
+        let clave = CodigoObservado.clave(servidor)
+        guard !clave.isEmpty else { return }
+        var visto = codigoServidor[id].flatMap { $0.servidor == clave ? $0 : nil }
+            ?? CodigoObservado(servidor: clave, pideCodigo: true)
+        // Si leía Gmail, el servidor pide un código aunque Nuvex no lo haya visto.
+        visto.pideCodigo = true
+        if olvidarCorreo { visto.remitenteCorreo = nil; visto.segundosCorreo = nil }
+        visto.lecturaRechazada = true
+        codigoServidor[id] = visto
+    }
+
+    /// Si al pedir un código se busca en Gmail solo para proponerlo.
+    func proponerDesdeCorreo(de id: String, servidor: String) -> Bool {
+        guard correo[id] == nil else { return false }
+        let visto = codigoServidor[id].flatMap { $0.servidor == CodigoObservado.clave(servidor) ? $0 : nil }
+        return visto?.lecturaRechazada != true
+    }
+
     func decisionParaAsistente(conexion id: String) -> DecisionPermisoAsistente {
         guard politicaAsistentes != .noPermitir else { return .rechazarGlobal }
         guard !bloqueadasParaAsistentes.contains(id) else { return .rechazarConexion }
@@ -93,16 +184,26 @@ struct AjustesApp: Equatable {
     }
 }
 
+/// Una entrada de `codigoServidor` que no se puede leer se descarta sola.
+private struct EntradaTolerante: Decodable {
+    let valor: CodigoObservado?
+    init(from decoder: Decoder) throws { valor = try? CodigoObservado(from: decoder) }
+}
+
 extension AjustesApp: Codable {
     private enum Claves: String, CodingKey {
         case version, correo, politicaAsistentes, bloqueadasParaAsistentes, avisarAccionesAsistentes
         case capacidadesAutorizadas, autorizacionRevocada
-        case enviarCorreoPapelera
+        case enviarCorreoPapelera, codigoServidor
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Claves.self)
         correo = try c.decodeIfPresent([String: ConfigCorreo].self, forKey: .correo) ?? [:]
+        // Se lee entrada por entrada: una ilegible se vuelve a aprender al
+        // conectar sin perder las decisiones guardadas de otras conexiones.
+        codigoServidor = ((try? c.decodeIfPresent([String: EntradaTolerante].self, forKey: .codigoServidor)) ?? nil)?
+            .compactMapValues(\.valor) ?? [:]
         enviarCorreoPapelera = try c.decodeIfPresent(Bool.self, forKey: .enviarCorreoPapelera) ?? false
         politicaAsistentes = (try? c.decodeIfPresent(PoliticaAsistentes.self, forKey: .politicaAsistentes)) ?? .preguntar
         bloqueadasParaAsistentes = try c.decodeIfPresent(Set<String>.self, forKey: .bloqueadasParaAsistentes) ?? []
@@ -116,6 +217,7 @@ extension AjustesApp: Codable {
         try c.encode(AjustesApp.versionActual, forKey: .version)
         try c.encode(correo, forKey: .correo)
         try c.encode(enviarCorreoPapelera, forKey: .enviarCorreoPapelera)
+        try c.encode(codigoServidor, forKey: .codigoServidor)
         try c.encode(politicaAsistentes, forKey: .politicaAsistentes)
         try c.encode(bloqueadasParaAsistentes.sorted(), forKey: .bloqueadasParaAsistentes)
         try c.encode(avisarAccionesAsistentes, forKey: .avisarAccionesAsistentes)
@@ -278,6 +380,7 @@ final class Preferencias: ObservableObject {
     func olvidarConexion(_ id: String) {
         modificar {
             $0.correo.removeValue(forKey: id)
+            $0.codigoServidor.removeValue(forKey: id)
             $0.bloqueadasParaAsistentes.remove(id)
         }
     }

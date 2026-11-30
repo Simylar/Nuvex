@@ -1021,10 +1021,13 @@ int ssl_connect(struct tunnel *tunnel)
 		goto err_ssl_socket;
 	}
 
-	/* Load the OS default CA files */
-	if (!SSL_CTX_set_default_verify_paths(tunnel->ssl_context))
-		log_error("Could not load OS OpenSSL files.\n");
-
+	/*
+	 * Nuvex: only the authorities named with --ca-file are trusted. The
+	 * OpenSSL default paths are not loaded: they depend on the build
+	 * machine (OPENSSLDIR) and on SSL_CERT_FILE/SSL_CERT_DIR, so the same
+	 * profile could trust different authorities on different Macs. Without
+	 * --ca-file there are no anchors and only --trusted-cert can succeed.
+	 */
 	if (tunnel->config->ca_file) {
 		if (!SSL_CTX_load_verify_locations(tunnel->ssl_context,
 		                                   tunnel->config->ca_file, NULL)) {

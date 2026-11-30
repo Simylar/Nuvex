@@ -99,6 +99,31 @@ agrupación numérica y conserva los guiones de códigos alfanuméricos, incluid
 los extraídos por un patrón personalizado. Los controles internos se rechazan
 en vez de transformarse silenciosamente en otro código.
 
+### Confianza en el certificado del servidor
+
+Cada perfil elige una sola forma de confiar en el servidor, y el motor solo usa
+esa:
+
+| Opción (`trust`) | Argumento del motor | Qué acepta |
+| --- | --- | --- |
+| Verificar automáticamente (`system`) | `--ca-file=/etc/ssl/cert.pem` | Una cadena hasta una autoridad pública incluida en macOS y un nombre que coincide con el servidor |
+| Certificado incluido (`bundle`) | `--ca-file=prepa-ca-bundle.pem` | Una cadena hasta una autoridad del conjunto fijo incluido en Nuvex, que añade el intermedio que el servidor de Prepa no envía; no es un superconjunto del archivo del sistema |
+| Huella (`sha256:<hex>`) | `--trusted-cert=<hex>` | Solo el certificado con esa huella SHA-256 exacta |
+
+El motor incluido no carga las rutas por defecto de OpenSSL
+(`SSL_CTX_set_default_verify_paths`). Esas rutas dependen de la máquina que
+compiló el motor (`OPENSSLDIR`) y de `SSL_CERT_FILE`/`SSL_CERT_DIR`, así que el
+mismo perfil confiaría en autoridades distintas en cada Mac, y una huella no
+sería exclusiva: un certificado válido para otra autoridad también se aceptaría.
+Sin `--ca-file` no hay autoridades y solo la huella puede validar el servidor.
+Los certificados añadidos al Llavero no se usan. `tests/test_motor_confianza.sh`
+lo comprueba con una copia del motor y un servidor TLS local.
+
+El motor conecta por IPv4: usa la primera dirección IPv4 del nombre. El alta y
+Ajustes no guardan una dirección IPv6 nueva. Una conexión ya guardada o
+importada con IPv6 no invalida la configuración ni impide cambiar sus otros
+datos, pero Ajustes la señala siempre y no ofrece conectarla.
+
 ### Lector de Gmail
 
 - `enviarCorreoPapelera` vive en `ajustes.json`, desactivado de serie y sin

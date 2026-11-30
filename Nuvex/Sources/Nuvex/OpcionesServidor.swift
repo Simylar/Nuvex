@@ -49,9 +49,9 @@ struct OpcionesServidor: View {
 
     private var descripcionCertificado: String {
         switch perfil.trust {
-        case "system": return "Nuvex comprueba la identidad del servidor con los certificados de confianza de macOS."
-        case "bundle": return "Usa el certificado incluido solo si tu organización confirma que corresponde a su servidor."
-        default: return "Confirma esta huella con tu organización. Nuvex solo aceptará ese certificado."
+        case "system": return "Nuvex comprueba que una autoridad pública incluida en macOS emitió el certificado del servidor y que corresponde a esta dirección."
+        case "bundle": return "Usa un conjunto fijo de autoridades incluido en Nuvex, con el certificado intermedio que el servidor de Prepa no envía. Úsalo solo si tu organización te lo indica."
+        default: return "Confirma esta huella con tu organización. Nuvex solo aceptará ese certificado; si el servidor lo cambia, tendrás que actualizarla."
         }
     }
 

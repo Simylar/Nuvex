@@ -1010,6 +1010,12 @@ private struct DetalleConexion: View {
                 set: { borradores.passwords[id] = $0 })
     }
     private var cambiosDePerfil: Bool { guardado.map { perfil != $0 } ?? true }
+    /// Una dirección IPv6 nueva no se guarda; la ya guardada se conserva al
+    /// cambiar otros datos (nombre, contraseña, activar o desactivar).
+    private var servidorCambiado: Bool {
+        guardado.map { IdentidadCredencial.servidorCanonico($0.server) != IdentidadCredencial.servidorCanonico(perfil.server) } ?? true
+    }
+    private var servidorIPv6Guardado: Bool { Validacion.esIPv6(guardado?.server ?? "") }
     private var hayCambios: Bool { cambiosDePerfil || !password.wrappedValue.isEmpty }
     private var usuarioCambiado: Bool { guardado.map { $0.username != perfil.username } ?? false }
     private var soloEspacios: Bool {
@@ -1029,6 +1035,7 @@ private struct DetalleConexion: View {
 
     private var motivo: String? {
         if let motivo = Validacion.motivo(esNueva ? perfil.conNombreSugerido : perfil) { return motivo }
+        if Validacion.esIPv6(perfil.server), servidorCambiado { return Validacion.avisoIPv6 }
         if password.wrappedValue.isEmpty, let motivoContrasenaNueva { return motivoContrasenaNueva }
         return bloqueoPorConexion
     }
@@ -1159,15 +1166,18 @@ private struct DetalleConexion: View {
                 if case .error(let fallo) = efectivo, fallo.permiteReintentar {
                     Button("Reintentar sin cambios") { modelo.conectar(vpn) }
                         .estiloBoton(.secundario)
-                        .disabled(hayCambios || busy || !vpn.configured || modelo.passwordStatuses[id] == .missing)
-                        .help(hayCambios ? "Guarda los cambios antes de conectar." : "Vuelve a conectar con los datos guardados.")
+                        .disabled(hayCambios || busy || !vpn.configured || modelo.passwordStatuses[id] == .missing
+                                  || servidorIPv6Guardado)
+                        .help(hayCambios ? "Guarda los cambios antes de conectar."
+                              : servidorIPv6Guardado ? Validacion.avisoIPv6 : "Vuelve a conectar con los datos guardados.")
                 }
             case .conectar, .reconectar, .reintentar:
                 Button(efectivo.accion == .conectar ? "Conectar" : efectivo.accion.titulo) { modelo.conectar(vpn) }
                     .estiloBoton(.principal)
                     .disabled(hayCambios || busy || !vpn.configured || modelo.passwordStatuses[id] == .missing
-                              || salud.requierePermiso)
+                              || salud.requierePermiso || servidorIPv6Guardado)
                     .help(hayCambios ? "Guarda los cambios antes de conectar."
+                          : servidorIPv6Guardado ? Validacion.avisoIPv6
                           : salud.requierePermiso ? "Permite primero el uso de tus contraseñas en General." : "")
             }
         }
@@ -1211,6 +1221,12 @@ private struct DetalleConexion: View {
                                     && !Validacion.servidorValido(perfil.server.trimmingCharacters(in: .whitespaces)) {
                             AvisoCampo("Escribe una dirección como vpn.empresa.com. Añade :puerto solo si te lo indicaron.")
                         }
+                    }
+                    // Sin esperar a que se toque el campo: una conexión guardada
+                    // o importada con IPv6 no puede conectar.
+                    if Validacion.esIPv6(perfil.server)
+                        && Validacion.servidorValido(perfil.server.trimmingCharacters(in: .whitespaces)) {
+                        AvisoCampo(Validacion.avisoIPv6)
                     }
                     TextField("Usuario", text: $perfil.username, prompt: Text("usuario"))
                         .textContentType(.username)

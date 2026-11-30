@@ -137,6 +137,18 @@ struct InterfazChecks {
         for invalido in ["vpn empresa", "vpn.empresa.com:0", "vpn.empresa.com:70000", "ftp://vpn", "-vpn.com"] {
             precondition(!Validacion.servidorValido(invalido), invalido)
         }
+        // El motor conecta por IPv4: el formulario lo explica en el servidor,
+        // pero una configuración guardada con IPv6 no bloquea las demás.
+        var ipv6 = VPNProfile(id: "v6", name: "V6", server: "[2001:db8::1]:443", username: "ana", trust: "system",
+                              realm: "", manageRoutes: true, manageDNS: true, enabled: true)
+        precondition(Validacion.esIPv6(ipv6.server))
+        precondition(Validacion.errores(ipv6)[.servidor] == Validacion.avisoIPv6)
+        precondition(Validacion.motivo(ipv6) == nil)
+        ipv6.server = "vpn.empresa.com:10443"
+        precondition(!Validacion.esIPv6(ipv6.server))
+        precondition(Validacion.errores(ipv6).isEmpty)
+        ipv6.server = "192.0.2.10"
+        precondition(Validacion.errores(ipv6).isEmpty)
         precondition(Validacion.huellaValida("system"))
         precondition(Validacion.huellaValida("sha256:" + String(repeating: "a", count: 64)))
         precondition(!Validacion.huellaValida("sha256:" + String(repeating: "a", count: 63)))

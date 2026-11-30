@@ -116,6 +116,28 @@ el botón repara; si faltan datos de la persona, va al campo exacto; y ningún
   Google, la pantalla de consentimiento y el aviso «Google no verificó esta
   app».
 
+### Verificar el servidor, fase A: política de certificados clara
+
+- El motor solo confía en las autoridades de la opción elegida: ni el OpenSSL
+  de la máquina que compiló ni variables de entorno añaden otras. Con una
+  huella, solo se acepta ese certificado, como ya decía la interfaz.
+- Los textos de **Opciones del servidor** dicen lo que el motor comprueba:
+  autoridades públicas incluidas en macOS y nombre del servidor; un conjunto
+  fijo de autoridades con el intermedio de Prepa para el certificado incluido;
+  y que una huella hay que
+  actualizarla si el servidor cambia de certificado.
+- El alta y Ajustes explican que Nuvex conecta por IPv4 si se escribe una
+  dirección IPv6, en lugar de fallar al conectar. Una conexión ya guardada con
+  IPv6 se puede seguir editando, pero Ajustes muestra el aviso sin esperar a
+  que se toque el campo y no ofrece conectarla.
+- Medido sin credenciales con las dos conexiones reales: la de huella sigue
+  validando por su huella (su certificado de fábrica no coincide con el
+  nombre) y la de certificado incluido valida solo con sus autoridades.
+- Pruebas: `tests/test_motor_confianza.sh` (servidor TLS local; falla con el
+  motor anterior) y validación IPv6 en `InterfazChecks`. El cambio del motor
+  exige volver a autorizar el ayudante, ya previsto en 4.0. Pendiente de
+  validación manual: conectar de verdad las dos conexiones con el motor nuevo.
+
 ## Nuvex 4.0, fase 4: Ajustes con un solo estado e icono Hexa
 
 Se aplica la propuesta aprobada: Ajustes con un estado único de salud y un

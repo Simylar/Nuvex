@@ -831,6 +831,15 @@ enum Validacion {
         return true
     }
 
+    /// El motor solo conecta por IPv4. El formulario no acepta direcciones
+    /// IPv6; la configuración guardada no se bloquea por ellas, para no
+    /// impedir cambios en las demás conexiones.
+    static let avisoIPv6 = "Nuvex conecta por IPv4. Escribe el nombre del servidor o su dirección IPv4."
+
+    static func esIPv6(_ servidor: String) -> Bool {
+        servidor.trimmingCharacters(in: .whitespaces).contains("[")
+    }
+
     static func huellaValida(_ trust: String) -> Bool {
         if trust == "system" || trust == "bundle" { return true }
         guard trust.hasPrefix("sha256:") else { return false }
@@ -869,6 +878,8 @@ enum Validacion {
             errores[.servidor] = "El servidor admite hasta 255 caracteres."
         } else if !vacio(normalizado.server) && !servidorValido(normalizado.server) {
             errores[.servidor] = "Escribe la dirección del servidor, por ejemplo vpn.empresa.com. Añade :puerto solo si te lo indicaron."
+        } else if esIPv6(normalizado.server) {
+            errores[.servidor] = avisoIPv6
         }
         if perfil.enabled && vacio(normalizado.username) {
             errores[.usuario] = "Escribe tu usuario de la VPN."

@@ -25,6 +25,8 @@ Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pa
 - Si el archivo de contraseñas no se puede abrir, «Empezar de nuevo…» lo guarda aparte, sin borrarlo, y conserva las conexiones.
 - **Añadir conexión** queda al final de la lista de conexiones; importar perfiles se hace desde Copias de seguridad.
 - Guardar o cerrar la sesión de Google ya no bloquea la interfaz mientras macOS pide permiso para el Llavero.
+- **Certificados más estrictos**: cada conexión confía solo en lo que eliges en **Opciones del servidor**. Con una huella, Nuvex acepta únicamente ese certificado; con la verificación automática, solo las autoridades públicas incluidas en macOS.
+- Si escribes una dirección IPv6, el formulario explica que Nuvex conecta por IPv4 en lugar de fallar al conectar.
 
 ### Correcciones
 - Una cancelación o un túnel sin confirmar ya no se «descartan»: Nuvex vuelve a comprobar el túnel y, si sigue activo, ofrece **Desconectar**.

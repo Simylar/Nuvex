@@ -11,7 +11,6 @@ import SwiftUI
 struct LecturaServidor: Equatable, Sendable {
     let servidor: String
     let grupo: String?
-    let descripcion: String
 
     static func leer(_ texto: String) -> LecturaServidor? {
         let limpio = texto.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -36,9 +35,7 @@ struct LecturaServidor: Equatable, Sendable {
             && segmentos[0].range(of: #"^[A-Za-z0-9._-]{1,64}$"#, options: .regularExpression) != nil
             ? segmentos[0] : nil
         guard servidor != limpio else { return nil }
-        let descripcion = partes.port.map { "Usaré \(host) en el puerto \($0), de la dirección que pegaste." }
-            ?? "Usaré \(host), de la dirección que pegaste."
-        return LecturaServidor(servidor: servidor, grupo: grupo, descripcion: descripcion)
+        return LecturaServidor(servidor: servidor, grupo: grupo)
     }
 }
 
@@ -74,9 +71,8 @@ enum EtapaSondeo: String, Sendable, Equatable {
 
     var texto: String {
         switch self {
-        case .buscar: "Buscando el servidor…"
-        case .certificado: "Comprobando el certificado como lo hará la VPN…"
-        case .reconocer: "Reconociendo la VPN Fortinet…"
+        // Un solo mensaje: las etapas solo importan por dentro.
+        case .buscar, .certificado, .reconocer: "Comprobando el servidor…"
         }
     }
 }
@@ -139,6 +135,58 @@ struct InformeSondeo: Equatable, Sendable {
 
 /// Qué decir bajo el campo Servidor. Solo `bloquea` detiene Conectar antes de
 /// pedir la autorización de administrador, y solo ante fallos seguros.
+/// Lo que la persona necesita para decidir si confía en un certificado que la
+/// VPN no puede verificar por sí sola. Nuvex nunca confía por su cuenta.
+struct FichaCertificado: Equatable, Sendable {
+    enum Tipo: Equatable, Sendable {
+        /// Certificado de fábrica, autofirmado o de una autoridad propia.
+        case propio
+        /// No coincide con la huella elegida para la conexión.
+        case distinta(anterior: String)
+    }
+
+    var tipo: Tipo
+    /// Qué tiene de particular, tras «Nuvex no puede comprobar desde fuera…».
+    var explicacion: String
+    var emitidoPor: String
+    var validoHasta: String
+    /// SHA-256 del certificado, en hexadecimal en minúsculas.
+    var huella: String
+
+    static let pregunta = "¿Confías en este servidor?"
+    static let introduccion = "Usa un certificado propio, algo habitual en VPN de empresa. Confía solo si es la dirección que te dio tu organización."
+
+    /// En bloques de cuatro, como se lee en voz alta o se compara a la vista.
+    static func agrupada(_ huella: String, porLinea: Int? = nil) -> String {
+        let bloques = stride(from: 0, to: huella.count, by: 4).map { inicio -> String in
+            let desde = huella.index(huella.startIndex, offsetBy: inicio)
+            let hasta = huella.index(desde, offsetBy: 4, limitedBy: huella.endIndex) ?? huella.endIndex
+            return String(huella[desde..<hasta])
+        }
+        guard let porLinea, porLinea > 0 else { return bloques.joined(separator: " ") }
+        return stride(from: 0, to: bloques.count, by: porLinea)
+            .map { bloques[$0..<min($0 + porLinea, bloques.count)].joined(separator: " ") }
+            .joined(separator: "\n")
+    }
+
+    /// Una huella copiada de los formatos habituales, como la guarda Nuvex:
+    /// hexadecimal en minúsculas. Admite mayúsculas, separadores (`:`,
+    /// espacios o guiones) y los prefijos `sha256:` y «SHA256 Fingerprint=».
+    /// Cualquier otro carácter, o una longitud distinta de 64 cifras, la
+    /// invalida: nunca se extrae una huella de un texto mayor.
+    static func normalizada(_ texto: String) -> String? {
+        var limpio = texto.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        for prefijo in ["sha256 fingerprint=", "sha2-256 fingerprint=", "sha256:"] where limpio.hasPrefix(prefijo) {
+            limpio.removeFirst(prefijo.count)
+            break
+        }
+        let hex = "0123456789abcdef"
+        guard limpio.allSatisfy({ hex.contains($0) || ": -".contains($0) }) else { return nil }
+        let cifras = limpio.filter { hex.contains($0) }
+        return cifras.count == 64 ? cifras : nil
+    }
+}
+
 struct VeredictoServidor: Equatable, Sendable {
     enum Tono: Sendable { case ok, aviso, error, info }
     enum Accion: Equatable, Sendable { case usarPuerto(Int), opciones }
@@ -148,80 +196,80 @@ struct VeredictoServidor: Equatable, Sendable {
     var detalle: String
     var bloquea = false
     var accion: Accion?
+    var ficha: FichaCertificado?
+
+    /// Falta que la persona decida si confía en el certificado: la VPN lo
+    /// rechazará con seguridad, así que no se pide la autorización antes.
+    var pideDecision: Bool { ficha?.tipo == .propio }
 
     static let puertoAlterno = 10443
 
     static func interpretar(direccion: DireccionServidor, trust: String, informe: InformeSondeo?,
                             alterno: InformeSondeo? = nil, redDisponible: Bool,
                             grupo: String? = nil) -> VeredictoServidor {
-        var v = base(direccion: direccion, trust: trust, informe: informe, alterno: alterno,
-                     redDisponible: redDisponible)
-        if let grupo {
-            v.detalle += " «\(grupo)» parece un grupo de acceso: está en Opciones del servidor para que lo confirmes."
-        }
-        return v
+        // El grupo de acceso tomado de la dirección se señala en Opciones del
+        // servidor, que se abren solas: aquí no se repite.
+        base(direccion: direccion, trust: trust, informe: informe, alterno: alterno, redDisponible: redDisponible)
     }
 
     private static let sinRed = VeredictoServidor(
-        tono: .info, titulo: "No se pudo comprobar desde esta red",
-        detalle: "El nombre solo existe dentro de la red de tu organización, o no hay Internet. Puedes conectar igualmente.")
+        tono: .info, titulo: "No se pudo comprobar ahora", detalle: "Puedes conectar igualmente.")
 
     private static func base(direccion: DireccionServidor, trust: String, informe: InformeSondeo?,
                              alterno: InformeSondeo?, redDisponible: Bool) -> VeredictoServidor {
         let host = direccion.host
         guard let informe, informe.completo else {
-            return VeredictoServidor(tono: .info, titulo: "No se pudo comprobar ahora",
-                                     detalle: "Puedes conectar igualmente; la VPN hará su propia comprobación.")
+            return sinRed
         }
         switch informe.red {
         case "ok": break
         case "noExiste":
             guard redDisponible else { return sinRed }
             return VeredictoServidor(
-                tono: .error, titulo: "No se encuentra \(host)",
-                detalle: "Revisa cómo está escrita la dirección. Si es correcta, pídela de nuevo a tu organización.",
+                tono: .error, titulo: "No existe ningún servidor con esta dirección",
+                detalle: "Revisa cómo está escrita.",
                 bloquea: true)
         case "soloIPv6":
             return VeredictoServidor(
-                tono: .aviso, titulo: "\(host) solo tiene dirección IPv6",
-                detalle: "Nuvex conecta por IPv4, así que no podrá conectar con esta VPN desde esta red.")
+                tono: .aviso, titulo: "No se podrá conectar desde esta red",
+                detalle: "El servidor solo tiene dirección IPv6 y la VPN usa IPv4.")
         case "rechazada", "sinRespuesta":
             guard redDisponible else { return sinRed }
             if let alterno, alterno.fortinet == "si", alterno.cert?.aceptado == true {
                 return VeredictoServidor(
-                    tono: .aviso, titulo: "La VPN responde en el puerto \(puertoAlterno)",
-                    detalle: "En el puerto \(direccion.puerto) no responde. Si tu organización te dio ese puerto, úsalo.",
+                    tono: .aviso, titulo: "La VPN está en el puerto \(puertoAlterno)",
+                    detalle: "Úsalo si es el que te dio tu organización.",
                     accion: .usarPuerto(puertoAlterno))
             }
             return VeredictoServidor(
-                tono: .aviso, titulo: "\(host) no responde en el puerto \(direccion.puerto)",
-                detalle: "Si tu organización te dio otro puerto, escríbelo así: \(host):puerto. Puedes conectar igualmente.")
+                tono: .aviso, titulo: "El servidor no responde",
+                detalle: "Si te dieron un puerto, añádelo a la dirección: \(host):puerto.")
         default:
             return sinRed
         }
         guard informe.tls == "ok", let cert = informe.cert else {
             return VeredictoServidor(
-                tono: .aviso, titulo: "\(host) responde, pero no como una VPN",
-                detalle: "No acepta la conexión segura que usa la VPN. Puede que no sea la dirección de la VPN o que use otro puerto. Puedes conectar igualmente.")
+                tono: .aviso, titulo: "Esta dirección no responde como una VPN",
+                detalle: "Revisa la dirección o el puerto. Puedes conectar igualmente.")
         }
         let enPuerto = direccion.puerto == 443 ? "" : " en el puerto \(direccion.puerto)"
         if cert.aceptado {
             switch informe.fortinet {
             case "si":
-                let vence = mesYAnio(cert.noDespues)
-                let detalle = cert.via == "huella"
-                    ? "El certificado coincide con la huella guardada. Vence en \(vence)."
-                    : "Certificado válido para \(host), emitido por \(emisor(cert)). Vence en \(vence)."
-                return VeredictoServidor(tono: .ok, titulo: "VPN Fortinet encontrada" + enPuerto, detalle: detalle)
+                if cert.via == "huella" {
+                    return VeredictoServidor(tono: .ok, titulo: "VPN Fortinet encontrada" + enPuerto,
+                                             detalle: "Confías en este servidor.")
+                }
+                return VeredictoServidor(tono: .ok, titulo: "VPN Fortinet encontrada" + enPuerto, detalle: "")
             case "no":
                 return VeredictoServidor(
-                    tono: .error, titulo: "\(host) responde, pero no es una VPN Fortinet",
-                    detalle: "Es una página web. La dirección de la VPN suele empezar por vpn. o sslvpn.; pídela a tu organización.",
+                    tono: .error, titulo: "Esta dirección no es una VPN Fortinet",
+                    detalle: "Revisa la dirección que te dio tu organización.",
                     bloquea: true)
             default:
                 return VeredictoServidor(
                     tono: .aviso, titulo: "No se pudo confirmar que sea una VPN Fortinet",
-                    detalle: "El certificado es válido, pero el servidor no respondió como una VPN Fortinet. Si es la dirección que te dio tu organización, puedes conectar.")
+                    detalle: "Si es la dirección que te dio tu organización, puedes conectar.")
             }
         }
         return certificadoRechazado(cert, host: host, trust: trust)
@@ -232,36 +280,65 @@ struct VeredictoServidor: Equatable, Sendable {
         func aviso(_ titulo: String, _ detalle: String) -> VeredictoServidor {
             VeredictoServidor(tono: .aviso, titulo: titulo, detalle: detalle, accion: .opciones)
         }
-        let pegarHuella = "Pide la huella a tu organización y pégala en Opciones del servidor."
-        if trust.hasPrefix("sha256:"), trust.count > 7 {
-            return aviso("El certificado no coincide con la huella guardada",
-                         "El servidor presenta otro certificado. Confírmalo con tu organización antes de conectar.")
-        }
+        let vence = mesYAnio(cert.noDespues)
+        let huellaValida = cert.huella.count == 64 && cert.huella.allSatisfy { "0123456789abcdef".contains($0) }
         let deFortinet = (cert.emisorOrganizacion ?? "").localizedCaseInsensitiveContains("fortinet")
             || (cert.emisor ?? "").lowercased().hasPrefix("fortinet")
-        if deFortinet && !cert.nombre {
-            return aviso("Este servidor usa su propio certificado",
-                         "Es el certificado de fábrica de FortiGate y no incluye el nombre \(host). " + pegarHuella)
+        let deFabrica = deFortinet && !cert.nombre
+        let emitidoPor = deFabrica ? "Fortinet (certificado de fábrica)" : emisor(cert)
+        if trust.hasPrefix("sha256:"), trust.count > 7 {
+            var v = aviso("El certificado del servidor no es el elegido",
+                          "Confírmalo con tu organización antes de conectar.")
+            if huellaValida {
+                v.ficha = FichaCertificado(
+                    tipo: .distinta(anterior: FichaCertificado.normalizada(trust) ?? ""),
+                    explicacion: "Suele ser una renovación. Acéptalo solo si tu organización confirma el cambio.",
+                    emitidoPor: emitidoPor, validoHasta: vence, huella: cert.huella)
+            }
+            return v
         }
-        if cert.autofirmado {
-            return aviso("Este servidor usa su propio certificado",
-                         "Lo firmó el propio servidor, no una autoridad que la VPN reconozca. " + pegarHuella)
+        /// Un certificado propio: la persona decide, con la ficha a la vista.
+        func propio(_ explicacion: String, emitidoPor: String) -> VeredictoServidor {
+            guard huellaValida else {
+                return aviso("La VPN no aceptará este servidor por sí sola",
+                             "Pide a tu organización la huella del certificado y pégala en Opciones del servidor.")
+            }
+            return VeredictoServidor(
+                tono: .aviso, titulo: FichaCertificado.pregunta,
+                detalle: FichaCertificado.introduccion,
+                ficha: FichaCertificado(tipo: .propio, explicacion: explicacion, emitidoPor: emitidoPor,
+                                        validoHasta: vence, huella: cert.huella))
+        }
+        // Solo estos rechazos se resuelven confiando en el certificado; un
+        // intermedio que falta, uno caducado o aún no válido, o un nombre
+        // distinto con una autoridad reconocida, no.
+        let faltaIntermedio = [20, 21].contains(cert.verificacion) && cert.cadena == 1 && cert.aia
+        let decidible = [2, 18, 19, 20, 21].contains(cert.verificacion) && !faltaIntermedio
+        if decidible && deFabrica {
+            return propio("Certificado de fábrica de FortiGate, sin el nombre \(host).",
+                          emitidoPor: emitidoPor)
+        }
+        if decidible && cert.autofirmado {
+            return propio("Firmado por el propio servidor.", emitidoPor: emisor(cert))
         }
         switch cert.verificacion {
         case 10:
             return aviso("El certificado del servidor caducó",
-                         "Venció en \(mesYAnio(cert.noDespues)). La VPN no lo aceptará; avisa a tu organización.")
+                         "La VPN no lo aceptará. Avisa a tu organización.")
         case 9:
             return aviso("El certificado del servidor aún no es válido", "Revisa la fecha y la hora de esta Mac.")
         case 20 where cert.cadena == 1 && cert.aia, 21 where cert.cadena == 1 && cert.aia:
             return aviso("El servidor no envía su certificado completo",
-                         "Le falta el certificado intermedio de \(emisor(cert)) y la VPN no lo completa sola. Si tu organización te lo indica, elige «Certificado incluido (Prepa)» en Opciones del servidor.")
+                         "Si tu organización te lo indica, elige «Certificado incluido (Prepa)» en Opciones del servidor.")
         case 0 where !cert.nombre:
-            return aviso("El certificado no es para \(host)",
-                         "Es para \(cert.sujeto ?? "otro nombre"). Revisa cómo está escrita la dirección.")
+            return aviso("Revisa la dirección del servidor",
+                         "El servidor se presenta como \(cert.sujeto ?? "otro nombre").")
+        case 2, 18, 19, 20, 21:
+            // Una autoridad propia de la organización, fuera de las que usa la VPN.
+            return propio("Emitido por \(emisor(cert)), una autoridad propia.", emitidoPor: emisor(cert))
         default:
             return aviso("La VPN no aceptará el certificado de este servidor",
-                         "Lo emitió \(emisor(cert)), una autoridad que la VPN no reconoce. Pregunta a tu organización qué opción de certificado usar.")
+                         "Pregunta a tu organización qué opción de certificado usar.")
         }
     }
 
@@ -656,7 +733,13 @@ final class VerificacionServidor: ObservableObject {
 /// Estado de la comprobación justo debajo del campo Servidor.
 struct EstadoServidorVista: View {
     let estado: EstadoVerificacion
+    /// Huella de la conexión ya guardada: si el servidor presenta otra, «cambió».
+    var huellaGuardada: String?
     var alAccion: (VeredictoServidor.Accion) -> Void = { _ in }
+    /// Confiar en la huella elegida en la tarjeta; sin él no hay tarjeta.
+    var alConfiar: ((String) -> Void)?
+    /// Solo para las muestras: la tarjeta abierta en la comparación.
+    var huellaOrganizacionInicial: String?
 
     var body: some View {
         switch estado {
@@ -669,21 +752,43 @@ struct EstadoServidorVista: View {
             }
             .accessibilityElement(children: .combine)
         case .lista(let v):
-            VStack(alignment: .leading, spacing: Espacio.s) {
-                Label {
-                    VStack(alignment: .leading, spacing: Espacio.xxs) {
-                        Text(v.titulo).font(Tipo.apoyo.weight(.semibold)).foregroundStyle(colorTexto(v.tono))
+            if let ficha = v.ficha, let alConfiar, muestraTarjeta(ficha) {
+                TarjetaCertificado(ficha: ficha, alConfiar: alConfiar,
+                                   huellaOrganizacionInicial: huellaOrganizacionInicial)
+                    .id(ficha.huella)
+            } else {
+                linea(v)
+            }
+        }
+    }
+
+    /// La tarjeta aparece para un certificado propio y, en una conexión
+    /// guardada, cuando el certificado cambió respecto al aceptado. Una huella
+    /// recién pegada que no coincide solo avisa: no se ofrece otra.
+    private func muestraTarjeta(_ ficha: FichaCertificado) -> Bool {
+        switch ficha.tipo {
+        case .propio: true
+        case .distinta(let anterior): huellaGuardada.flatMap(FichaCertificado.normalizada) == anterior
+        }
+    }
+
+    private func linea(_ v: VeredictoServidor) -> some View {
+        VStack(alignment: .leading, spacing: Espacio.s) {
+            Label {
+                VStack(alignment: .leading, spacing: Espacio.xxs) {
+                    Text(v.titulo).font(Tipo.apoyo.weight(.semibold)).foregroundStyle(colorTexto(v.tono))
+                    if !v.detalle.isEmpty {
                         Text(v.detalle).font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: simbolo(v.tono)).foregroundStyle(colorSimbolo(v.tono))
                 }
-                .accessibilityElement(children: .combine)
-                if let accion = v.accion {
-                    Button(titulo(accion)) { alAccion(accion) }
-                        .estiloBoton(.secundario)
-                }
+                .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: simbolo(v.tono)).foregroundStyle(colorSimbolo(v.tono))
+            }
+            .accessibilityElement(children: .combine)
+            if let accion = v.accion {
+                Button(titulo(accion)) { alAccion(accion) }
+                    .estiloBoton(.secundario)
             }
         }
     }
@@ -720,5 +825,145 @@ struct EstadoServidorVista: View {
         case .error: Paleta.errorTexto
         case .info: Paleta.infoTexto
         }
+    }
+}
+
+// MARK: - Tarjeta del certificado
+
+/// Un certificado que la VPN no puede verificar: una pregunta, una frase y
+/// un botón. Quién lo emitió, su validez y su huella quedan plegados en
+/// «Detalles», junto a la comparación con la huella de la organización.
+/// Confiar es siempre una decisión de la persona.
+struct TarjetaCertificado: View {
+    let ficha: FichaCertificado
+    let alConfiar: (String) -> Void
+    @State private var detalles: Bool
+    @State private var comparar: Bool
+    @State private var huellaOrganizacion: String
+    @FocusState private var campoEnfocado: Bool
+
+    init(ficha: FichaCertificado, alConfiar: @escaping (String) -> Void, huellaOrganizacionInicial: String? = nil,
+         detallesIniciales: Bool = false) {
+        self.ficha = ficha
+        self.alConfiar = alConfiar
+        _detalles = State(initialValue: detallesIniciales || huellaOrganizacionInicial != nil)
+        _comparar = State(initialValue: huellaOrganizacionInicial != nil)
+        _huellaOrganizacion = State(initialValue: huellaOrganizacionInicial ?? "")
+    }
+
+    private var cambio: Bool { ficha.tipo != .propio }
+    private var anterior: String? {
+        if case .distinta(let anterior) = ficha.tipo { return anterior }
+        return nil
+    }
+
+    private enum Comparacion { case vacia, invalida, coincide, distinta }
+    private var comparacion: Comparacion {
+        if huellaOrganizacion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .vacia }
+        guard let pegada = FichaCertificado.normalizada(huellaOrganizacion) else { return .invalida }
+        return pegada == ficha.huella ? .coincide : .distinta
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Espacio.l) {
+            VStack(alignment: .leading, spacing: Espacio.xs) {
+                Label {
+                    Text(cambio ? "El certificado del servidor cambió" : FichaCertificado.pregunta)
+                        .font(Tipo.apoyo.weight(.semibold))
+                } icon: {
+                    Image(systemName: cambio ? "exclamationmark.triangle.fill" : "lock.shield")
+                        .foregroundStyle(cambio ? Paleta.aviso : Paleta.info)
+                }
+                Text(cambio ? ficha.explicacion : FichaCertificado.introduccion)
+                    .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if comparar {
+                Button("Usar esta huella", action: usarHuella)
+                    .estiloBoton(.secundario)
+                    .disabled(comparacion != .coincide)
+            } else {
+                Button(cambio ? "Aceptar el nuevo certificado" : "Confiar en este servidor") {
+                    alConfiar(ficha.huella)
+                }
+                .estiloBoton(.secundario)
+            }
+            DisclosureGroup("Detalles del certificado", isExpanded: $detalles) {
+                VStack(alignment: .leading, spacing: Espacio.m) {
+                    Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Espacio.l, verticalSpacing: Espacio.s) {
+                        if !cambio { fila("Tipo", ficha.explicacion) }
+                        fila("Emitido por", ficha.emitidoPor)
+                        fila("Válido hasta", ficha.validoHasta)
+                        if let anterior {
+                            fila("Huella anterior", FichaCertificado.agrupada(anterior, porLinea: 8), mono: true)
+                            fila("Huella nueva", FichaCertificado.agrupada(ficha.huella, porLinea: 8), mono: true)
+                        } else {
+                            fila("Huella SHA-256", FichaCertificado.agrupada(ficha.huella, porLinea: 8), mono: true)
+                        }
+                    }
+                    if comparar {
+                        VStack(alignment: .leading, spacing: Espacio.s) {
+                            TextField("Huella que te dio tu organización", text: $huellaOrganizacion,
+                                      prompt: Text("Pega la huella que te dio tu organización"))
+                                .labelsHidden()
+                                .font(Tipo.monoNota)
+                                .textFieldStyle(.roundedBorder)
+                                .focused($campoEnfocado)
+                                .onSubmit(usarHuella)
+                            resultadoComparacion
+                        }
+                    } else {
+                        Button("Comparar con la huella de mi organización") {
+                            comparar = true
+                            campoEnfocado = true
+                        }
+                        .buttonStyle(.link)
+                    }
+                }
+                .padding(.top, Espacio.s)
+            }
+            .font(Tipo.nota)
+        }
+        .padding(Espacio.l)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Paleta.relleno, in: RoundedRectangle(cornerRadius: Radio.m, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radio.m, style: .continuous).strokeBorder(Paleta.borde))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(cambio ? "Certificado nuevo del servidor" : "Certificado propio del servidor")
+    }
+
+    private func fila(_ etiqueta: String, _ valor: String, mono: Bool = false) -> some View {
+        GridRow {
+            Text(etiqueta).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+            Text(valor)
+                .font(mono ? Tipo.monoNota : Tipo.nota)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var resultadoComparacion: some View {
+        switch comparacion {
+        case .vacia:
+            EmptyView()
+        case .invalida:
+            Text("Pega solo la huella: 64 caracteres.")
+                .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+        case .coincide:
+            Label("Coincide con la del servidor.", systemImage: "checkmark.circle.fill")
+                .font(Tipo.nota).foregroundStyle(Paleta.exitoTexto)
+        case .distinta:
+            Label("No coincide. No conectes y avisa a tu organización.", systemImage: "xmark.octagon.fill")
+                .font(Tipo.nota).foregroundStyle(Paleta.errorTexto)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func usarHuella() {
+        guard comparacion == .coincide else { return }
+        alConfiar(ficha.huella)
     }
 }

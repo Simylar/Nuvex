@@ -322,16 +322,24 @@ enum Captura {
     /// Comprobación del servidor bajo el campo, con resultados fijos y
     /// servidores ficticios: no se contacta con nadie.
     private static func muestrasVerificacion(modelo: VPNModel, sufijo: String, carpeta: String, oscuro: Bool) {
-        func cert(aceptado: Bool = true, verificacion: Int = 0, nombre: Bool = true, cadena: Int = 2,
-                  emisor: String = "DigiCert Global G2", organizacion: String? = "DigiCert Inc") -> InformeSondeo.Certificado {
-            InformeSondeo.Certificado(aceptado: aceptado, via: aceptado ? "autoridad" : "ninguna",
+        // Huella ficticia, como la de un certificado de fábrica.
+        let huella = "7f3a91c24be0d8152c6ea0f493b75d18e2a90c47b6f13e85a9d261c0f87b2e94"
+        func cert(aceptado: Bool = true, via: String? = nil, verificacion: Int = 0, nombre: Bool = true, cadena: Int = 2,
+                  emisor: String = "DigiCert Global G2", organizacion: String? = "DigiCert Inc",
+                  vence: Double = 1_804_204_799) -> InformeSondeo.Certificado {
+            InformeSondeo.Certificado(aceptado: aceptado, via: via ?? (aceptado ? "autoridad" : "ninguna"),
                                       verificacion: verificacion, nombre: nombre, autofirmado: false, cadena: cadena,
-                                      aia: true, noAntes: 1_780_000_000, noDespues: 1_804_204_799, huella: "",
+                                      aia: true, noAntes: 1_780_000_000, noDespues: vence, huella: huella,
                                       sujeto: "FGT60F0000000000", emisor: emisor, emisorOrganizacion: organizacion)
         }
         func informe(red: String = "ok", fortinet: String? = nil, cert: InformeSondeo.Certificado? = nil) -> InformeSondeo {
             InformeSondeo(red: red, tls: red == "ok" ? "ok" : nil, fortinet: fortinet, senales: [], cert: cert)
         }
+        let fabrica = cert(aceptado: false, verificacion: 19, nombre: false, cadena: 3,
+                           emisor: "fortinet-subca2001", organizacion: "Fortinet", vence: 2_714_083_199)
+        let veredictoFabrica = VeredictoServidor.interpretar(
+            direccion: DireccionServidor("vpn.oficina.example")!, trust: "system",
+            informe: informe(cert: fabrica), redDisponible: true)
         let casos: [(String, String, EstadoVerificacion, String?)] = [
             ("comprobando", "vpn.empresa.example", .comprobando(.certificado), nil),
             ("valido", "vpn.empresa.example", .lista(VeredictoServidor.interpretar(
@@ -341,10 +349,13 @@ enum Captura {
                 direccion: DireccionServidor("vpn.escuela.example:10443")!, trust: "system",
                 informe: informe(fortinet: "si", cert: cert(emisor: "Sectigo RSA", organizacion: "Sectigo Limited")),
                 redDisponible: true, grupo: "alumnos")), "alumnos"),
-            ("fabrica", "vpn.oficina.example", .lista(VeredictoServidor.interpretar(
-                direccion: DireccionServidor("vpn.oficina.example")!, trust: "system",
-                informe: informe(cert: cert(aceptado: false, verificacion: 19, nombre: false, cadena: 3,
-                                            emisor: "fortinet-subca2001", organizacion: "Fortinet")),
+            ("fabrica", "vpn.oficina.example", .lista(veredictoFabrica), nil),
+            ("comparar", "vpn.oficina.example", .lista(veredictoFabrica), nil),
+            ("confiado", "vpn.oficina.example", .lista(VeredictoServidor.interpretar(
+                direccion: DireccionServidor("vpn.oficina.example")!, trust: "sha256:" + huella,
+                informe: informe(fortinet: "si", cert: cert(via: "huella", nombre: false, cadena: 3,
+                                                            emisor: "fortinet-subca2001", organizacion: "Fortinet",
+                                                            vence: 2_714_083_199)),
                 redDisponible: true)), nil),
             ("noforti", "empresa.example", .lista(VeredictoServidor.interpretar(
                 direccion: DireccionServidor("empresa.example")!, trust: "system",
@@ -362,17 +373,30 @@ enum Captura {
             borrador.perfil.server = servidor
             borrador.perfil.username = "persona"
             borrador.password = "ficticia"
+            if nombre == "comparar" { borrador.huellaOrganizacionMuestra = huella }
+            if nombre == "confiado" { borrador.perfil.trust = "sha256:" + huella }
             if let grupo {
                 borrador.perfil.realm = grupo
                 borrador.grupoDeDireccion = grupo
-                borrador.lectura = "Usaré vpn.escuela.example en el puerto 10443, de la dirección que pegaste."
-                borrador.servidorLeido = servidor
             }
             guardar(BienvenidaView(modelo: modelo, borrador: borrador,
                                    verificacion: VerificacionServidor(estadoFijo: estado), cerrar: {})
-                .frame(width: 520, height: grupo == nil ? 700 : 900),
+                .frame(width: 520, height: grupo == nil && !["fabrica", "comparar"].contains(nombre) ? 700 : 940),
                     nombre: "alta-servidor-\(nombre)-\(sufijo)", en: carpeta, oscuro: oscuro)
         }
+        // Conexión guardada cuyo servidor presenta otro certificado.
+        let anterior = "0c47b6f13e85a9d261c0f87b2e947f3a91c24be0d8152c6ea0f493b75d18e2a9"
+        let cambio = VeredictoServidor.interpretar(
+            direccion: DireccionServidor("vpn.oficina.example")!, trust: "sha256:" + anterior,
+            informe: informe(cert: fabrica), redDisponible: true)
+        guardar(Form {
+            Section {
+                LabeledContent("Servidor", value: "vpn.oficina.example")
+                EstadoServidorVista(estado: .lista(cambio), huellaGuardada: anterior, alConfiar: { _ in })
+            }
+        }
+        .formStyle(.grouped).frame(width: 560, height: 520),
+                nombre: "ajustes-servidor-cambio-\(sufijo)", en: carpeta, oscuro: oscuro)
     }
 
     private static func capturarPapelera(en carpeta: String) {

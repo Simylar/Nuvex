@@ -21,13 +21,13 @@ struct OpcionesServidor: View {
                 Picker("Certificado del servidor", selection: confianza) {
                     Text("Verificar automáticamente").tag("system")
                     Text("Certificado incluido (Prepa)").tag("bundle")
-                    Text("Huella que te dio tu organización").tag("sha256")
+                    Text("Este certificado (huella)").tag("sha256")
                 }
                 if perfil.trust.hasPrefix("sha256:") {
                     TextField("Huella", text: huella, prompt: Text("Pega la huella completa"))
                         .font(Tipo.mono)
                     if !Validacion.huellaValida(perfil.trust) {
-                        Text("Introduce la huella completa que te dio tu organización.")
+                        Text("Pega la huella completa del certificado: son 64 caracteres.")
                             .font(Tipo.apoyo).foregroundStyle(Paleta.avisoTexto)
                     }
                 }
@@ -36,18 +36,18 @@ struct OpcionesServidor: View {
                     .fixedSize(horizontal: false, vertical: true)
                 TextField("Grupo de acceso", text: $perfil.realm, prompt: Text("Opcional; tu organización lo llama «realm»"))
                 if let grupoDeDireccion, !grupoDeDireccion.isEmpty, perfil.realm == grupoDeDireccion {
-                    Text("Tomado de la dirección que pegaste. Confírmalo con tu organización.")
+                    Text("Tomado de la dirección que pegaste.")
                         .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Toggle("Acceder a las redes de esta VPN", isOn: $perfil.manageRoutes)
                 Toggle("Resolver direcciones con esta VPN", isOn: $perfil.manageDNS)
-                Text("Estas opciones controlan las rutas y el DNS. Cámbialas solo si tu organización te lo indica o si varias VPN interfieren entre sí.")
+                Text("Cámbialas solo si tu organización te lo indica.")
                     .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
                     .fixedSize(horizontal: false, vertical: true)
             }
         } footer: {
-            Text("Certificado, grupo de acceso, rutas y DNS. Se abren solas si alguna ya está personalizada.")
+            Text("Certificado, grupo de acceso, rutas y DNS.")
                 .foregroundStyle(Paleta.textoSecundario)
         }
         .onAppear { expandida = personalizadas || solicitud > 0 }
@@ -56,9 +56,9 @@ struct OpcionesServidor: View {
 
     private var descripcionCertificado: String {
         switch perfil.trust {
-        case "system": return "Nuvex comprueba que una autoridad pública incluida en macOS emitió el certificado del servidor y que corresponde a esta dirección."
-        case "bundle": return "Usa un conjunto fijo de autoridades incluido en Nuvex, con el certificado intermedio que el servidor de Prepa no envía. Úsalo solo si tu organización te lo indica."
-        default: return "Confirma esta huella con tu organización. Nuvex solo aceptará ese certificado; si el servidor lo cambia, tendrás que actualizarla."
+        case "system": return "La opción habitual: Nuvex comprueba el certificado por ti."
+        case "bundle": return "Solo para el servidor de Prepa, si tu organización te lo indica."
+        default: return "Solo se acepta el certificado con esta huella. Si cambia, Nuvex te avisará."
         }
     }
 

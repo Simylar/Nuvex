@@ -141,30 +141,28 @@ el botón repara; si faltan datos de la persona, va al campo exacto; y ningún
 ### Verificar el servidor, fase B: comprobar y explicar
 
 - Bajo el campo Servidor, en el alta y en cada conexión de Ajustes, Nuvex
-  comprueba el servidor mientras se rellena el resto: «Buscando el
-  servidor…», «Comprobando el certificado como lo hará la VPN…» y
-  «Reconociendo la VPN Fortinet…». Sin usuario, contraseña ni ayudante.
-- Resultados con su causa: «VPN Fortinet encontrada» con emisor y
-  vencimiento; «responde, pero no es una VPN Fortinet»; «No se encuentra»;
-  certificado propio o de fábrica, intermedio que falta, caducado, para otro
-  nombre o distinto de la huella, con **Opciones del servidor**; puerto que no
-  responde, con **Usar el puerto 10443** si ahí hay una VPN Fortinet; y «No se
-  pudo comprobar desde esta red», que deja conectar.
-- Pegar una dirección del navegador deja servidor y puerto («Usaré … de la
-  dirección que pegaste») y propone el grupo de acceso de la ruta en Opciones
-  del servidor, abiertas y con la nota «Tomado de la dirección que pegaste».
-- **Conectar** espera la comprobación («Conectar espera a que termine la
-  comprobación y sigue solo»). Si el nombre no existe o no es una VPN
-  Fortinet, no pide la autorización de administrador y lleva al campo
-  Servidor. En Ajustes, **Guardar** hace lo mismo cuando cambia el servidor o
+  comprueba el servidor mientras se rellena el resto («Comprobando el
+  servidor…»). Sin usuario, contraseña ni ayudante.
+- Cada resultado es un título corto y, solo si hace falta, una frase con qué
+  hacer: «VPN Fortinet encontrada»; «Esta dirección no es una VPN Fortinet»;
+  «No existe ningún servidor con esta dirección»; intermedio que falta,
+  caducado o dirección que no coincide, con **Opciones del servidor**;
+  «El servidor no responde», o «La VPN está en el puerto 10443» con **Usar el
+  puerto 10443**; y «No se pudo comprobar ahora», que deja conectar.
+- Pegar una dirección del navegador deja servidor y puerto en el campo y
+  propone el grupo de acceso de la ruta en Opciones del servidor, abiertas y
+  con la nota «Tomado de la dirección que pegaste».
+- **Conectar** espera la comprobación («Comprobando el servidor antes de
+  conectar…»). Si el nombre no existe o no es una VPN Fortinet, no pide la
+  autorización de administrador («Corrige el servidor para continuar») y
+  lleva al campo Servidor. En Ajustes, **Guardar** hace lo mismo cuando cambia el servidor o
   la confianza.
 - Medido sin credenciales con las dos conexiones reales: las dos se reconocen
   como VPN Fortinet con su confianza actual; con «Verificar automáticamente»,
   una se explicaría como certificado de fábrica y la otra como intermedio que
   falta, lo que corresponde a las fases C y D.
-- Fuera de esta fase, según lo aprobado: la ficha **Confiar en este
-  servidor** (fase C) y completar el intermedio (fase D). Hasta entonces, un
-  certificado rechazado avisa y deja conectar.
+- Completar el intermedio queda para la fase D; hasta entonces avisa y deja
+  conectar.
 - Pruebas: `tests/test_sondeo.sh` (sondeo frente al motor con servidores
   locales; detecta una expectativa falsa en ambos) y
   `tests/test_verificacion_servidor.sh` (lectura, veredictos, espera de
@@ -199,6 +197,39 @@ icono nuevo para la barra de menús.
   verde (#3FA227); el resto es plantilla y lo colorea macOS. Con «Reducir
   movimiento» se usa un fotograma fijo.
 
+
+### Verificar el servidor, fase C: certificado propio en un clic
+
+- Criterio: la persona decide con el mínimo esfuerzo; lo técnico queda
+  plegado. Un certificado de fábrica, autofirmado o de una autoridad propia
+  muestra bajo Servidor «¿Confías en este servidor?», una frase («Usa un
+  certificado propio, algo habitual en VPN de empresa. Confía solo si es la
+  dirección que te dio tu organización.») y **Confiar en este servidor**.
+- **Detalles del certificado**, plegado: tipo, emisor, validez y huella en
+  bloques, y **Comparar con la huella de mi organización**, que acepta la
+  huella con espacios, dos puntos, mayúsculas o la etiqueta de OpenSSL.
+  **Usar esta huella** solo se activa si coincide; si no, «No coincide. No
+  conectes y avisa a tu organización».
+- Confiar guarda la huella del certificado mostrado (la confianza por huella
+  que ya existía) y repite la comprobación: «VPN Fortinet encontrada ·
+  Confías en este servidor». Nuvex nunca confía por su cuenta.
+- Sin decidir, **Conectar** no pide la autorización de administrador:
+  «Indica si confías en este servidor para continuar». En Ajustes, **Guardar**
+  hace lo mismo si cambia el servidor o la confianza.
+- Conexión guardada con huella cuyo servidor presenta otro certificado:
+  «El certificado del servidor cambió», «Suele ser una renovación. Acéptalo
+  solo si tu organización confirma el cambio.» y **Aceptar el nuevo
+  certificado**; las huellas anterior y nueva, plegadas. Nada se reemplaza
+  sin esa acción. Si el motor lo rechaza al conectar, la fila dice lo mismo
+  con **Revisar…**.
+- Una huella pegada a mano que no coincide solo avisa («El certificado del
+  servidor no es el elegido»); no se ofrece confiar en otro.
+- Pruebas: veredictos, ficha, normalización de huellas y fallo del motor en
+  `tests/test_verificacion_servidor.sh`; en `tests/test_interaccion.sh`,
+  **Confiar en este servidor** y **Usar esta huella** pulsados con eventos
+  locales (coincide y no coincide). Muestras `alta-servidor-fabrica`,
+  `-comparar`, `-confiado` y `ajustes-servidor-cambio` en claro y oscuro.
+  Pendiente de validación manual: VoiceOver y el flujo con una conexión real.
 ### Diferencias con el prototipo
 
 - Se conservan el campo Nombre, «Mostrar en la barra de menús»,

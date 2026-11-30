@@ -169,6 +169,16 @@ confianza o la red (cualquier cambio de ruta o de interfaces). El sondeo se ejec
 con un límite de 20 s; sin resultado, el estado es «No se pudo comprobar
 ahora» y no se guarda. En el entorno aislado no se contacta con nadie.
 
+Un certificado rechazado de fábrica, autofirmado o de una autoridad propia
+(códigos 2, 18, 19, 20 y 21, salvo un intermedio que falta) lleva una
+`FichaCertificado` con su huella. La vista ofrece confiar en ella: la conexión
+pasa a `sha256:<huella>`, la confianza por huella ya existente, y se repite la
+comprobación. Mientras falte esa decisión, `pideDecision` detiene Conectar y
+Guardar antes de la autorización. Con una huella guardada, un certificado
+distinto se presenta como «cambió» con ambas huellas; el motor lo rechaza y
+`Fallo.conHuellaFijada` lo explica igual en la fila. Nada cambia la huella sin
+una acción de la persona.
+
 Conectar (alta) y Guardar con un servidor o confianza cambiados (Ajustes)
 esperan la comprobación en curso, o la adelantan si aún esperaba a que se
 terminara de escribir. Solo dos fallos seguros detienen la acción antes del

@@ -25,11 +25,9 @@ struct VerificacionServidorChecks {
         let pegada = LecturaServidor.leer("https://vpn.escuela.edu.mx:10443/alumnos?lang=es")
         precondition(pegada?.servidor == "vpn.escuela.edu.mx:10443")
         precondition(pegada?.grupo == "alumnos")
-        precondition(pegada?.descripcion == "Usaré vpn.escuela.edu.mx en el puerto 10443, de la dirección que pegaste.")
 
         let login = LecturaServidor.leer("https://vpn.empresa.com/remote/login?lang=en")
         precondition(login?.servidor == "vpn.empresa.com" && login?.grupo == nil)
-        precondition(login?.descripcion == "Usaré vpn.empresa.com, de la dirección que pegaste.")
         precondition(LecturaServidor.leer("https://vpn.empresa.com/remote/saml/start")?.grupo == nil)
         precondition(LecturaServidor.leer("vpn.empresa.com:10443/")?.servidor == "vpn.empresa.com:10443")
         precondition(LecturaServidor.leer("http://vpn.empresa.com")?.servidor == "vpn.empresa.com",
@@ -40,7 +38,7 @@ struct VerificacionServidorChecks {
         let conDatos = LecturaServidor.leer("https://ana:secreto@vpn.empresa.com/remote/login?token=abc123#x")
         precondition(conDatos?.servidor == "vpn.empresa.com")
         for dato in ["ana", "secreto", "abc123"] {
-            precondition(!(conDatos?.descripcion.contains(dato) ?? true), dato)
+            precondition(!(conDatos.map { "\($0)" }?.contains(dato) ?? true), dato)
             precondition(!(conDatos?.servidor.contains(dato) ?? true), dato)
         }
         for texto in ["https://vpn.escuela.edu.mx:10443/alumnos?lang=es", "https://vpn.empresa.com/remote/login",
@@ -86,10 +84,11 @@ struct VerificacionServidorChecks {
     static func certificado(aceptado: Bool = true, via: String = "autoridad", verificacion: Int = 0,
                             nombre: Bool = true, autofirmado: Bool = false, cadena: Int = 2, aia: Bool = true,
                             sujeto: String = "vpn.empresa.com", emisor: String = "Prueba CA",
-                            organizacion: String? = "DigiCert Inc") -> InformeSondeo.Certificado {
+                            organizacion: String? = "DigiCert Inc",
+                            huella: String = String(repeating: "c", count: 64)) -> InformeSondeo.Certificado {
         InformeSondeo.Certificado(aceptado: aceptado, via: via, verificacion: verificacion, nombre: nombre,
                                   autofirmado: autofirmado, cadena: cadena, aia: aia,
-                                  noAntes: 1_700_000_000, noDespues: 1_804_204_799, huella: "aa",
+                                  noAntes: 1_700_000_000, noDespues: 1_804_204_799, huella: huella,
                                   sujeto: sujeto, emisor: emisor, emisorOrganizacion: organizacion)
     }
 
@@ -108,24 +107,25 @@ struct VerificacionServidorChecks {
 
         let valido = v(informe(fortinet: "si", cert: certificado()))
         precondition(valido.tono == .ok && !valido.bloquea)
-        precondition(valido.titulo == "VPN Fortinet encontrada")
-        precondition(valido.detalle == "Certificado válido para vpn.empresa.com, emitido por DigiCert Inc. Vence en marzo de 2027.",
-                     valido.detalle)
+        precondition(valido.titulo == "VPN Fortinet encontrada" && valido.detalle.isEmpty, valido.detalle)
         let otroPuerto = v(informe(fortinet: "si", cert: certificado()), direccion: DireccionServidor("vpn.empresa.com:10443"),
                            grupo: "alumnos")
         precondition(otroPuerto.titulo == "VPN Fortinet encontrada en el puerto 10443")
-        precondition(otroPuerto.detalle.hasSuffix("«alumnos» parece un grupo de acceso: está en Opciones del servidor para que lo confirmes."))
+        // El grupo de acceso se señala en Opciones del servidor, no aquí.
+        precondition(!otroPuerto.detalle.contains("alumnos"))
         let porHuella = v(informe(fortinet: "si", cert: certificado(via: "huella", nombre: false)), trust: "sha256:" + String(repeating: "a", count: 64))
-        precondition(porHuella.tono == .ok && porHuella.detalle.hasPrefix("El certificado coincide con la huella guardada."))
+        precondition(porHuella.tono == .ok && porHuella.titulo == "VPN Fortinet encontrada")
+        precondition(porHuella.detalle == "Confías en este servidor.")
 
         // Fallos seguros: detienen Conectar antes de la autorización.
         let web = v(informe(fortinet: "no", cert: certificado()))
-        precondition(web.tono == .error && web.bloquea && web.titulo == "vpn.empresa.com responde, pero no es una VPN Fortinet")
+        precondition(web.tono == .error && web.bloquea && web.titulo == "Esta dirección no es una VPN Fortinet")
         let noExiste = v(informe(red: "noExiste", tls: nil))
-        precondition(noExiste.bloquea && noExiste.titulo == "No se encuentra vpn.empresa.com")
+        precondition(noExiste.bloquea && noExiste.titulo == "No existe ningún servidor con esta dirección")
         // Sin red, «no existe» no se puede afirmar.
         let sinRed = v(informe(red: "noExiste", tls: nil), red: false)
-        precondition(!sinRed.bloquea && sinRed.tono == .info && sinRed.titulo == "No se pudo comprobar desde esta red")
+        precondition(!sinRed.bloquea && sinRed.tono == .info && sinRed.titulo == "No se pudo comprobar ahora")
+        precondition(sinRed.detalle == "Puedes conectar igualmente.")
 
         // Dudas: avisan y dejan conectar.
         for dudoso in [v(nil), v(informe(red: "sinResolver", tls: nil)), v(informe(red: "soloIPv6", tls: nil)),
@@ -134,49 +134,101 @@ struct VerificacionServidorChecks {
             precondition(!dudoso.bloquea, dudoso.titulo)
         }
         precondition(v(nil).titulo == "No se pudo comprobar ahora")
-        precondition(v(informe(red: "soloIPv6", tls: nil)).titulo == "vpn.empresa.com solo tiene dirección IPv6")
-        precondition(v(informe(red: "sinRespuesta", tls: nil)).titulo == "vpn.empresa.com no responde en el puerto 443")
+        precondition(v(informe(red: "soloIPv6", tls: nil)).titulo == "No se podrá conectar desde esta red")
+        precondition(v(informe(red: "sinRespuesta", tls: nil)).titulo == "El servidor no responde")
+        precondition(v(informe(red: "sinRespuesta", tls: nil)).detalle.contains("vpn.empresa.com:puerto"))
         precondition(v(informe(red: "sinRespuesta", tls: nil), red: false).tono == .info)
 
         // Puerto alterno: solo con una VPN Fortinet y certificado aceptado.
         let alterno = v(informe(red: "sinRespuesta", tls: nil), alterno: informe(fortinet: "si", cert: certificado()))
-        precondition(alterno.accion == .usarPuerto(10443) && alterno.titulo == "La VPN responde en el puerto 10443")
+        precondition(alterno.accion == .usarPuerto(10443) && alterno.titulo == "La VPN está en el puerto 10443")
         let alternoDudoso = v(informe(red: "rechazada", tls: nil), alterno: informe(cert: certificado(aceptado: false)))
         precondition(alternoDudoso.accion == nil)
 
-        // Certificados que la VPN rechazará: avisan con Opciones del servidor.
+        // Certificado propio: ficha para decidir, sin confiar por su cuenta.
         let fabrica = v(informe(cert: certificado(aceptado: false, via: "ninguna", verificacion: 19, nombre: false,
                                                   cadena: 3, aia: false, sujeto: "FGT60F", emisor: "fortinet-subca2001",
                                                   organizacion: "Fortinet")))
-        precondition(fabrica.titulo == "Este servidor usa su propio certificado" && fabrica.accion == .opciones)
-        precondition(fabrica.detalle.contains("certificado de fábrica de FortiGate") && !fabrica.bloquea)
+        precondition(fabrica.titulo == "¿Confías en este servidor?" && fabrica.accion == nil)
+        precondition(fabrica.pideDecision && !fabrica.bloquea && fabrica.tono == .aviso)
+        precondition(fabrica.ficha == FichaCertificado(
+            tipo: .propio, explicacion: "Certificado de fábrica de FortiGate, sin el nombre vpn.empresa.com.",
+            emitidoPor: "Fortinet (certificado de fábrica)", validoHasta: "marzo de 2027",
+            huella: String(repeating: "c", count: 64)), String(describing: fabrica.ficha))
+        precondition(fabrica.detalle == FichaCertificado.introduccion)
         let autofirmado = v(informe(cert: certificado(aceptado: false, verificacion: 18, nombre: true, autofirmado: true,
                                                       organizacion: nil)))
-        precondition(autofirmado.titulo == "Este servidor usa su propio certificado")
+        precondition(autofirmado.titulo == "¿Confías en este servidor?" && autofirmado.pideDecision)
+        precondition(autofirmado.ficha?.emitidoPor == "Prueba CA")
+        // Una autoridad propia, con la cadena completa: también se decide.
+        let propia = v(informe(cert: certificado(aceptado: false, verificacion: 20, cadena: 2, aia: true,
+                                                 organizacion: "Empresa interna")))
+        precondition(propia.pideDecision && propia.ficha?.explicacion == "Emitido por Empresa interna, una autoridad propia.")
+        // Sin una huella legible no se puede ofrecer confiar: solo avisa.
+        let sinHuella = v(informe(cert: certificado(aceptado: false, verificacion: 18, autofirmado: true, huella: "aa")))
+        precondition(!sinHuella.pideDecision && sinHuella.ficha == nil && sinHuella.accion == .opciones)
+        // De fábrica o autofirmado, pero con otra causa de rechazo: no se ofrece confiar.
+        let fabricaSinIntermedio = v(informe(cert: certificado(aceptado: false, verificacion: 20, nombre: false,
+                                                               cadena: 1, aia: true, organizacion: "Fortinet")))
+        precondition(!fabricaSinIntermedio.pideDecision
+                     && fabricaSinIntermedio.titulo == "El servidor no envía su certificado completo")
+        let fabricaCaducado = v(informe(cert: certificado(aceptado: false, verificacion: 10, nombre: false,
+                                                          organizacion: "Fortinet")))
+        precondition(!fabricaCaducado.pideDecision && fabricaCaducado.titulo == "El certificado del servidor caducó")
+        let autofirmadoCaducado = v(informe(cert: certificado(aceptado: false, verificacion: 10, autofirmado: true)))
+        precondition(!autofirmadoCaducado.pideDecision)
+
+        // Certificados que la VPN rechazará y no se arreglan confiando: avisan.
         let incompleto = v(informe(cert: certificado(aceptado: false, verificacion: 20, cadena: 1, aia: true,
                                                      emisor: "RapidSSL TLS RSA CA G1")))
         precondition(incompleto.titulo == "El servidor no envía su certificado completo")
-        precondition(incompleto.detalle.contains("DigiCert Inc"))
+        precondition(incompleto.detalle.contains("Opciones del servidor"))
         let incompleto21 = v(informe(cert: certificado(aceptado: false, verificacion: 21, cadena: 1, aia: true)))
         precondition(incompleto21.titulo == "El servidor no envía su certificado completo")
-        // Con la cadena enviada y raíz desconocida no es un intermedio que falta.
-        let propia = v(informe(cert: certificado(aceptado: false, verificacion: 20, cadena: 2, aia: true,
-                                                 organizacion: "Empresa interna")))
-        precondition(propia.titulo == "La VPN no aceptará el certificado de este servidor")
+        precondition(v(informe(cert: certificado(aceptado: false, verificacion: 7))).titulo
+                     == "La VPN no aceptará el certificado de este servidor")
         let caducado = v(informe(cert: certificado(aceptado: false, verificacion: 10)))
         precondition(caducado.titulo == "El certificado del servidor caducó")
         precondition(v(informe(cert: certificado(aceptado: false, verificacion: 9))).titulo
                      == "El certificado del servidor aún no es válido")
         let otroNombre = v(informe(cert: certificado(aceptado: false, nombre: false, sujeto: "otro.example")))
-        precondition(otroNombre.titulo == "El certificado no es para vpn.empresa.com")
+        precondition(otroNombre.titulo == "Revisa la dirección del servidor")
         precondition(otroNombre.detalle.contains("otro.example"))
         let huellaDistinta = v(informe(cert: certificado(aceptado: false, verificacion: 19, nombre: false,
                                                          organizacion: "Fortinet")),
                                trust: "sha256:" + String(repeating: "b", count: 64))
-        precondition(huellaDistinta.titulo == "El certificado no coincide con la huella guardada")
-        for aviso in [fabrica, autofirmado, incompleto, propia, caducado, otroNombre, huellaDistinta] {
-            precondition(aviso.tono == .aviso && !aviso.bloquea && aviso.accion == .opciones, aviso.titulo)
+        precondition(huellaDistinta.titulo == "El certificado del servidor no es el elegido")
+        precondition(huellaDistinta.ficha?.tipo == .distinta(anterior: String(repeating: "b", count: 64))
+                     && !huellaDistinta.pideDecision)
+        for aviso in [incompleto, caducado, otroNombre, huellaDistinta] {
+            precondition(aviso.tono == .aviso && !aviso.bloquea && aviso.accion == .opciones && !aviso.pideDecision,
+                         aviso.titulo)
         }
+
+        // Huellas copiadas de cualquier sitio.
+        let h = String(repeating: "ab", count: 32)
+        precondition(FichaCertificado.normalizada(h.uppercased()) == h)
+        let conPuntos = stride(from: 0, to: 64, by: 2).map { i -> String in
+            let a = h.index(h.startIndex, offsetBy: i); return String(h[a..<h.index(a, offsetBy: 2)]) }
+        precondition(FichaCertificado.normalizada("SHA256 Fingerprint=" + conPuntos.joined(separator: ":").uppercased()) == h)
+        precondition(FichaCertificado.normalizada("sha256:" + h) == h)
+        precondition(FichaCertificado.normalizada("  " + h + "\n") == h)
+        precondition(FichaCertificado.normalizada(conPuntos.joined(separator: " ")) == h)
+        // Nada de extraer una huella de un texto mayor ni de admitir otros caracteres.
+        for mala in ["abc", "", String(h.prefix(32)) + "zz" + String(h.suffix(32)), h + " " + h,
+                     "huella: " + h, h + "0", "sha256:" + h.dropLast()] {
+            precondition(FichaCertificado.normalizada(String(mala)) == nil, String(mala))
+        }
+        precondition(FichaCertificado.agrupada("0123456789abcdef") == "0123 4567 89ab cdef")
+
+        // Con una huella fijada, el rechazo del motor es un certificado cambiado.
+        let rechazo = Fallo.interpretar("Gateway certificate validation failed")
+        let cambio = Fallo.conHuellaFijada(rechazo, trust: "sha256:" + h)
+        precondition(cambio.titulo == "El certificado del servidor cambió" && cambio.codigo == .certificado
+                     && cambio.accion == .ajustes("Revisar…"))
+        precondition(Fallo.conHuellaFijada(rechazo, trust: "system") == rechazo)
+        let otro = Fallo.interpretar("Could not authenticate to gateway")
+        precondition(Fallo.conHuellaFijada(otro, trust: "sha256:" + h) == otro)
         precondition(VeredictoServidor.mesYAnio(1_804_204_799) == "marzo de 2027")
     }
 

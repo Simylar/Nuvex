@@ -121,11 +121,7 @@ struct BienvenidaView: View {
         .onChange(of: borrador.perfil.server) { anterior, nuevo in
             // Pegar una dirección completa la lee al momento; al escribir, al
             // salir del campo, para no recortar lo que aún se está tecleando.
-            if nuevo.count - anterior.count > 1 {
-                leerDireccion()
-            } else if borrador.lectura != nil, nuevo != borrador.servidorLeido {
-                borrador.lectura = nil
-            }
+            if nuevo.count - anterior.count > 1 { leerDireccion() }
             avisoComprobacion = nil
         }
         .onChange(of: foco) { anterior, _ in
@@ -209,12 +205,8 @@ struct BienvenidaView: View {
                 if let aviso = error(.servidor) {
                     AvisoCampoAlta(aviso)
                 } else {
-                    if let lectura = borrador.lectura {
-                        Label(lectura, systemImage: "info.circle.fill")
-                            .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    EstadoServidorVista(estado: verificacion.estado, alAccion: accionVerificacion)
+                    EstadoServidorVista(estado: verificacion.estado, alAccion: accionVerificacion,
+                                        alConfiar: confiar, huellaOrganizacionInicial: borrador.huellaOrganizacionMuestra)
                 }
                 TextField("Usuario", text: $borrador.perfil.username)
                     .textContentType(.username).focused($foco, equals: .usuario)
@@ -262,7 +254,7 @@ struct BienvenidaView: View {
                 if esperandoComprobacion {
                     HStack(spacing: Espacio.m) {
                         ProgressView().controlSize(.small)
-                        Text("Conectar espera a que termine la comprobación y sigue solo.")
+                        Text("Comprobando el servidor antes de conectar…")
                             .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
                     }
                     .accessibilityElement(children: .combine)
@@ -330,8 +322,13 @@ struct BienvenidaView: View {
             esperandoComprobacion = false
             guard perfilParaGuardar.server == servidor, perfilParaGuardar.trust == trust else { return }
             if let veredicto, veredicto.bloquea {
-                avisoComprobacion = "Nuvex no pide la autorización de administrador: primero corrige el servidor."
+                avisoComprobacion = "Corrige el servidor para continuar."
                 foco = .servidor
+                return
+            }
+            // La VPN rechazaría el certificado: primero la decisión de la persona.
+            if let veredicto, veredicto.pideDecision {
+                avisoComprobacion = "Indica si confías en este servidor para continuar."
                 return
             }
             guardarYConectar()
@@ -363,14 +360,18 @@ struct BienvenidaView: View {
     /// ruta que parece un grupo de acceso se propone en Opciones del servidor.
     private func leerDireccion() {
         guard let lectura = LecturaServidor.leer(borrador.perfil.server) else { return }
-        borrador.servidorLeido = lectura.servidor
         borrador.perfil.server = lectura.servidor
-        borrador.lectura = lectura.descripcion
         if let grupo = lectura.grupo, Validacion.vacio(borrador.perfil.realm) {
             borrador.perfil.realm = grupo
             borrador.grupoDeDireccion = grupo
             solicitudOpciones += 1
         }
+    }
+
+    /// Confiar en el certificado de la tarjeta: la conexión usará su huella.
+    private func confiar(_ huella: String) {
+        borrador.perfil.trust = "sha256:" + huella
+        avisoComprobacion = nil
     }
 
     private func accionVerificacion(_ accion: VeredictoServidor.Accion) {

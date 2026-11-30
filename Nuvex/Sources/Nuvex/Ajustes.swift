@@ -1001,7 +1001,6 @@ private struct DetalleConexion: View {
     @StateObject private var verificacion = VerificacionServidor()
     @State private var esperandoComprobacion = false
     @State private var avisoComprobacion: String?
-    @State private var lectura: (texto: String, servidor: String)?
     @State private var grupoDeDireccion: String?
 
     private var id: String { perfil.id }
@@ -1070,8 +1069,12 @@ private struct DetalleConexion: View {
             esperandoComprobacion = false
             guard perfil.server == servidor, perfil.trust == trust else { return }
             if let veredicto, veredicto.bloquea {
-                avisoComprobacion = "No se guardó: primero corrige el servidor."
+                avisoComprobacion = "Corrige el servidor para guardar."
                 foco = .servidor
+                return
+            }
+            if let veredicto, veredicto.pideDecision {
+                avisoComprobacion = "Indica si confías en este servidor para guardar."
                 return
             }
             guardarConexion()
@@ -1083,11 +1086,7 @@ private struct DetalleConexion: View {
     private func servidorCambio(_ anterior: String, _ nuevo: String) {
         borradores.tocados.insert(id + ".server")
         avisoComprobacion = nil
-        if nuevo.count - anterior.count > 1 {
-            leerDireccion()
-        } else if let lectura, nuevo != lectura.servidor {
-            self.lectura = nil
-        }
+        if nuevo.count - anterior.count > 1 { leerDireccion() }
     }
 
     private func comprobarServidor() {
@@ -1103,12 +1102,23 @@ private struct DetalleConexion: View {
     private func leerDireccion() {
         guard let leida = LecturaServidor.leer(perfil.server) else { return }
         perfil.server = leida.servidor
-        lectura = (leida.descripcion, leida.servidor)
         if let grupo = leida.grupo, Validacion.vacio(perfil.realm) {
             perfil.realm = grupo
             grupoDeDireccion = grupo
             solicitudOpciones += 1
         }
+    }
+
+    /// La huella aceptada al guardar la conexión, mientras el formulario la conserve.
+    private var huellaGuardada: String? {
+        guard let trust = guardado?.trust, trust.hasPrefix("sha256:"), trust == perfil.trust else { return nil }
+        return String(trust.dropFirst(7))
+    }
+
+    /// Confiar en el certificado de la tarjeta; se aplica al guardar.
+    private func confiar(_ huella: String) {
+        perfil.trust = "sha256:" + huella
+        avisoComprobacion = nil
     }
 
     private func accionVerificacion(_ accion: VeredictoServidor.Accion) {
@@ -1298,12 +1308,8 @@ private struct DetalleConexion: View {
                         && Validacion.servidorValido(perfil.server.trimmingCharacters(in: .whitespaces)) {
                         AvisoCampo(Validacion.avisoIPv6)
                     }
-                    if let lectura {
-                        Label(lectura.texto, systemImage: "info.circle.fill")
-                            .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    EstadoServidorVista(estado: verificacion.estado, alAccion: accionVerificacion)
+                    EstadoServidorVista(estado: verificacion.estado, huellaGuardada: huellaGuardada,
+                                        alAccion: accionVerificacion, alConfiar: confiar)
                     TextField("Usuario", text: $perfil.username, prompt: Text("usuario"))
                         .textContentType(.username)
                         .focused($foco, equals: .usuario)
@@ -1426,7 +1432,7 @@ private struct DetalleConexion: View {
             } else if esperandoComprobacion {
                 HStack(spacing: Espacio.s) {
                     ProgressView().controlSize(.small)
-                    Text("Guardar espera a que termine la comprobación del servidor y sigue solo.")
+                    Text("Comprobando el servidor antes de guardar…")
                 }
                 .foregroundStyle(Paleta.textoSecundario)
             } else if let avisoComprobacion {

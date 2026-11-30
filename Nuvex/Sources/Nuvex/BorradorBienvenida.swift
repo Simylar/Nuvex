@@ -13,11 +13,10 @@ final class BorradorBienvenida: ObservableObject {
     @Published var error: String?
     @Published var resumen: ResumenGuardado?
     var conexionCompletada = false
-    /// «Usaré … de la dirección que pegaste», mientras el servidor siga así.
-    @Published var lectura: String?
-    var servidorLeido: String?
     /// Grupo de acceso tomado de la dirección pegada, para que se confirme.
     @Published var grupoDeDireccion: String?
+    /// Solo para las muestras: la tarjeta del certificado abierta en la comparación.
+    var huellaOrganizacionMuestra: String?
     /// La comprobación del servidor sigue con el borrador al reabrir la ventana.
     lazy var verificacion = VerificacionServidor()
 

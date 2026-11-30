@@ -643,6 +643,15 @@ struct Fallo: Equatable {
         detalle: "Nuvex pidió detener el intento, pero el túnel no confirmó que se detuviera. Nuvex vuelve a comprobarlo.",
         accion: .ninguna)
 
+    /// Con una huella fijada, el único certificado que la VPN rechaza es otro
+    /// distinto del aceptado: se dice así y se lleva a revisarlo.
+    static func conHuellaFijada(_ fallo: Fallo, trust: String?) -> Fallo {
+        guard fallo.codigo == .certificado, let trust, trust.hasPrefix("sha256:") else { return fallo }
+        return Fallo(titulo: "El certificado del servidor cambió",
+                     detalle: "Revísalo antes de aceptarlo.",
+                     accion: .ajustes("Revisar…"), codigo: .certificado)
+    }
+
     /// Clasifica la salida del motor (openfortivpn y nuvexctl). La salida
     /// original queda en el registro para diagnóstico.
     static func interpretar(_ salida: String, codigoCancelado: Bool = false) -> Fallo {

@@ -762,12 +762,13 @@ final class VPNModel: ObservableObject {
             guard case .failure(let e) = resultado else { return }
             usoCorreo.cancelar()
             inicioConexion.removeValue(forKey: id)
-            estados[id] = .error(e.falloParaFila)
-            if e.falloParaFila.accion == .ninguna { programarComprobacion(id) }
+            let fallo = Fallo.conHuellaFijada(e.falloParaFila, trust: profiles.first { $0.id == id }?.trust)
+            estados[id] = .error(fallo)
+            if fallo.accion == .ninguna { programarComprobacion(id) }
             let avisarAutomaticamente = automaticamente &&
                 (EntornoNuvex.defaults.object(forKey: "avisarDesconexion") as? Bool ?? true)
             if reconexionesDesdeAviso.remove(id) != nil || avisarAutomaticamente {
-                VPNNotifications.shared.reconexionFallida(id: id, name: vpn.name, fallo: e.falloParaFila)
+                VPNNotifications.shared.reconexionFallida(id: id, name: vpn.name, fallo: fallo)
             }
         }
         refrescar()

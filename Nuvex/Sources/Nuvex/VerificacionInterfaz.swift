@@ -54,6 +54,7 @@ enum VerificacionInterfaz {
         ventana.orderOut(nil)
         comprobarAltaEnCurso()
         comprobarDesplegable()
+        comprobarTarjetaCertificado()
         var origenComprobado = false
         Task {
             await comprobarOrigenCodigo()
@@ -1120,6 +1121,60 @@ enum VerificacionInterfaz {
     }
 
     /// El título de un desplegable lo abre y lo cierra, no solo la flecha.
+    /// La tarjeta del certificado: confiar usa la huella mostrada, y «Usar
+    /// esta huella» solo actúa si la de la organización coincide.
+    private static func comprobarTarjetaCertificado() {
+        let huella = String(repeating: "7f3a91c2", count: 8)
+        let ficha = FichaCertificado(tipo: .propio, explicacion: "Es el certificado de fábrica de FortiGate.",
+                                     emitidoPor: "Fortinet (certificado de fábrica)", validoHasta: "enero de 2056",
+                                     huella: huella)
+        func pulsar(_ titulo: String, inicial: String?) -> (confiadas: [String], boton: NSRect) {
+            var confiadas: [String] = []
+            let host = NSHostingView(rootView: Form {
+                Section {
+                    TarjetaCertificado(ficha: ficha, alConfiar: { confiadas.append($0) },
+                                       huellaOrganizacionInicial: inicial)
+                }
+            }.formularioNuvex())
+            let ventana = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 720),
+                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            ventana.isReleasedWhenClosed = false
+            ventana.contentView = host
+            ventana.makeKeyAndOrderFront(nil)
+            defer { ventana.orderOut(nil) }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            // El botón de la tarjeta, el control más alto bajo su texto (los
+            // detalles van debajo): se pulsa con eventos locales en su centro,
+            // como lo haría el ratón. Se busca por su anillo de foco, que
+            // existe aunque esté desactivado.
+            let botones = descendientes(host)
+                .filter { String(describing: type(of: $0)) == "_FocusRingView" }
+                .map { $0.convert($0.bounds, to: nil) }
+                .filter { $0.height >= 18 && $0.height <= 34 && $0.width < host.bounds.width * 0.6 }
+            guard let marco = botones.max(by: { $0.minY < $1.minY }) else {
+                preconditionFailure("la tarjeta debe mostrar «\(titulo)»")
+            }
+            let punto = NSPoint(x: marco.midX, y: marco.midY)
+            for tipo in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let evento = NSEvent.mouseEvent(with: tipo, location: punto, modifierFlags: [], timestamp: 0,
+                                                windowNumber: ventana.windowNumber, context: nil,
+                                                eventNumber: 0, clickCount: 1, pressure: tipo == .leftMouseDown ? 1 : 0)!
+                ventana.sendEvent(evento)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            return (confiadas, marco)
+        }
+        precondition(pulsar("Confiar en este servidor", inicial: nil).confiadas == [huella],
+                     "confiar debe usar la huella del certificado mostrado")
+        let coincide = pulsar("Usar esta huella", inicial: huella.uppercased())
+        precondition(coincide.confiadas == [huella],
+                     "una huella de la organización que coincide se usa tal cual la guarda Nuvex")
+        // El mismo botón, en el mismo sitio, desactivado: pulsarlo no confía.
+        let distinta = pulsar("Usar esta huella", inicial: String(repeating: "0", count: 64))
+        precondition(distinta.boton == coincide.boton, "la pulsación debe caer en «Usar esta huella»")
+        precondition(distinta.confiadas.isEmpty, "una huella que no coincide no se puede usar")
+    }
+
     private static func comprobarDesplegable() {
         final class Estado: ObservableObject { @Published var abierto = false }
         struct Prueba: View {

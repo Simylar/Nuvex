@@ -1,6 +1,7 @@
 """Servidor HTTPS de prueba en 127.0.0.1 para tests/test_sondeo.sh.
 
 Uso: servidor_tls_prueba.py MODO CADENA.pem CLAVE.pem
+     servidor_tls_prueba.py publica DIRECTORIO -
 Modos:
   fortinet  responde como un FortiGate sin credenciales: /remote/login redirige
             a ?lang=en y /remote/info devuelve el XML <info><api …/></info>.
@@ -10,11 +11,14 @@ Modos:
   trozos    una web que responde 404 por trozos (chunked), completa.
   cortada   igual, pero cierra TLS limpiamente antes del trozo final.
   mudo      acepta la conexión y nunca responde (servidor lento).
+  publica   HTTP sin TLS: sirve los archivos de DIRECTORIO, como la dirección
+            caIssuers de una autoridad que publica sus intermedios.
 Escribe el puerto elegido en la primera línea de la salida y sigue en marcha
 hasta que se le detenga. No usa la red: solo la interfaz de bucle local.
 """
 
 import http.server
+import os
 import socket
 import ssl
 import sys
@@ -84,6 +88,29 @@ class Cortada(Trozos):
     cortar = True
 
 
+class Publica(http.server.BaseHTTPRequestHandler):
+    directorio = "."
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        nombre = self.path.lstrip("/")
+        ruta = os.path.join(self.directorio, nombre)
+        if "/" in nombre or not nombre or not os.path.isfile(ruta):
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        with open(ruta, "rb") as archivo:
+            cuerpo = archivo.read()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/pkix-cert")
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.end_headers()
+        self.wfile.write(cuerpo)
+
+
 def mudo(sock):
     conexiones = []
     while True:
@@ -99,6 +126,12 @@ def main():
         sock.listen(8)
         print(sock.getsockname()[1], flush=True)
         mudo(sock)
+        return
+    if modo == "publica":
+        Publica.directorio = cadena
+        servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Publica)
+        print(servidor.server_address[1], flush=True)
+        servidor.serve_forever()
         return
     manejador = {"fortinet": Fortinet, "web": Web, "redirige": Redirige,
                   "trozos": Trozos, "cortada": Cortada}[modo]

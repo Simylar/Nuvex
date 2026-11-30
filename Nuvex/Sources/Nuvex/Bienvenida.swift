@@ -123,7 +123,10 @@ struct BienvenidaView: View {
             // salir del campo, para no recortar lo que aún se está tecleando.
             if nuevo.count - anterior.count > 1 { leerDireccion() }
             avisoComprobacion = nil
+            // El intermedio completado era de otro servidor.
+            if borrador.perfil.trust.hasPrefix(VPNProfile.prefijoIntermedio) { borrador.perfil.trust = "system" }
         }
+        .onChange(of: verificacion.estado) { _, estado in completarCadena(estado.veredicto) }
         .onChange(of: foco) { anterior, _ in
             if anterior == .servidor { leerDireccion() }
         }
@@ -320,7 +323,10 @@ struct BienvenidaView: View {
         Task { @MainActor in
             let veredicto = await verificacion.confirmar(servidor: servidor, trust: trust)
             esperandoComprobacion = false
-            guard perfilParaGuardar.server == servidor, perfilParaGuardar.trust == trust else { return }
+            // La cadena completada mientras tanto no cambia lo que se pidió.
+            completarCadena(veredicto)
+            guard perfilParaGuardar.server == servidor,
+                  [trust, veredicto?.trustCompletada].contains(perfilParaGuardar.trust) else { return }
             if let veredicto, veredicto.bloquea {
                 avisoComprobacion = "Corrige el servidor para continuar."
                 foco = .servidor
@@ -366,6 +372,14 @@ struct BienvenidaView: View {
             borrador.grupoDeDireccion = grupo
             solicitudOpciones += 1
         }
+    }
+
+    /// Nuvex completó la cadena del servidor con un intermedio verificado: la
+    /// conexión lo guarda, sin preguntar. Nunca sustituye una huella elegida.
+    private func completarCadena(_ veredicto: VeredictoServidor?) {
+        guard let completada = veredicto?.trustCompletada, borrador.perfil.confianzaAutomatica,
+              borrador.perfil.trust != completada else { return }
+        borrador.perfil.trust = completada
     }
 
     /// Confiar en el certificado de la tarjeta: la conexión usará su huella.

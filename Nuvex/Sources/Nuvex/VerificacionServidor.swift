@@ -67,12 +67,12 @@ struct DireccionServidor: Equatable, Sendable {
 // MARK: - Informe del sondeo
 
 enum EtapaSondeo: String, Sendable, Equatable {
-    case buscar, certificado, reconocer
+    case buscar, certificado, completar, reconocer
 
     var texto: String {
         switch self {
         // Un solo mensaje: las etapas solo importan por dentro.
-        case .buscar, .certificado, .reconocer: "Comprobando el servidor…"
+        case .buscar, .certificado, .completar, .reconocer: "Comprobando el servidor…"
         }
     }
 }
@@ -93,6 +93,8 @@ struct InformeSondeo: Equatable, Sendable {
         var sujeto: String?
         var emisor: String?
         var emisorOrganizacion: String?
+        /// El intermedio que el servidor no envía, ya verificado: en DER y base64.
+        var intermedio: String?
     }
 
     var red: String?
@@ -197,6 +199,11 @@ struct VeredictoServidor: Equatable, Sendable {
     var bloquea = false
     var accion: Accion?
     var ficha: FichaCertificado?
+    /// Nuvex completó la cadena del servidor con este intermedio verificado.
+    var intermedio: String?
+
+    /// La confianza que debe guardar la conexión para que la VPN acepte la cadena completada.
+    var trustCompletada: String? { intermedio.map { VPNProfile.prefijoIntermedio + $0 } }
 
     /// Falta que la persona decida si confía en el certificado: la VPN lo
     /// rechazará con seguridad, así que no se pide la autorización antes.
@@ -254,23 +261,31 @@ struct VeredictoServidor: Equatable, Sendable {
         }
         let enPuerto = direccion.puerto == 443 ? "" : " en el puerto \(direccion.puerto)"
         if cert.aceptado {
+            var veredicto: VeredictoServidor
             switch informe.fortinet {
             case "si":
-                if cert.via == "huella" {
-                    return VeredictoServidor(tono: .ok, titulo: "VPN Fortinet encontrada" + enPuerto,
-                                             detalle: "Confías en este servidor.")
-                }
-                return VeredictoServidor(tono: .ok, titulo: "VPN Fortinet encontrada" + enPuerto, detalle: "")
+                let completado = cert.via == "intermedio"
+                    || (cert.via == "autoridad" && trust.hasPrefix(VPNProfile.prefijoIntermedio))
+                let detalle = cert.via == "huella" ? "Confías en este servidor."
+                    : completado ? "Nuvex completó el certificado del servidor." : ""
+                veredicto = VeredictoServidor(tono: .ok, titulo: "VPN Fortinet encontrada" + enPuerto, detalle: detalle)
             case "no":
-                return VeredictoServidor(
+                veredicto = VeredictoServidor(
                     tono: .error, titulo: "Esta dirección no es una VPN Fortinet",
                     detalle: "Revisa la dirección que te dio tu organización.",
                     bloquea: true)
             default:
-                return VeredictoServidor(
+                veredicto = VeredictoServidor(
                     tono: .aviso, titulo: "No se pudo confirmar que sea una VPN Fortinet",
                     detalle: "Si es la dirección que te dio tu organización, puedes conectar.")
             }
+            // Lo demostrable se resuelve solo: el intermedio verificado viaja
+            // con el veredicto para guardarlo con la conexión.
+            if cert.via == "intermedio", let intermedio = cert.intermedio,
+               Validacion.intermedioValido(VPNProfile.prefijoIntermedio + intermedio) {
+                veredicto.intermedio = intermedio
+            }
+            return veredicto
         }
         return certificadoRechazado(cert, host: host, trust: trust)
     }
@@ -328,8 +343,9 @@ struct VeredictoServidor: Equatable, Sendable {
         case 9:
             return aviso("El certificado del servidor aún no es válido", "Revisa la fecha y la hora de esta Mac.")
         case 20 where cert.cadena == 1 && cert.aia, 21 where cert.cadena == 1 && cert.aia:
-            return aviso("El servidor no envía su certificado completo",
-                         "Si tu organización te lo indica, elige «Certificado incluido (Prepa)» en Opciones del servidor.")
+            // Nuvex intentó completarlo y no pudo demostrar que sea de confianza.
+            return VeredictoServidor(tono: .aviso, titulo: "El servidor no envía su certificado completo",
+                                     detalle: "Nuvex no pudo completarlo. Avisa a tu organización.")
         case 0 where !cert.nombre:
             return aviso("Revisa la dirección del servidor",
                          "El servidor se presenta como \(cert.sujeto ?? "otro nombre").")
@@ -399,27 +415,34 @@ protocol EjecutorSondeo: Sendable {
 /// mismas autoridades que `nuvexctl.sh` entrega al motor.
 struct SondeoProceso: EjecutorSondeo {
     let ejecutable: URL
-    let autoridadesIncluidas: URL
+    /// Las autoridades del sistema, las mismas que usa el motor.
+    var autoridades = "/etc/ssl/cert.pem"
     var limite: TimeInterval = 20
+    /// Solo pruebas: la autoridad de prueba publica su intermedio en 127.0.0.1.
+    /// La app nunca deja que el sondeo contacte direcciones locales.
+    var aiaLocalesParaPruebas = false
 
     static var delPaquete: SondeoProceso? {
         guard let recursos = Bundle.main.resourceURL else { return nil }
         let ejecutable = recursos.appendingPathComponent("nuvex-sondeo")
         guard FileManager.default.isExecutableFile(atPath: ejecutable.path) else { return nil }
-        return SondeoProceso(ejecutable: ejecutable,
-                             autoridadesIncluidas: recursos.appendingPathComponent("prepa-ca-bundle.pem"))
+        return SondeoProceso(ejecutable: ejecutable)
     }
 
     func argumentos(host: String, puerto: Int, trust: String) -> [String]? {
         var args = ["--host", host, "--puerto", String(puerto)]
         switch trust {
-        case "system": args += ["--ca-file", "/etc/ssl/cert.pem"]
-        case "bundle": args += ["--ca-file", autoridadesIncluidas.path]
+        case "system": args += ["--ca-file", autoridades]
+        case let completada where completada.hasPrefix(VPNProfile.prefijoIntermedio):
+            // Como el archivo que prepara el ayudante: autoridades + intermedio.
+            guard Validacion.intermedioValido(completada) else { return nil }
+            args += ["--ca-file", autoridades, "--intermedio", String(completada.dropFirst(VPNProfile.prefijoIntermedio.count))]
         case let huella where huella.hasPrefix("sha256:") && Validacion.huellaValida(huella):
             // Tal como la guarda el perfil: nuvexctl.sh se la pasa igual al motor.
             args += ["--trusted-cert", String(huella.dropFirst(7))]
         default: return nil
         }
+        if aiaLocalesParaPruebas { args += ["--aia-locales", "pruebas"] }
         return args
     }
 
@@ -717,7 +740,16 @@ final class VerificacionServidor: ObservableObject {
         enPausa = false
         estado = .lista(veredicto)
         self.momento = momento
-        if guardar { Self.recientes[clave] = Guardado(veredicto: veredicto, momento: momento) }
+        if guardar {
+            Self.recientes[clave] = Guardado(veredicto: veredicto, momento: momento)
+            // El formulario pasa a la confianza completada: esa comprobación ya
+            // está hecha, no se repite ni parpadea.
+            if let completada = veredicto.trustCompletada {
+                let siguiente = Clave(direccion: clave.direccion, puerto: clave.puerto,
+                                      puertoEscrito: clave.puertoEscrito, trust: completada, red: clave.red)
+                Self.recientes[siguiente] = Guardado(veredicto: veredicto, momento: momento)
+            }
+        }
         resolverEsperas(veredicto)
     }
 

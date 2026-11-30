@@ -1067,7 +1067,9 @@ private struct DetalleConexion: View {
         Task { @MainActor in
             let veredicto = await verificacion.confirmar(servidor: servidor, trust: trust)
             esperandoComprobacion = false
-            guard perfil.server == servidor, perfil.trust == trust else { return }
+            // La cadena completada mientras tanto no cambia lo que se pidió.
+            completarCadena(veredicto)
+            guard perfil.server == servidor, [trust, veredicto?.trustCompletada].contains(perfil.trust) else { return }
             if let veredicto, veredicto.bloquea {
                 avisoComprobacion = "Corrige el servidor para guardar."
                 foco = .servidor
@@ -1087,6 +1089,16 @@ private struct DetalleConexion: View {
         borradores.tocados.insert(id + ".server")
         avisoComprobacion = nil
         if nuevo.count - anterior.count > 1 { leerDireccion() }
+        // El intermedio completado era de otro servidor.
+        if perfil.trust.hasPrefix(VPNProfile.prefijoIntermedio) { perfil.trust = "system" }
+    }
+
+    /// Nuvex completó la cadena del servidor con un intermedio verificado
+    /// (nuevo o renovado): se guarda con la conexión. Nunca sustituye una huella.
+    private func completarCadena(_ veredicto: VeredictoServidor?) {
+        guard let completada = veredicto?.trustCompletada, perfil.confianzaAutomatica,
+              perfil.trust != completada else { return }
+        perfil.trust = completada
     }
 
     private func comprobarServidor() {
@@ -1152,6 +1164,7 @@ private struct DetalleConexion: View {
         .onChange(of: perfil.server, servidorCambio)
         .onChange(of: foco) { anterior, _ in if anterior == .servidor { leerDireccion() } }
         .task(id: claveComprobacion) { comprobarServidor() }
+        .onChange(of: verificacion.estado) { _, estado in completarCadena(estado.veredicto) }
         .onChange(of: perfil.username) { _, _ in borradores.tocados.insert(id + ".username") }
         .onChange(of: perfil.trust) { _, _ in borradores.tocados.insert(id + ".trust") }
         .onAppear { aplicarCampo(modelo.campoDestino) }

@@ -404,6 +404,14 @@ struct VPNProfile: Codable, Identifiable, Equatable {
     var manageDNS: Bool
     var enabled: Bool
 
+    /// «intermediate:<certificado>»: autoridades del sistema más el intermedio
+    /// que el servidor no envía, que Nuvex obtuvo y verificó.
+    static let prefijoIntermedio = "intermediate:"
+
+    /// Nuvex decide la confianza: las autoridades del sistema, completadas si
+    /// hizo falta. Para la persona es la misma opción.
+    var confianzaAutomatica: Bool { trust == "system" || trust.hasPrefix(Self.prefijoIntermedio) }
+
     static func nuevo() -> VPNProfile {
         VPNProfile(id: "vpn-" + UUID().uuidString.lowercased(), name: "", server: "", username: "",
                    trust: "system", realm: "", manageRoutes: true, manageDNS: true, enabled: true)
@@ -850,10 +858,20 @@ enum Validacion {
     }
 
     static func huellaValida(_ trust: String) -> Bool {
+        // «bundle» llega de exportaciones anteriores; nuvexconfig.py lo convierte al guardar.
         if trust == "system" || trust == "bundle" { return true }
+        if trust.hasPrefix(VPNProfile.prefijoIntermedio) { return intermedioValido(trust) }
         guard trust.hasPrefix("sha256:") else { return false }
         let huella = trust.dropFirst(7)
         return huella.count == 64 && huella.allSatisfy { "0123456789abcdefABCDEF".contains($0) }
+    }
+
+    /// Misma forma que exige nuvexconfig.py: un certificado en base64 canónico.
+    /// La firma ya la comprobó el sondeo y la vuelve a exigir el motor.
+    static func intermedioValido(_ trust: String) -> Bool {
+        let texto = String(trust.dropFirst(VPNProfile.prefijoIntermedio.count))
+        guard let der = Data(base64Encoded: texto), der.base64EncodedString() == texto else { return false }
+        return (256...8192).contains(der.count) && der.first == 0x30
     }
 
     private static func contieneControles(_ texto: String) -> Bool {

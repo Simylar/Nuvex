@@ -122,14 +122,13 @@ done
 codesign --force --sign - "$SONDEO"
 cp "$ROOT/nuvexctl.sh" "$ROOT/nuvexconfig.py" "$ROOT/nuvexconnect.py" "$APP/Contents/Resources/"
 cp scripts/install_helper.applescript "$APP/Contents/Resources/"
-cp Resources/prepa-ca-bundle.pem Resources/nuvex_mark.svg Resources/nuvex_logo.svg Resources/nuvex_wordmark.svg "$APP/Contents/Resources/"
+cp Resources/nuvex_mark.svg Resources/nuvex_logo.svg Resources/nuvex_wordmark.svg "$APP/Contents/Resources/"
 for extra in Resources/nuvex-vpn-SKILL.md; do
   [ -f "$extra" ] && cp "$extra" "$APP/Contents/Resources/"
 done
 cp "$ROOT/CHANGELOG.md" "$APP/Contents/Resources/CHANGELOG.md"
 cp "$ENGINE_DIR/LICENSE" "$APP/Contents/Resources/openfortivpn-LICENSE.txt"
 cp "$OPENSSL_PREFIX/LICENSE.txt" "$APP/Contents/Resources/OpenSSL-LICENSE.txt"
-chmod 644 "$APP/Contents/Resources/prepa-ca-bundle.pem"
 chmod 755 "$APP/Contents/Resources/openfortivpn" "$APP/Contents/Resources/nuvexctl.sh"
 
 ICONSET="$ROOT/.build-cache/Nuvex.iconset"

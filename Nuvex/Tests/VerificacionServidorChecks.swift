@@ -113,6 +113,23 @@ struct VerificacionServidorChecks {
         precondition(otroPuerto.titulo == "VPN Fortinet encontrada en el puerto 10443")
         // El grupo de acceso se señala en Opciones del servidor, no aquí.
         precondition(!otroPuerto.detalle.contains("alumnos"))
+        // Cadena completada con un intermedio verificado: se dice en una frase y
+        // el veredicto lleva la confianza que guardará la conexión.
+        let der = Data([0x30, 0x82, 0x01, 0x00] + [UInt8](repeating: 0x41, count: 256)).base64EncodedString()
+        var conIntermedio = certificado(via: "intermedio")
+        conIntermedio.intermedio = der
+        let completado = v(informe(fortinet: "si", cert: conIntermedio))
+        precondition(completado.tono == .ok && completado.titulo == "VPN Fortinet encontrada")
+        precondition(completado.detalle == "Nuvex completó el certificado del servidor.")
+        precondition(completado.trustCompletada == "intermediate:" + der && !completado.pideDecision)
+        let yaCompletado = v(informe(fortinet: "si", cert: certificado()), trust: "intermediate:" + der)
+        precondition(yaCompletado.detalle == "Nuvex completó el certificado del servidor."
+                     && yaCompletado.trustCompletada == nil)
+        conIntermedio.intermedio = "no es base64"
+        precondition(v(informe(fortinet: "si", cert: conIntermedio)).trustCompletada == nil,
+                     "un intermedio ilegible nunca llega al perfil")
+        precondition(Validacion.huellaValida("intermediate:" + der) && !Validacion.huellaValida("intermediate:")
+                     && !Validacion.huellaValida("intermediate:" + der + "\n"))
         let porHuella = v(informe(fortinet: "si", cert: certificado(via: "huella", nombre: false)), trust: "sha256:" + String(repeating: "a", count: 64))
         precondition(porHuella.tono == .ok && porHuella.titulo == "VPN Fortinet encontrada")
         precondition(porHuella.detalle == "Confías en este servidor.")
@@ -182,7 +199,9 @@ struct VerificacionServidorChecks {
         let incompleto = v(informe(cert: certificado(aceptado: false, verificacion: 20, cadena: 1, aia: true,
                                                      emisor: "RapidSSL TLS RSA CA G1")))
         precondition(incompleto.titulo == "El servidor no envía su certificado completo")
-        precondition(incompleto.detalle.contains("Opciones del servidor"))
+        // Nuvex ya intentó completarlo: no hay opción que elegir, solo avisar.
+        precondition(incompleto.detalle == "Nuvex no pudo completarlo. Avisa a tu organización."
+                     && incompleto.accion == nil && incompleto.trustCompletada == nil)
         let incompleto21 = v(informe(cert: certificado(aceptado: false, verificacion: 21, cadena: 1, aia: true)))
         precondition(incompleto21.titulo == "El servidor no envía su certificado completo")
         precondition(v(informe(cert: certificado(aceptado: false, verificacion: 7))).titulo
@@ -200,7 +219,7 @@ struct VerificacionServidorChecks {
         precondition(huellaDistinta.titulo == "El certificado del servidor no es el elegido")
         precondition(huellaDistinta.ficha?.tipo == .distinta(anterior: String(repeating: "b", count: 64))
                      && !huellaDistinta.pideDecision)
-        for aviso in [incompleto, caducado, otroNombre, huellaDistinta] {
+        for aviso in [caducado, otroNombre, huellaDistinta] {
             precondition(aviso.tono == .aviso && !aviso.bloquea && aviso.accion == .opciones && !aviso.pideDecision,
                          aviso.titulo)
         }
@@ -238,11 +257,16 @@ struct VerificacionServidorChecks {
         let entorno = ProcessInfo.processInfo.environment
         guard let ruta = entorno["NUVEX_SONDEO"], let raiz = entorno["NUVEX_SONDEO_RAIZ"],
               let puerto = entorno["NUVEX_SONDEO_PUERTO"].flatMap(Int.init),
+              let incompleto = entorno["NUVEX_SONDEO_INCOMPLETO"].flatMap(Int.init),
+              let intermedio = entorno["NUVEX_SONDEO_INTERMEDIO"],
               let mudo = entorno["NUVEX_SONDEO_MUDO"].flatMap(Int.init) else {
             preconditionFailure("faltan el sondeo y los servidores de prueba")
         }
-        let sondeo = SondeoProceso(ejecutable: URL(fileURLWithPath: ruta),
-                                   autoridadesIncluidas: URL(fileURLWithPath: raiz))
+        // La raíz de prueba hace de autoridades del sistema.
+        var sondeo = SondeoProceso(ejecutable: URL(fileURLWithPath: ruta), autoridades: raiz)
+        precondition(sondeo.argumentos(host: "h", puerto: 1, trust: "system")?.contains("--aia-locales") == false,
+                     "la app nunca permite descargar de direcciones locales")
+        sondeo.aiaLocalesParaPruebas = true
         final class Etapas: @unchecked Sendable {
             private let cerrojo = NSLock()
             private var lista: [EtapaSondeo] = []
@@ -250,32 +274,60 @@ struct VerificacionServidorChecks {
             var todas: [EtapaSondeo] { cerrojo.withLock { lista } }
         }
         let etapas = Etapas()
-        let informe = await sondeo.ejecutar(host: "localhost", puerto: puerto, trust: "bundle",
+        let informe = await sondeo.ejecutar(host: "localhost", puerto: puerto, trust: "system",
                                             alEtapa: { etapas.agregar($0) })
         precondition(informe?.red == "ok" && informe?.cert?.aceptado == true && informe?.fortinet == "si",
                      String(describing: informe))
         precondition(etapas.todas == [.buscar, .certificado, .reconocer], "\(etapas.todas)")
-        // Con las autoridades del sistema, el certificado de prueba no vale.
-        let sistema = await sondeo.ejecutar(host: "localhost", puerto: puerto, trust: "system", alEtapa: { _ in })
+        // Con las autoridades reales del sistema, el certificado de prueba no vale.
+        let real = SondeoProceso(ejecutable: URL(fileURLWithPath: ruta))
+        let sistema = await real.ejecutar(host: "localhost", puerto: puerto, trust: "system", alEtapa: { _ in })
         precondition(sistema?.cert?.aceptado == false && sistema?.fortinet == nil)
         precondition(sondeo.argumentos(host: "h", puerto: 1, trust: "sha256:corta") == nil)
         precondition(sondeo.argumentos(host: "h", puerto: 1, trust: "otro") == nil)
+        // «bundle» ya no existe: nuvexconfig.py lo convierte antes de llegar aquí.
+        precondition(sondeo.argumentos(host: "h", puerto: 1, trust: "bundle") == nil)
+        precondition(sondeo.argumentos(host: "h", puerto: 1, trust: "intermediate:no-es-base64") == nil)
+
+        // El servidor que no envía su intermedio: Nuvex lo completa y el
+        // veredicto lleva la confianza que guardará la conexión.
+        let etapasIncompleto = Etapas()
+        let completado = await sondeo.ejecutar(host: "localhost", puerto: incompleto, trust: "system",
+                                               alEtapa: { etapasIncompleto.agregar($0) })
+        precondition(completado?.cert?.aceptado == true && completado?.cert?.via == "intermedio"
+                     && completado?.cert?.intermedio == intermedio && completado?.fortinet == "si",
+                     String(describing: completado))
+        precondition(etapasIncompleto.todas == [.buscar, .certificado, .completar, .reconocer], "\(etapasIncompleto.todas)")
+        let direccion = DireccionServidor("localhost:\(incompleto)")!
+        let veredicto = VeredictoServidor.interpretar(direccion: direccion, trust: "system", informe: completado,
+                                                      redDisponible: true)
+        precondition(veredicto.tono == .ok && veredicto.detalle == "Nuvex completó el certificado del servidor.")
+        precondition(veredicto.trustCompletada == "intermediate:" + intermedio)
+        // Con la confianza guardada, el motor (y el sondeo) aceptan la cadena sin descargar nada.
+        let guardada = await sondeo.ejecutar(host: "localhost", puerto: incompleto, trust: veredicto.trustCompletada!,
+                                             alEtapa: { _ in })
+        precondition(guardada?.cert?.via == "autoridad" && guardada?.cert?.intermedio == nil && guardada?.fortinet == "si")
+        precondition(sondeo.argumentos(host: "h", puerto: 1, trust: veredicto.trustCompletada!)?
+            .suffix(6) == ["--ca-file", raiz, "--intermedio", intermedio, "--aia-locales", "pruebas"])
+        // Con otras autoridades, el mismo intermedio no basta.
+        let ajeno = await real.ejecutar(host: "localhost", puerto: incompleto, trust: "system", alEtapa: { _ in })
+        precondition(ajeno?.cert?.aceptado == false && ajeno?.cert?.intermedio == nil)
         // La huella llega al sondeo tal como la recibe el motor.
-        precondition(sondeo.argumentos(host: "h", puerto: 1, trust: "sha256:" + String(repeating: "A", count: 64))?
+        precondition(real.argumentos(host: "h", puerto: 1, trust: "sha256:" + String(repeating: "A", count: 64))?
             .last == String(repeating: "A", count: 64))
 
         // Un servidor que no responde se corta en el límite de la app.
         var corto = sondeo
         corto.limite = 1
         let inicio = ContinuousClock.now
-        let colgado = await corto.ejecutar(host: "localhost", puerto: mudo, trust: "bundle", alEtapa: { _ in })
+        let colgado = await corto.ejecutar(host: "localhost", puerto: mudo, trust: "system", alEtapa: { _ in })
         precondition(colgado == nil && ContinuousClock.now - inicio < .seconds(5))
 
         // Cancelar la comprobación detiene el sondeo en curso sin esperar su límite.
         var largo = sondeo
         largo.limite = 15
         let inicioCancelado = ContinuousClock.now
-        let cancelada = Task { await largo.ejecutar(host: "localhost", puerto: mudo, trust: "bundle", alEtapa: { _ in }) }
+        let cancelada = Task { await largo.ejecutar(host: "localhost", puerto: mudo, trust: "system", alEtapa: { _ in }) }
         try? await Task.sleep(for: .milliseconds(300))
         cancelada.cancel()
         let resultadoCancelado = await cancelada.value
@@ -396,6 +448,21 @@ struct VerificacionServidorChecks {
         conPuerto.solicitar(servidor: "vpn.ocho.example:4443", trust: "system", pausa: .zero)
         await esperar({ conPuerto.estado.veredicto != nil }, "termina sin probar otro puerto")
         precondition(escrito.llamadas == 1, "un puerto escrito no se cambia")
+
+        // La cadena completada: el formulario pasa a esa confianza sin repetir
+        // la comprobación ni volver a «Comprobando…».
+        var conIntermedio = certificado(via: "intermedio")
+        conIntermedio.intermedio = Data([0x30] + [UInt8](repeating: 0x41, count: 300)).base64EncodedString()
+        let incompleto = Ficticio(informe(fortinet: "si", cert: conIntermedio))
+        let completar = VerificacionServidor(ejecutor: incompleto)
+        completar.solicitar(servidor: "vpn.diez.example", trust: "system", pausa: .zero)
+        await esperar({ completar.estado.veredicto != nil }, "la comprobación completa la cadena")
+        let completada = completar.estado.veredicto?.trustCompletada
+        precondition(completada == "intermediate:" + conIntermedio.intermedio! && incompleto.llamadas == 1)
+        completar.solicitar(servidor: "vpn.diez.example", trust: completada!, pausa: .milliseconds(80))
+        precondition(completar.estado.veredicto?.trustCompletada == completada && incompleto.llamadas == 1)
+        let alGuardar = await completar.confirmar(servidor: "vpn.diez.example", trust: completada!)
+        precondition(alGuardar?.tono == .ok && incompleto.llamadas == 1)
 
         // Olvidar libera a quien espera.
         let colgado = VerificacionServidor(ejecutor: Ficticio(ok, pausa: .seconds(5)))

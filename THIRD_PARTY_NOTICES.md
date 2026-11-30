@@ -10,4 +10,4 @@ La compilación incorpora `libssl.3.dylib` y `libcrypto.3.dylib` de la instalaci
 
 ## Certificado de CA
 
-`Nuvex/Resources/prepa-ca-bundle.pem` contiene certificados de CA públicos, incluida la CA intermedia RapidSSL TLS RSA CA G1, para compatibilidad con la cadena TLS de un servidor concreto. No contiene claves privadas. Selecciónalo solo si corresponde al servidor que configuras.
+`nuvexconfig.py` contiene el certificado público de la CA intermedia RapidSSL TLS RSA CA G1 (DigiCert). Solo se usa para convertir las conexiones de versiones anteriores que elegían «Certificado incluido»: pasan a usar las autoridades del sistema más ese intermedio. No contiene claves privadas.

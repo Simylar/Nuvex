@@ -7,7 +7,20 @@
  * dirección, negocia TLS 1.2 o superior con la misma lista de cifrados y SNI,
  * carga solo las autoridades de --ca-file (nunca las rutas por defecto de
  * OpenSSL) y acepta el certificado con la misma regla: cadena válida y nombre
- * que coincide, o huella SHA-256 exacta. No descarga intermedios.
+ * que coincide, o huella SHA-256 exacta. --intermedio añade a esas autoridades
+ * el intermedio guardado con la conexión, como hace el ayudante.
+ *
+ * Si el servidor no envía su intermedio, lo pide por HTTP a la dirección que
+ * indica su certificado (caIssuers) y lo da por bueno solo si el certificado
+ * del servidor queda verificado hasta una de las autoridades cargadas, con su
+ * nombre y el nivel de seguridad del saludo TLS. Nunca se acepta un
+ * certificado autofirmado como intermedio, ni se contacta una dirección local
+ * (la de la propia Mac o de la red privada): esa dirección la elige un
+ * certificado que aún no es de confianza.
+ *
+ * --comprobar-intermedio, sin red, responde si un intermedio guardado sigue
+ * siendo válido con esas autoridades; nuvexctl.sh lo pregunta antes de
+ * entregarlo al motor.
  *
  * Solo si el certificado se acepta pide /remote/info y /remote/login, sin
  * cookies ni credenciales y sin seguir redirecciones, para reconocer una VPN
@@ -31,8 +44,12 @@
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
+#include <netinet/in.h>
 
 #include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/pkcs7.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
@@ -41,24 +58,36 @@
 #define CIFRADOS "HIGH:!aNULL:!kRSA:!PSK:!SRP:!MD5:!RC4"
 #define SHA256LEN 32
 #define MAX_RESPUESTA 32768
+/* Un intermedio ocupa unos 2 KB; con margen para un PKCS#7 con varios. */
+#define MAX_INTERMEDIO 65536
 
 static const char *host;
 static int puerto = 443;
 static const char *ca_file;
 static const char *huella;
 static const char *direccion;
+static const char *intermedio;
+/* Solo pruebas: permite descargar el intermedio de 127.0.0.1. */
+static int aia_locales;
 static int plazo = 6;
 static struct sockaddr_in destino;
 /* Certificado aceptado: las peticiones de reconocimiento exigen el mismo. */
 static unsigned char huella_aceptada[32];
 
 static volatile sig_atomic_t resolviendo;
+static volatile sig_atomic_t descargando;
 
 static void sin_respuesta_dns(int senal)
 {
 	(void)senal;
 	static const char fin[] = "{\"fin\":true,\"red\":\"sinResolver\"}\n";
+	/* El certificado ya se informó: sin intermedio, queda rechazado. */
+	static const char sin_intermedio[] = "{\"fin\":true,\"red\":\"ok\",\"tls\":\"ok\"}\n";
 
+	if (descargando) {
+		(void)!write(STDOUT_FILENO, sin_intermedio, sizeof(sin_intermedio) - 1);
+		_exit(0);
+	}
 	if (resolviendo) {
 		(void)!write(STDOUT_FILENO, fin, sizeof(fin) - 1);
 		_exit(0);
@@ -133,6 +162,368 @@ static int con_aia(X509 *cert)
 			hay = 1;
 	AUTHORITY_INFO_ACCESS_free(aia);
 	return hay;
+}
+
+/* Base64 estricto, sin saltos de línea. Devuelve el certificado o NULL. */
+static X509 *desde_base64(const char *texto)
+{
+	size_t largo = strlen(texto);
+	unsigned char *der;
+	const unsigned char *p;
+	int n, relleno = 0;
+	X509 *x;
+
+	if (largo == 0 || largo % 4 || largo > 4 * (MAX_INTERMEDIO / 3))
+		return NULL;
+	for (size_t i = 0; i < largo; i++) {
+		char c = texto[i];
+
+		if (c == '=') {
+			if (i < largo - 2)
+				return NULL;
+			relleno++;
+		} else if (relleno || !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+		                        || (c >= '0' && c <= '9') || c == '+' || c == '/')) {
+			return NULL;
+		}
+	}
+	der = malloc(largo);
+	if (!der)
+		return NULL;
+	n = EVP_DecodeBlock(der, (const unsigned char *)texto, (int)largo);
+	if (n < 0) {
+		free(der);
+		return NULL;
+	}
+	n -= relleno;
+	p = der;
+	x = d2i_X509(NULL, &p, n);
+	/* Exactamente un certificado, sin datos de más. */
+	if (x && p != der + n) {
+		X509_free(x);
+		x = NULL;
+	}
+	free(der);
+	return x;
+}
+
+/* El certificado en DER y base64, como lo guarda la conexión. */
+static char *a_base64(X509 *x)
+{
+	unsigned char *der = NULL;
+	int n = i2d_X509(x, &der);
+	char *texto;
+
+	if (n <= 0)
+		return NULL;
+	texto = malloc((size_t)(4 * ((n + 2) / 3) + 1));
+	if (texto)
+		EVP_EncodeBlock((unsigned char *)texto, der, n);
+	OPENSSL_free(der);
+	return texto;
+}
+
+/* Primera dirección http:// de caIssuers, o NULL. */
+static char *direccion_aia(X509 *cert)
+{
+	AUTHORITY_INFO_ACCESS *aia = X509_get_ext_d2i(cert, NID_info_access, NULL, NULL);
+	char *url = NULL;
+
+	if (!aia)
+		return NULL;
+	for (int i = 0; i < sk_ACCESS_DESCRIPTION_num(aia) && !url; i++) {
+		ACCESS_DESCRIPTION *d = sk_ACCESS_DESCRIPTION_value(aia, i);
+		const ASN1_IA5STRING *uri;
+
+		if (OBJ_obj2nid(d->method) != NID_ad_ca_issuers || d->location->type != GEN_URI)
+			continue;
+		uri = d->location->d.uniformResourceIdentifier;
+		if (uri->length > 7 && uri->length < 512 && strncasecmp((const char *)uri->data, "http://", 7) == 0
+		    && memchr(uri->data, '\0', (size_t)uri->length) == NULL)
+			url = strndup((const char *)uri->data, (size_t)uri->length);
+	}
+	AUTHORITY_INFO_ACCESS_free(aia);
+	return url;
+}
+
+/*
+ * Solo direcciones públicas: la dirección viene de un certificado que aún no
+ * es de confianza, así que nunca se usa para alcanzar la propia Mac ni la red
+ * local. Una autoridad del sistema publica sus intermedios en Internet.
+ */
+static int es_publica(const struct sockaddr *direccion)
+{
+	if (direccion->sa_family == AF_INET) {
+		uint32_t a = ntohl(((const struct sockaddr_in *)direccion)->sin_addr.s_addr);
+
+		return !((a >> 24) == 0 || (a >> 24) == 10 || (a >> 24) == 127 || (a >> 16) == 0xa9fe
+		         || (a >> 20) == 0xac1 || (a >> 16) == 0xc0a8 || (a >> 22) == 0x191
+		         || (a >> 8) == 0xc00000 || (a >> 28) >= 0xe);
+	}
+	if (direccion->sa_family == AF_INET6) {
+		const unsigned char *b = ((const struct sockaddr_in6 *)direccion)->sin6_addr.s6_addr;
+		static const unsigned char mapeada[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff };
+		static const unsigned char cero[16];
+
+		if (memcmp(b, mapeada, 12) == 0) {
+			struct sockaddr_in v4 = { .sin_family = AF_INET };
+
+			memcpy(&v4.sin_addr, b + 12, 4);
+			return es_publica((const struct sockaddr *)&v4);
+		}
+		return !(memcmp(b, cero, 15) == 0                 /* :: y ::1 */
+		         || (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) /* fe80::/10 */
+		         || (b[0] & 0xfe) == 0xfc                   /* fc00::/7 */
+		         || b[0] == 0xff                            /* multidifusión */
+		         || (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8));
+	}
+	return 0;
+}
+
+/*
+ * GET por HTTP/1.0 sin cookies ni credenciales y sin seguir redirecciones.
+ * Devuelve el cuerpo de una respuesta 200 (en *cuerpo, a liberar) o -1.
+ */
+static int descargar_en_plazo(const char *url, unsigned char **cuerpo);
+
+static int descargar(const char *url, unsigned char **cuerpo)
+{
+	int n;
+
+	/* Un solo plazo para resolver, conectar, pedir y leer. Si vence, la
+	 * alarma da el certificado por rechazado. */
+	descargando = 1;
+	alarm((unsigned)plazo + 2);
+	n = descargar_en_plazo(url, cuerpo);
+	alarm(0);
+	descargando = 0;
+	return n;
+}
+
+static int descargar_en_plazo(const char *url, unsigned char **cuerpo)
+{
+	char anfitrion[256], puerto_texto[8] = "80", ruta[512], peticion[1024];
+	const char *resto = url + 7, *barra, *dos_puntos, *fin_host;
+	struct addrinfo pistas = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM };
+	struct addrinfo *res = NULL, *a;
+	unsigned char *datos;
+	int s = -1, n, total = 0, estado = 0;
+
+	*cuerpo = NULL;
+	barra = strchr(resto, '/');
+	fin_host = barra ? barra : resto + strlen(resto);
+	snprintf(ruta, sizeof(ruta), "%s", barra ? barra : "/");
+	if (resto[0] == '[') {
+		const char *cierre = memchr(resto, ']', (size_t)(fin_host - resto));
+
+		if (!cierre || (size_t)(cierre - resto - 1) >= sizeof(anfitrion))
+			return -1;
+		memcpy(anfitrion, resto + 1, (size_t)(cierre - resto - 1));
+		anfitrion[cierre - resto - 1] = '\0';
+		dos_puntos = cierre + 1 < fin_host && cierre[1] == ':' ? cierre + 1 : NULL;
+	} else {
+		dos_puntos = memchr(resto, ':', (size_t)(fin_host - resto));
+		size_t largo = (size_t)((dos_puntos ? dos_puntos : fin_host) - resto);
+
+		if (largo == 0 || largo >= sizeof(anfitrion))
+			return -1;
+		memcpy(anfitrion, resto, largo);
+		anfitrion[largo] = '\0';
+		for (size_t i = 0; i < largo; i++)
+			if (!((anfitrion[i] >= 'a' && anfitrion[i] <= 'z') || (anfitrion[i] >= 'A' && anfitrion[i] <= 'Z')
+			      || (anfitrion[i] >= '0' && anfitrion[i] <= '9') || anfitrion[i] == '.' || anfitrion[i] == '-'))
+				return -1;
+	}
+	if (dos_puntos) {
+		size_t largo = (size_t)(fin_host - dos_puntos - 1);
+
+		if (largo == 0 || largo >= sizeof(puerto_texto) || strspn(dos_puntos + 1, "0123456789") < largo)
+			return -1;
+		memcpy(puerto_texto, dos_puntos + 1, largo);
+		puerto_texto[largo] = '\0';
+	}
+	for (const char *c = ruta; *c; c++)
+		if ((unsigned char)*c <= 0x20 || *c == 0x7f || *c == '#')
+			return -1;
+
+	n = getaddrinfo(anfitrion, puerto_texto, &pistas, &res);
+	if (n != 0)
+		return -1;
+	for (a = res; a && s < 0; a = a->ai_next) {
+		struct pollfd p = { .events = POLLOUT };
+		int error = 0, banderas;
+		socklen_t largo = sizeof(error);
+
+		if (!aia_locales && !es_publica(a->ai_addr))
+			continue;
+		s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+		if (s < 0)
+			continue;
+		banderas = fcntl(s, F_GETFL, 0);
+		fcntl(s, F_SETFL, banderas | O_NONBLOCK);
+		if (connect(s, a->ai_addr, a->ai_addrlen) != 0) {
+			p.fd = s;
+			if (errno != EINPROGRESS || poll(&p, 1, plazo * 1000) != 1
+			    || getsockopt(s, SOL_SOCKET, SO_ERROR, &error, &largo) != 0 || error) {
+				close(s);
+				s = -1;
+				continue;
+			}
+		}
+		fcntl(s, F_SETFL, banderas);
+	}
+	freeaddrinfo(res);
+	if (s < 0)
+		return -1;
+	{
+		struct timeval tv = { .tv_sec = plazo, .tv_usec = 0 };
+#ifdef SO_NOSIGPIPE
+		int uno = 1;
+
+		setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &uno, sizeof(uno));
+#endif
+		setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+		setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+	}
+	n = snprintf(peticion, sizeof(peticion),
+	             "GET %s HTTP/1.0\r\nHost: %s%s%s\r\nUser-Agent: nuvex-sondeo\r\nAccept: */*\r\n\r\n",
+	             ruta, anfitrion, dos_puntos ? ":" : "", dos_puntos ? puerto_texto : "");
+	datos = malloc(MAX_INTERMEDIO + 1);
+	if (!datos || n <= 0 || n >= (int)sizeof(peticion) || write(s, peticion, (size_t)n) != n) {
+		free(datos);
+		close(s);
+		return -1;
+	}
+	while (total < MAX_INTERMEDIO) {
+		n = (int)read(s, datos + total, (size_t)(MAX_INTERMEDIO - total));
+		if (n <= 0)
+			break;
+		total += n;
+	}
+	close(s);
+	datos[total] = '\0';
+	{
+		unsigned char *separador = NULL;
+
+		for (int i = 0; i + 3 < total; i++)
+			if (memcmp(datos + i, "\r\n\r\n", 4) == 0) {
+				separador = datos + i;
+				break;
+			}
+		if (total >= MAX_INTERMEDIO || !separador
+		    || sscanf((const char *)datos, "HTTP/1.%*d %d", &estado) != 1 || estado != 200) {
+			free(datos);
+			return -1;
+		}
+		n = total - (int)(separador + 4 - datos);
+		memmove(datos, separador + 4, (size_t)n);
+	}
+	*cuerpo = datos;
+	return n;
+}
+
+/*
+ * Un intermedio de verdad: no es su propio emisor, es una autoridad y llega
+ * por sí mismo a una raíz de las autoridades cargadas, con el nivel de
+ * seguridad del saludo TLS. Así, aunque el motor lo cargue con las
+ * autoridades, solo ayuda a construir cadenas que esas raíces ya aceptan.
+ */
+static int intermedio_valido(X509_STORE *autoridades, X509 *x, int nivel)
+{
+	X509_STORE_CTX *v;
+	int ok;
+
+	if (X509_check_issued(x, x) == X509_V_OK || X509_check_ca(x) <= 0)
+		return 0;
+	v = X509_STORE_CTX_new();
+	ok = v && X509_STORE_CTX_init(v, autoridades, x, NULL)
+	     && (X509_VERIFY_PARAM_set_auth_level(X509_STORE_CTX_get0_param(v), nivel), 1)
+	     && X509_verify_cert(v) == 1 && sk_X509_num(X509_STORE_CTX_get0_chain(v)) >= 2;
+	X509_STORE_CTX_free(v);
+	ERR_clear_error();
+	return ok;
+}
+
+/* Certificados de la respuesta: DER, PEM o PKCS#7 (.p7c). */
+static STACK_OF(X509) *leer_certificados(const unsigned char *datos, int largo)
+{
+	STACK_OF(X509) *lista = sk_X509_new_null();
+	const unsigned char *p = datos;
+	X509 *x;
+
+	if (!lista)
+		return NULL;
+	x = d2i_X509(NULL, &p, largo);
+	if (x) {
+		sk_X509_push(lista, x);
+		return lista;
+	}
+	BIO *bio = BIO_new_mem_buf(datos, largo);
+
+	while (bio && sk_X509_num(lista) < 8 && (x = PEM_read_bio_X509(bio, NULL, NULL, NULL)))
+		sk_X509_push(lista, x);
+	BIO_free(bio);
+	ERR_clear_error();
+	if (sk_X509_num(lista) > 0)
+		return lista;
+	p = datos;
+	PKCS7 *p7 = d2i_PKCS7(NULL, &p, largo);
+
+	if (p7 && OBJ_obj2nid(p7->type) == NID_pkcs7_signed && p7->d.sign && p7->d.sign->cert)
+		for (int i = 0; i < sk_X509_num(p7->d.sign->cert) && i < 8; i++)
+			sk_X509_push(lista, X509_dup(sk_X509_value(p7->d.sign->cert, i)));
+	PKCS7_free(p7);
+	ERR_clear_error();
+	return lista;
+}
+
+/*
+ * El intermedio que completa la cadena del servidor, verificado con las
+ * mismas autoridades y la misma regla que el motor, o NULL.
+ */
+static X509 *completar(SSL_CTX *ctx, X509 *cert, STACK_OF(X509) *enviada)
+{
+	char *url = direccion_aia(cert);
+	unsigned char *cuerpo = NULL;
+	STACK_OF(X509) *candidatos = NULL;
+	X509 *elegido = NULL;
+	int largo;
+
+	if (!url)
+		return NULL;
+	largo = descargar(url, &cuerpo);
+	free(url);
+	if (largo > 0)
+		candidatos = leer_certificados(cuerpo, largo);
+	free(cuerpo);
+	for (int i = 0; candidatos && i < sk_X509_num(candidatos) && !elegido; i++) {
+		X509 *c = sk_X509_value(candidatos, i);
+		STACK_OF(X509) *intermedios = enviada ? sk_X509_dup(enviada) : sk_X509_new_null();
+		X509_STORE_CTX *v = X509_STORE_CTX_new();
+
+		/* Un autofirmado sería una autoridad nueva, no un intermedio. La
+		 * cadena se verifica con el nivel de seguridad del saludo TLS. */
+		if (intermedios && v
+		    && intermedio_valido(SSL_CTX_get_cert_store(ctx), c, SSL_CTX_get_security_level(ctx))
+		    && sk_X509_push(intermedios, c)
+		    && X509_STORE_CTX_init(v, SSL_CTX_get_cert_store(ctx), cert, intermedios)
+		    && X509_STORE_CTX_set_default(v, "ssl_server")
+		    && (X509_VERIFY_PARAM_set_auth_level(X509_STORE_CTX_get0_param(v),
+		                                         SSL_CTX_get_security_level(ctx)), 1)
+		    && X509_verify_cert(v) == 1) {
+			STACK_OF(X509) *cadena = X509_STORE_CTX_get0_chain(v);
+
+			/* Solo si la cadena verificada pasa por él. */
+			for (int j = 1; cadena && j < sk_X509_num(cadena); j++)
+				if (X509_cmp(sk_X509_value(cadena, j), c) == 0)
+					elegido = X509_dup(c);
+		}
+		X509_STORE_CTX_free(v);
+		sk_X509_free(intermedios);
+	}
+	sk_X509_pop_free(candidatos, X509_free);
+	ERR_clear_error();
+	return elegido;
 }
 
 static const char *resolver(void)
@@ -243,6 +634,18 @@ static SSL_CTX *contexto(void)
 	if (ca_file && !SSL_CTX_load_verify_locations(ctx, ca_file, NULL)) {
 		SSL_CTX_free(ctx);
 		return NULL;
+	}
+	if (intermedio) {
+		/* Como el archivo que prepara el ayudante: autoridades + intermedio. */
+		X509 *x = desde_base64(intermedio);
+		int ok = x && intermedio_valido(SSL_CTX_get_cert_store(ctx), x, SSL_CTX_get_security_level(ctx))
+		         && X509_STORE_add_cert(SSL_CTX_get_cert_store(ctx), x) == 1;
+
+		X509_free(x);
+		if (!ok) {
+			SSL_CTX_free(ctx);
+			return NULL;
+		}
 	}
 	if (!SSL_CTX_set_cipher_list(ctx, CIFRADOS)
 	    || !SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION)) {
@@ -382,6 +785,35 @@ cerrar:
 	return 0;
 }
 
+/* Una línea con el certificado del servidor tal como lo ve el motor. */
+static void informar(X509 *cert, STACK_OF(X509) *cadena, int aceptado, const char *via, long verificacion,
+                     int nombre, const char *huella_hex, const char *intermedio_b64)
+{
+	char *sujeto_cn = nombre_campo(X509_get_subject_name(cert), NID_commonName);
+	char *emisor_cn = nombre_campo(X509_get_issuer_name(cert), NID_commonName);
+	char *emisor_o = nombre_campo(X509_get_issuer_name(cert), NID_organizationName);
+	int primero = 0;
+
+	printf("{\"fin\":false,\"cert\":{");
+	fprintf(stdout, "\"aceptado\":%s,\"via\":\"%s\",\"verificacion\":%ld,\"nombre\":%s,"
+	        "\"autofirmado\":%s,\"cadena\":%d,\"aia\":%s,\"noAntes\":%lld,\"noDespues\":%lld,\"huella\":\"%s\"",
+	        aceptado ? "true" : "false", via, verificacion, nombre ? "true" : "false",
+	        X509_check_issued(cert, cert) == X509_V_OK ? "true" : "false",
+	        cadena ? sk_X509_num(cadena) : 0,
+	        con_aia(cert) ? "true" : "false",
+	        segundos(X509_get0_notBefore(cert)), segundos(X509_get0_notAfter(cert)),
+	        huella_hex);
+	campo_texto(stdout, "sujeto", sujeto_cn, &primero);
+	campo_texto(stdout, "emisor", emisor_cn, &primero);
+	campo_texto(stdout, "emisorOrganizacion", emisor_o, &primero);
+	campo_texto(stdout, "intermedio", intermedio_b64, &primero);
+	printf("}}\n");
+	fflush(stdout);
+	free(sujeto_cn);
+	free(emisor_cn);
+	free(emisor_o);
+}
+
 static int contiene(const char *texto, const char *buscado)
 {
 	return strcasestr(texto, buscado) != NULL;
@@ -389,7 +821,8 @@ static int contiene(const char *texto, const char *buscado)
 
 static int uso(void)
 {
-	fprintf(stderr, "uso: nuvex-sondeo --host NOMBRE [--puerto N] [--ca-file ARCHIVO | --trusted-cert HUELLA]\n");
+	fprintf(stderr, "uso: nuvex-sondeo --host NOMBRE [--puerto N] [--ca-file ARCHIVO [--intermedio BASE64] | --trusted-cert HUELLA]\n"
+	        "      nuvex-sondeo --ca-file ARCHIVO --comprobar-intermedio BASE64\n");
 	return 2;
 }
 
@@ -399,10 +832,11 @@ int main(int argc, char **argv)
 	SSL_CTX *ctx;
 	SSL *ssl;
 	X509 *cert;
-	int s, primero;
+	int s;
 	unsigned char digest[SHA256LEN];
 	unsigned int largo = 0;
 	char huella_hex[2 * SHA256LEN + 1];
+	const char *comprobar = NULL;
 
 	for (int i = 1; i < argc; i += 2) {
 		const char *a = argv[i];
@@ -418,6 +852,12 @@ int main(int argc, char **argv)
 			ca_file = v;
 		else if (strcmp(a, "--trusted-cert") == 0)
 			huella = v;
+		else if (strcmp(a, "--intermedio") == 0)
+			intermedio = v;
+		else if (strcmp(a, "--comprobar-intermedio") == 0)
+			comprobar = v;
+		else if (strcmp(a, "--aia-locales") == 0 && strcmp(v, "pruebas") == 0)
+			aia_locales = 1;
 		else if (strcmp(a, "--direccion") == 0)
 			direccion = v;
 		else if (strcmp(a, "--plazo") == 0)
@@ -425,7 +865,21 @@ int main(int argc, char **argv)
 		else
 			return uso();
 	}
+	/* Sin red: lo usa nuvexctl.sh antes de entregar un intermedio al motor. */
+	if (comprobar) {
+		if (host || intermedio || huella || !ca_file)
+			return uso();
+		ctx = contexto();
+		X509 *x = ctx ? desde_base64(comprobar) : NULL;
+		int ok = x && intermedio_valido(SSL_CTX_get_cert_store(ctx), x, SSL_CTX_get_security_level(ctx));
+
+		X509_free(x);
+		SSL_CTX_free(ctx);
+		return ok ? 0 : 1;
+	}
 	if (!host || !*host || strlen(host) > 253 || puerto < 1 || puerto > 65535 || plazo < 1 || plazo > 30)
+		return uso();
+	if (intermedio && !ca_file)
 		return uso();
 	signal(SIGALRM, sin_respuesta_dns);
 	signal(SIGPIPE, SIG_IGN);
@@ -488,36 +942,30 @@ int main(int argc, char **argv)
 
 	if (aceptado)
 		memcpy(huella_aceptada, digest, sizeof(huella_aceptada));
-	STACK_OF(X509) *cadena = SSL_get_peer_cert_chain(ssl);
-	char *sujeto_cn = nombre_campo(X509_get_subject_name(cert), NID_commonName);
-	char *emisor_cn = nombre_campo(X509_get_issuer_name(cert), NID_commonName);
-	char *emisor_o = nombre_campo(X509_get_issuer_name(cert), NID_organizationName);
+	STACK_OF(X509) *enviada = X509_chain_up_ref(SSL_get_peer_cert_chain(ssl));
 
-	printf("{\"fin\":false,\"cert\":{");
-	primero = 1;
-	fprintf(stdout, "\"aceptado\":%s,\"via\":\"%s\",\"verificacion\":%ld,\"nombre\":%s,"
-	        "\"autofirmado\":%s,\"cadena\":%d,\"aia\":%s,\"noAntes\":%lld,\"noDespues\":%lld,\"huella\":\"%s\"",
-	        aceptado ? "true" : "false",
-	        por_autoridad ? "autoridad" : por_huella ? "huella" : "ninguna",
-	        verificacion, nombre ? "true" : "false",
-	        X509_check_issued(cert, cert) == X509_V_OK ? "true" : "false",
-	        cadena ? sk_X509_num(cadena) : 0,
-	        con_aia(cert) ? "true" : "false",
-	        segundos(X509_get0_notBefore(cert)), segundos(X509_get0_notAfter(cert)),
-	        huella_hex);
-	primero = 0;
-	campo_texto(stdout, "sujeto", sujeto_cn, &primero);
-	campo_texto(stdout, "emisor", emisor_cn, &primero);
-	campo_texto(stdout, "emisorOrganizacion", emisor_o, &primero);
-	printf("}}\n");
-	fflush(stdout);
-	free(sujeto_cn);
-	free(emisor_cn);
-	free(emisor_o);
-	X509_free(cert);
+	informar(cert, enviada, aceptado, por_autoridad ? "autoridad" : por_huella ? "huella" : "ninguna",
+	         verificacion, nombre, huella_hex, NULL);
 	SSL_shutdown(ssl);
 	SSL_free(ssl);
 	close(s);
+
+	/* Falta el intermedio: se completa solo si queda demostrado. */
+	if (!aceptado && ca_file && nombre && (verificacion == 20 || verificacion == 21) && con_aia(cert)) {
+		etapa("completar");
+		X509 *x = completar(ctx, cert, enviada);
+		char *texto = x ? a_base64(x) : NULL;
+
+		if (texto) {
+			aceptado = 1;
+			memcpy(huella_aceptada, digest, sizeof(huella_aceptada));
+			informar(cert, enviada, 1, "intermedio", X509_V_OK, nombre, huella_hex, texto);
+		}
+		free(texto);
+		X509_free(x);
+	}
+	sk_X509_pop_free(enviada, X509_free);
+	X509_free(cert);
 
 	if (!aceptado) {
 		printf("{\"fin\":true,\"red\":\"ok\",\"tls\":\"ok\"}\n");

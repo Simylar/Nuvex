@@ -340,11 +340,19 @@ enum Captura {
         let veredictoFabrica = VeredictoServidor.interpretar(
             direccion: DireccionServidor("vpn.oficina.example")!, trust: "system",
             informe: informe(cert: fabrica), redDisponible: true)
+        // Un servidor que no envía su intermedio; el certificado es ficticio.
+        var intermedioCompletado = cert(via: "intermedio", verificacion: 0, cadena: 1,
+                                        emisor: "RapidSSL TLS RSA CA G1", organizacion: "DigiCert Inc")
+        intermedioCompletado.intermedio = Data([0x30, 0x82, 0x01, 0x2c] + [UInt8](repeating: 0x4e, count: 300))
+            .base64EncodedString()
         let casos: [(String, String, EstadoVerificacion, String?)] = [
             ("comprobando", "vpn.empresa.example", .comprobando(.certificado), nil),
             ("valido", "vpn.empresa.example", .lista(VeredictoServidor.interpretar(
                 direccion: DireccionServidor("vpn.empresa.example")!, trust: "system",
                 informe: informe(fortinet: "si", cert: cert()), redDisponible: true)), nil),
+            ("completado", "vpn.escuela.example", .lista(VeredictoServidor.interpretar(
+                direccion: DireccionServidor("vpn.escuela.example")!, trust: "system",
+                informe: informe(fortinet: "si", cert: intermedioCompletado), redDisponible: true)), nil),
             ("pegado", "vpn.escuela.example:10443", .lista(VeredictoServidor.interpretar(
                 direccion: DireccionServidor("vpn.escuela.example:10443")!, trust: "system",
                 informe: informe(fortinet: "si", cert: cert(emisor: "Sectigo RSA", organizacion: "Sectigo Limited")),
@@ -375,6 +383,9 @@ enum Captura {
             borrador.password = "ficticia"
             if nombre == "comparar" { borrador.huellaOrganizacionMuestra = huella }
             if nombre == "confiado" { borrador.perfil.trust = "sha256:" + huella }
+            if nombre == "completado", let completada = estado.veredicto?.trustCompletada {
+                borrador.perfil.trust = completada
+            }
             if let grupo {
                 borrador.perfil.realm = grupo
                 borrador.grupoDeDireccion = grupo

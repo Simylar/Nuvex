@@ -1,3 +1,4 @@
+import base64
 import getpass
 import hashlib
 import json
@@ -20,6 +21,13 @@ CONTROL = ROOT / "nuvexctl.sh"
 spec = importlib.util.spec_from_file_location("nuvexconnect", ROOT / "nuvexconnect.py")
 CONNECT = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(CONNECT)
+
+
+def load_config_module():
+    config_spec = importlib.util.spec_from_file_location("nuvexconfig_prueba", CONFIG)
+    module = importlib.util.module_from_spec(config_spec)
+    config_spec.loader.exec_module(module)
+    return module
 
 
 class NuvexConfigurationTests(unittest.TestCase):
@@ -122,10 +130,45 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.run_config("set-all", "[]")
         self.assertEqual(json.loads(self.run_config("list")), [])
 
-    def test_bundled_ca_is_available_for_new_connection_ids(self):
-        profile = dict(json.loads(self.run_config("list"))[1], id="vpn-custom")
-        self.run_config("set-profile", profile["id"], json.dumps(profile))
-        self.assertEqual(self.run_config("get", profile["id"], "trust").strip(), "bundle")
+    def test_legacy_bundle_becomes_verified_intermediate(self):
+        # «Certificado incluido (Prepa)» pasa a ser autoridades del sistema más
+        # el intermedio RapidSSL que aportaba, al leer, guardar o importar.
+        config = load_config_module()
+        expected = "intermediate:" + config.INTERMEDIO_PREPA
+        self.assertEqual(self.run_config("get", "prepa", "trust").strip(), expected)
+        path = Path(self.tmp.name) / "nuvex" / "profiles.json"
+        self.assertEqual(json.loads(path.read_text())["profiles"][1]["trust"], "bundle")
+        legacy = dict(json.loads(self.run_config("list"))[1], id="vpn-custom", trust="bundle")
+        self.run_config("set-profile", legacy["id"], json.dumps(legacy))
+        self.assertEqual(self.run_config("get", legacy["id"], "trust").strip(), expected)
+        self.assertEqual([p["trust"] for p in json.loads(path.read_text())["profiles"]][1:], [expected] * 2)
+        self.run_config("set", "sicert", "trust", "bundle")
+        self.assertEqual(self.run_config("get", "sicert", "trust").strip(), expected)
+        imported = json.loads(self.run_config("list"))
+        imported[0]["trust"] = "bundle"
+        self.run_config("set-all", json.dumps(imported))
+        self.assertEqual(json.loads(self.run_config("list"))[0]["trust"], expected)
+
+    def test_intermediate_trust_accepts_only_one_certificate_issued_by_another(self):
+        config = load_config_module()
+        der = base64.b64decode(config.INTERMEDIO_PREPA)
+        self.assertEqual(config.intermediate_der("intermediate:" + config.INTERMEDIO_PREPA), der)
+        root = subprocess.run(["/usr/bin/openssl", "x509", "-in", "/etc/ssl/cert.pem", "-outform", "DER"],
+                              capture_output=True, check=True).stdout
+        rejected = {
+            "autofirmado": base64.b64encode(root).decode(),
+            "con datos de más": base64.b64encode(der + b"\x00").decode(),
+            "recortado": base64.b64encode(der[:-10]).decode(),
+            "con saltos de línea": config.INTERMEDIO_PREPA[:64] + "\n" + config.INTERMEDIO_PREPA[64:],
+            "sin relleno canónico": config.INTERMEDIO_PREPA.rstrip("=") + "=",
+            "vacío": "",
+            "texto": "no es base64",
+        }
+        for name, text in rejected.items():
+            self.assertIsNone(config.intermediate_der("intermediate:" + text), name)
+            profile = dict(json.loads(self.run_config("list"))[0], trust="intermediate:" + text)
+            self.run_config("set-profile", profile["id"], json.dumps(profile), expected=1)
+        self.assertEqual(self.run_config("get", "sicert", "trust").strip(), "sha256:" + "a" * 64)
 
     def test_first_connection_can_be_prepared_from_empty_install(self):
         path = Path(self.tmp.name) / "nuvex" / "profiles.json"
@@ -314,13 +357,64 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.assertIn("O'\\''Brien", source)
         self.assertIn("--trusted-cert=", source)
         self.assertIn("--ca-file=", source)
-        self.assertIn("# ca-sha256:", source)
+        self.assertNotIn("ca-sha256", source)
+        self.assertNotIn("prepa-ca-bundle", source)
+        # La conexión con intermedio usa un archivo que el ayudante escribe en
+        # cada inicio: autoridades del sistema de ese momento más el intermedio.
+        state = f"/var/run/nuvex/{os.getuid()}/prepa/autoridades.pem"
+        self.assertIn(f"'--ca-file={state}'", source)
+        self.assertIn("INTERMEDIO='MII", source)
+        self.assertIn('CA_FILE="${STATE}/autoridades.pem"', source)
+        self.assertIn("cat /etc/ssl/cert.pem", source)
+        # Ese fragmento, ejecutado aparte: deja un PEM legible con las
+        # autoridades del sistema seguidas del intermedio guardado.
+        start = source.index('if [ -n "$INTERMEDIO" ]; then')
+        block = source[start:source.index("\nfi\n", start) + 4]
+        state = Path(self.tmp.name) / "estado"
+        state.mkdir()
+        config = load_config_module()
+        subprocess.run(["/bin/bash", "-c", f"set -euo pipefail\nSTATE={shlex.quote(str(state))}\n"
+                        f"INTERMEDIO={config.INTERMEDIO_PREPA}\n{block}"], check=True)
+        bundle = (state / "autoridades.pem").read_text()
+        system = Path("/etc/ssl/cert.pem").read_text()
+        self.assertTrue(bundle.startswith(system))
+        last = subprocess.run(["/usr/bin/openssl", "x509", "-outform", "DER"],
+                              input=bundle[len(system):].encode(), capture_output=True, check=True).stdout
+        self.assertEqual(last, base64.b64decode(config.INTERMEDIO_PREPA))
+        self.assertEqual(sorted(p.name for p in state.iterdir()), ["autoridades.pem"])
         self.assertIn("# ssl-sha256:", source)
         self.assertIn("# crypto-sha256:", source)
         self.assertIn("# helper-version: 4", source)
         self.assertIn("NUVEX_TLS_VERIFY_FAILED", source)
         self.assertNotIn("--password=", source)
         self.assertNotIn("--otp=", source)
+
+    def test_helper_leaves_out_an_intermediate_that_openssl_rejects(self):
+        # nuvexconfig.py solo comprueba la forma; el motor recibe el intermedio
+        # solo si el sondeo (OpenSSL del motor) confirma que llega a una raíz
+        # del sistema. Si no, esa conexión queda fuera y las demás siguen.
+        app_engine = ROOT / "Nuvex" / "Nuvex.app" / "Contents" / "Resources" / "openfortivpn"
+        if not app_engine.exists():
+            self.skipTest("Build Nuvex before running helper test")
+        asked = Path(self.tmp.name) / "comprobado"
+        rejects = Path(self.tmp.name) / "sondeo-rechaza"
+        rejects.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > {shlex.quote(str(asked))}\nexit 1\n')
+        rejects.chmod(0o700)
+        control = self.write_control({
+            'SONDEO_SOURCE="$(dirname "$ENGINE_SOURCE")/nuvex-sondeo"': f"SONDEO_SOURCE={shlex.quote(str(rejects))}",
+        })
+        helper = Path(self.tmp.name) / "helper"
+        result = subprocess.run([str(control), "gen-helper", str(helper)], env=self.env,
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        source = helper.read_text()
+        config = load_config_module()
+        self.assertEqual(asked.read_text().split(), ["--ca-file", "/etc/ssl/cert.pem",
+                                                     "--comprobar-intermedio", config.INTERMEDIO_PREPA])
+        self.assertNotIn("INTERMEDIO='MII", source)
+        self.assertNotIn("autoridades.pem'", source)
+        self.assertIn('  prepa) echo "el certificado intermedio guardado ya no es válido', source)
+        self.assertIn("  sicert) set -- ", source)
 
     def test_control_uses_installed_components_without_local_build(self):
         source_dir = Path(self.tmp.name) / "source with (spaces)"
@@ -331,7 +425,7 @@ class NuvexConfigurationTests(unittest.TestCase):
         engine = resources / "openfortivpn"
         engine.write_text("#!/bin/sh\nexit 0\n")
         engine.chmod(0o700)
-        for name in ("libssl.3.dylib", "libcrypto.3.dylib", "prepa-ca-bundle.pem"):
+        for name in ("libssl.3.dylib", "libcrypto.3.dylib"):
             (resources / name).write_text("test fixture\n")
         source = CONTROL.read_text().replace(
             'SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"',
@@ -1109,10 +1203,11 @@ class NuvexConfigurationTests(unittest.TestCase):
     # para cada HELPER_VERSION. Un ayudante instalado solo se sustituye si
     # cambian sus componentes, la configuración o esa versión: un cambio del
     # ayudante que no la suba nunca llegaría a quien actualiza Nuvex.
-    # La versión 3 es la que instaló Nuvex 3.4.0; la 4 añade el bloqueo por conexión (4.0).
+    # La versión 3 es la que instaló Nuvex 3.4.0; la 4 (4.0, sin publicar aún) añade el
+    # bloqueo por conexión y las autoridades con intermedio verificado.
     HELPER_FINGERPRINTS = {
         "3": "d0f289b4993f68c88104c29973715e9d7566f011d272e4787d6b482929710ecd",
-        "4": "ceb5f7e4fa3fff0120f943116007334346627c3b96f9658291628d05ee2722c7",
+        "4": "cef8f1e41d5972859cd15fcebf37f72472cf90a0cd5431ee2d0e33806412af87",
     }
 
     def test_helper_changes_require_a_new_helper_version(self):
@@ -1123,8 +1218,8 @@ class NuvexConfigurationTests(unittest.TestCase):
                                    text=True, capture_output=True)
         self.assertEqual(generated.returncode, 0, generated.stderr)
         lines = helper.read_text().splitlines(True)
-        self.assertEqual(lines[6], f"# helper-version: {version}\n")
-        digest = hashlib.sha256("".join(lines[7:]).encode()).hexdigest()
+        self.assertEqual(lines[5], f"# helper-version: {version}\n")
+        digest = hashlib.sha256("".join(lines[6:]).encode()).hexdigest()
         self.assertIn(version, self.HELPER_FINGERPRINTS,
                       "registra la huella del ayudante de la nueva HELPER_VERSION")
         self.assertEqual(digest, self.HELPER_FINGERPRINTS[version],
@@ -1144,8 +1239,16 @@ class NuvexConfigurationTests(unittest.TestCase):
         engine_dir = Path(self.tmp.name) / "engine"
         legacy_control = Path(self.tmp.name) / "nuvexctl-3.4.0.sh"
         legacy_source = legacy.stdout
+        # 3.4.0 instalaba su certificado incluido, que ya no está en el repositorio:
+        # se toma el de esa versión, sin depender de una app instalada.
+        legacy_ca = Path(self.tmp.name) / "prepa-ca-bundle-3.4.0.pem"
+        legacy_ca.write_bytes(subprocess.run(
+            ["git", "-C", str(ROOT), "show", "v3.4.0:Nuvex/Resources/prepa-ca-bundle.pem"],
+            capture_output=True, check=True).stdout)
         for original, replacement in (
                 ('SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"', f'SCRIPT_DIR={shlex.quote(str(ROOT))}'),
+                ('  CA_SOURCE="${SCRIPT_DIR}/Nuvex/Resources/prepa-ca-bundle.pem"',
+                 f'  CA_SOURCE={shlex.quote(str(legacy_ca))}'),
                 ('ENGINE_DIR="/Library/PrivilegedHelperTools/Nuvex"', f'ENGINE_DIR={shlex.quote(str(engine_dir))}')):
             self.assertEqual(legacy_source.count(original), 1, original)
             legacy_source = legacy_source.replace(original, replacement)

@@ -230,6 +230,35 @@ icono nuevo para la barra de menús.
   locales (coincide y no coincide). Muestras `alta-servidor-fabrica`,
   `-comparar`, `-confiado` y `ajustes-servidor-cambio` en claro y oscuro.
   Pendiente de validación manual: VoiceOver y el flujo con una conexión real.
+
+### Verificar el servidor, fase D: completar la cadena
+
+- Criterio: lo demostrable se resuelve solo. Si el servidor no envía su
+  certificado intermedio, Nuvex lo obtiene de la dirección que indica su
+  certificado y lo acepta solo si comprueba que lo firma una autoridad de
+  confianza de macOS. Bajo Servidor: «VPN Fortinet encontrada · Nuvex completó
+  el certificado del servidor.». No hay nada que elegir ni que pulsar.
+- La conexión guarda ese intermedio con su confianza. En **Opciones del
+  servidor** sigue siendo «Verificar automáticamente» y no cuenta como
+  personalizada. Si después el servidor renueva su intermedio, abrir la
+  conexión en Ajustes lo completa de nuevo y basta con **Guardar**.
+- Si no se puede demostrar (el archivo no existe, es una raíz o lo firma otra
+  autoridad): «El servidor no envía su certificado completo · Nuvex no pudo
+  completarlo. Avisa a tu organización.».
+- «Certificado incluido (Prepa)» desaparece. Las conexiones que lo usaban
+  pasan a la verificación automática con el intermedio que aportaba, sin
+  pedir nada; el primer Conectar de 4.0 ya vuelve a autorizar el ayudante.
+- Simplificación frente al prototipo aprobado: no se muestra la opción
+  «Certificados del sistema + intermedio verificado» ni la explicación de
+  RapidSSL y DigiCert; para la persona es la misma verificación automática.
+- Pruebas: `tests/test_sondeo.sh` (cadena completada frente al motor, con y
+  sin el archivo que prepara el ayudante; DER y PKCS#7; raíz, intermedio
+  ajeno, 404 y base64 inválido), `tests/test_verificacion_servidor.sh`
+  (sondeo real de punta a punta, veredicto y caché al cambiar de confianza) y
+  `tests/test_nuvexconfig.py` (migración, validación del intermedio y archivo
+  de autoridades del ayudante). Muestra `alta-servidor-completado` en claro y
+  oscuro. Pendiente de validación manual: conectar la conexión migrada con el
+  ayudante nuevo, y VoiceOver.
 ### Diferencias con el prototipo
 
 - Se conservan el campo Nombre, «Mostrar en la barra de menús»,
@@ -738,7 +767,7 @@ revelan cuando hacen falta. No se añadieron dependencias ni cambios de esquema.
 | Intervención | Motivo |
 | --- | --- |
 | Servidor, usuario y contraseña | Nuvex no conoce las credenciales ni el servidor de cada organización |
-| Certificado incluido, huella o grupo especial | No se puede inferir confianza ni pertenencia de forma segura |
+| Confiar en un certificado propio, huella o grupo especial | No se puede inferir confianza ni pertenencia de forma segura; un intermedio que falta sí se completa solo si se demuestra |
 | Autorizar el ayudante y, cuando corresponda, el Llavero o Touch ID | Son controles de macOS; Nuvex explica el propósito y reutiliza decisiones válidas |
 | Crear un cliente propio e iniciar sesión en Google | Requisito del servicio actual. No hay un cliente compartido o verificado incluido; Google debe conceder el permiso de lectura |
 | Elegir lectura de Gmail por conexión | Evita activar acceso sensible solo por tener una cuenta guardada |

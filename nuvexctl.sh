@@ -9,28 +9,25 @@ PYTHON="/usr/bin/python3"
 ENGINE_SOURCE="${SCRIPT_DIR}/openfortivpn"
 SSL_SOURCE="${SCRIPT_DIR}/libssl.3.dylib"
 CRYPTO_SOURCE="${SCRIPT_DIR}/libcrypto.3.dylib"
-CA_SOURCE="${SCRIPT_DIR}/prepa-ca-bundle.pem"
 INSTALLED_RESOURCES="/Applications/Nuvex.app/Contents/Resources"
 if [ ! -x "$ENGINE_SOURCE" ]; then
   ENGINE_SOURCE="${SCRIPT_DIR}/Nuvex/Nuvex.app/Contents/Resources/openfortivpn"
   SSL_SOURCE="${SCRIPT_DIR}/Nuvex/Nuvex.app/Contents/Resources/libssl.3.dylib"
   CRYPTO_SOURCE="${SCRIPT_DIR}/Nuvex/Nuvex.app/Contents/Resources/libcrypto.3.dylib"
-  CA_SOURCE="${SCRIPT_DIR}/Nuvex/Resources/prepa-ca-bundle.pem"
 fi
 if [ ! -x "$ENGINE_SOURCE" ]; then
   ENGINE_SOURCE="${SCRIPT_DIR}/vendor/openfortivpn/openfortivpn"
 fi
-if { [ ! -x "$ENGINE_SOURCE" ] || [ ! -r "$SSL_SOURCE" ] \
-     || [ ! -r "$CRYPTO_SOURCE" ] || [ ! -r "$CA_SOURCE" ]; } \
+if { [ ! -x "$ENGINE_SOURCE" ] || [ ! -r "$SSL_SOURCE" ] || [ ! -r "$CRYPTO_SOURCE" ]; } \
    && [ -x "$INSTALLED_RESOURCES/openfortivpn" ] \
    && [ -r "$INSTALLED_RESOURCES/libssl.3.dylib" ] \
-   && [ -r "$INSTALLED_RESOURCES/libcrypto.3.dylib" ] \
-   && [ -r "$INSTALLED_RESOURCES/prepa-ca-bundle.pem" ]; then
+   && [ -r "$INSTALLED_RESOURCES/libcrypto.3.dylib" ]; then
   ENGINE_SOURCE="$INSTALLED_RESOURCES/openfortivpn"
   SSL_SOURCE="$INSTALLED_RESOURCES/libssl.3.dylib"
   CRYPTO_SOURCE="$INSTALLED_RESOURCES/libcrypto.3.dylib"
-  CA_SOURCE="$INSTALLED_RESOURCES/prepa-ca-bundle.pem"
 fi
+# El sondeo viaja junto al motor y usa su mismo OpenSSL.
+SONDEO_SOURCE="$(dirname "$ENGINE_SOURCE")/nuvex-sondeo"
 ENGINE_DIR="/Library/PrivilegedHelperTools/Nuvex"
 ENGINE="${ENGINE_DIR}/openfortivpn"
 HELPER="${ENGINE_DIR}/helper-$(id -u)"
@@ -129,23 +126,21 @@ helper_components_current() {
   [ "$(stat -f '%Lp' "$ENGINE")" = 755 ] || return 1
   [ "$(sed -n '2s/^# config-sha256: //p' "$HELPER")" = "$(config_hash)" ] || return 1
   [ "$(sed -n '3s/^# engine-sha256: //p' "$HELPER")" = "$(source_hash)" ] || return 1
-  [ -r "$CA_SOURCE" ] && [ -r "$SSL_SOURCE" ] && [ -r "$CRYPTO_SOURCE" ] || return 1
-  [ "$(sed -n '4s/^# ca-sha256: //p' "$HELPER")" = "$(file_hash "$CA_SOURCE")" ] || return 1
-  [ "$(sed -n '5s/^# ssl-sha256: //p' "$HELPER")" = "$(file_hash "$SSL_SOURCE")" ] || return 1
-  [ "$(sed -n '6s/^# crypto-sha256: //p' "$HELPER")" = "$(file_hash "$CRYPTO_SOURCE")" ] || return 1
+  [ -r "$SSL_SOURCE" ] && [ -r "$CRYPTO_SOURCE" ] || return 1
+  [ "$(sed -n '4s/^# ssl-sha256: //p' "$HELPER")" = "$(file_hash "$SSL_SOURCE")" ] || return 1
+  [ "$(sed -n '5s/^# crypto-sha256: //p' "$HELPER")" = "$(file_hash "$CRYPTO_SOURCE")" ] || return 1
   [ -x "$ENGINE" ] || return 1
   [ "$(file_hash "$ENGINE")" = "$(source_hash)" ] || return 1
-  for component in prepa-ca-bundle.pem libssl.3.dylib libcrypto.3.dylib; do
+  for component in libssl.3.dylib libcrypto.3.dylib; do
     [ -f "$ENGINE_DIR/$component" ] && [ ! -L "$ENGINE_DIR/$component" ] || return 1
   done
-  [ "$(file_hash "$ENGINE_DIR/prepa-ca-bundle.pem")" = "$(file_hash "$CA_SOURCE")" ] || return 1
   [ "$(file_hash "$ENGINE_DIR/libssl.3.dylib")" = "$(file_hash "$SSL_SOURCE")" ] || return 1
   [ "$(file_hash "$ENGINE_DIR/libcrypto.3.dylib")" = "$(file_hash "$CRYPTO_SOURCE")" ]
 }
 
 helper_is_current() {
   helper_components_current || return 1
-  [ "$(sed -n '7s/^# helper-version: //p' "$HELPER")" = "$HELPER_VERSION" ]
+  [ "$(sed -n '6s/^# helper-version: //p' "$HELPER")" = "$HELPER_VERSION" ]
 }
 
 require_profile() {
@@ -155,9 +150,6 @@ require_profile() {
   [ -n "$(profile "$1" server)" ] || die "falta el servidor de $1"
   [ -x "$ENGINE_SOURCE" ] || die "falta el motor VPN incluido; ejecuta build.sh"
   [ -r "$SSL_SOURCE" ] && [ -r "$CRYPTO_SOURCE" ] || die "faltan las bibliotecas TLS incluidas"
-  if [ "$(profile "$1" trust)" = bundle ]; then
-    [ -r "$CA_SOURCE" ] || die "falta el certificado CA de Prepa"
-  fi
 }
 
 # Tres resultados distintos: sin ayudante (primer uso, ningún túnel posible),
@@ -190,20 +182,30 @@ profile_engine_args() {
   [ "$(profile "$p" manageRoutes)" = true ] || printf '%s\n' '--no-routes'
   [ "$(profile "$p" manageDNS)" = true ] || printf '%s\n' '--no-dns'
   case "$trust" in
-    bundle) printf '%s\n' "--ca-file=${ENGINE_DIR}/prepa-ca-bundle.pem" ;;
     sha256:*) printf '%s\n' "--trusted-cert=${trust#sha256:}" ;;
     system) printf '%s\n' '--ca-file=/etc/ssl/cert.pem' ;;
+    # El ayudante escribe ese archivo antes de cada conexión: las autoridades
+    # del sistema de ese momento más el intermedio guardado con la conexión.
+    intermediate:*) printf '%s\n' "--ca-file=$(profile_state_dir "$p")/autoridades.pem" ;;
   esac
   printf '%s\n' "$server"
 }
 
+# Un intermedio guardado llega al motor solo si OpenSSL confirma que no es su
+# propio emisor, que es una autoridad y que llega a una raíz del sistema. Lo
+# que comprueba nuvexconfig.py es solo su forma.
+intermediate_ok() {
+  [ -x "$SONDEO_SOURCE" ] || return 1
+  /usr/bin/env -i "$SONDEO_SOURCE" --ca-file /etc/ssl/cert.pem --comprobar-intermedio "$1" >/dev/null 2>&1
+}
+
 cmd_gen_helper() {
-  local out="${1:-/tmp/nuvex-helper}" p a
+  local out="${1:-/tmp/nuvex-helper}" p a trust
   [ -x "$ENGINE_SOURCE" ] || die "falta compilar openfortivpn"
   for p in $PROFILES; do profile_enabled "$p" && require_profile "$p"; done
   {
-    printf '#!/bin/bash\n# config-sha256: %s\n# engine-sha256: %s\n# ca-sha256: %s\n# ssl-sha256: %s\n# crypto-sha256: %s\n# helper-version: %s\n' \
-      "$(config_hash)" "$(source_hash)" "$(file_hash "$CA_SOURCE")" \
+    printf '#!/bin/bash\n# config-sha256: %s\n# engine-sha256: %s\n# ssl-sha256: %s\n# crypto-sha256: %s\n# helper-version: %s\n' \
+      "$(config_hash)" "$(source_hash)" \
       "$(file_hash "$SSL_SOURCE")" "$(file_hash "$CRYPTO_SOURCE")" "$HELPER_VERSION"
     printf 'PROFILE_IDS=%s\n' "$(shq "$PROFILES")"
     cat <<'HEAD'
@@ -396,17 +398,39 @@ rm -f "$LOGFILE"
 IFS= read -r PASSWORD || exit 3
 [ -n "$PASSWORD" ] || exit 3
 HEAD
+    printf "INTERMEDIO=''\n"
     printf 'case "$PROFILE" in\n'
     for p in $PROFILES; do
       if ! profile_enabled "$p"; then
         printf '  %s) echo "perfil desactivado" >&2; exit 2 ;;\n' "$p"
         continue
       fi
-      printf '  %s) set --' "$p"
+      trust=$(profile "$p" trust)
+      if [[ "$trust" == intermediate:* ]] && ! intermediate_ok "${trust#intermediate:}"; then
+        # Solo esta conexión queda fuera; las demás se siguen preparando.
+        printf '  %s) echo "el certificado intermedio guardado ya no es válido; abre la conexión en Ajustes" >&2; exit 2 ;;\n' "$p"
+        continue
+      fi
+      printf '  %s)' "$p"
+      case "$trust" in intermediate:*) printf ' INTERMEDIO=%s;' "$(shq "${trust#intermediate:}")" ;; esac
+      printf ' set --'
       while IFS= read -r a; do printf ' %s' "$(shq "$a")"; done < <(profile_engine_args "$p")
       printf ' ;;\n'
     done
     printf 'esac\n'
+    cat <<'CA'
+if [ -n "$INTERMEDIO" ]; then
+  # Autoridades del sistema de hoy más el intermedio que el servidor no envía.
+  # Sin PARTIAL_CHAIN, el motor sigue exigiendo llegar a una raíz del sistema.
+  CA_FILE="${STATE}/autoridades.pem"
+  { cat /etc/ssl/cert.pem
+    printf '%s\n' '-----BEGIN CERTIFICATE-----'
+    printf '%s\n' "$INTERMEDIO" | /usr/bin/fold -w 64
+    printf '%s\n' '-----END CERTIFICATE-----'
+  } > "${CA_FILE}.nuevo" && /bin/mv -f "${CA_FILE}.nuevo" "$CA_FILE" \
+    || { echo 'no se pudieron preparar las autoridades del servidor' >&2; exit 4; }
+fi
+CA
     cat <<'TAIL'
 # La contraseña y el código viajan por stdin, nunca en argumentos ni logs.
 { printf '%s\n' "$PASSWORD"; cat; } 2>/dev/null | /usr/bin/nohup "$ENGINE" "$@" >"$LOGFILE" 2>&1 &
@@ -531,7 +555,6 @@ cmd_install_helper() {
   cp "$ENGINE_SOURCE" "$temp/openfortivpn"
   cp "$SSL_SOURCE" "$temp/libssl.3.dylib"
   cp "$CRYPTO_SOURCE" "$temp/libcrypto.3.dylib"
-  cp "$CA_SOURCE" "$temp/prepa-ca-bundle.pem"
 
   {
     printf '#!/bin/bash\nset -euo pipefail\n'
@@ -570,12 +593,12 @@ fi
 ROOT_STAGE=$(mktemp -d /private/var/tmp/nuvex-stage.XXXXXX)
 chmod 700 "$ROOT_STAGE"
 trap 'rm -rf "$ROOT_STAGE"' EXIT
-for component in openfortivpn helper libssl.3.dylib libcrypto.3.dylib prepa-ca-bundle.pem; do
+for component in openfortivpn helper libssl.3.dylib libcrypto.3.dylib; do
   [ -f "$STAGE/$component" ] && [ ! -L "$STAGE/$component" ] || exit 1
   /usr/bin/install -o root -g wheel -m 600 "$STAGE/$component" "$ROOT_STAGE/$component"
 done
 INSTALL
-    for file in openfortivpn helper libssl.3.dylib libcrypto.3.dylib prepa-ca-bundle.pem; do
+    for file in openfortivpn helper libssl.3.dylib libcrypto.3.dylib; do
       digest=$(shasum -a 256 "$temp/$file" | awk '{print $1}')
       printf '[ "$(/usr/bin/shasum -a 256 "$ROOT_STAGE/%s" | /usr/bin/awk '\''{print $1}'\'')" = %s ] || exit 1\n' \
         "$file" "$(shq "$digest")"
@@ -763,7 +786,7 @@ if [ "$HELPER_ONLY" = true ]; then
   [ "$(/usr/bin/stat -f '%u' "$HELPER")" = 0 ] || exit 1
   [ "$(/usr/bin/sed -n '2s/^# config-sha256: //p' "$HELPER")" = \
     "$(/usr/bin/sed -n '2s/^# config-sha256: //p' "$ROOT_STAGE/helper")" ] || exit 1
-  for component in openfortivpn libssl.3.dylib libcrypto.3.dylib prepa-ca-bundle.pem; do
+  for component in openfortivpn libssl.3.dylib libcrypto.3.dylib; do
     [ -f "$TARGET/$component" ] && [ ! -L "$TARGET/$component" ] || exit 1
     /usr/bin/cmp -s "$TARGET/$component" "$ROOT_STAGE/$component" || exit 1
   done
@@ -825,7 +848,8 @@ RESTORE_ON_EXIT=false
 /usr/bin/install -o root -g wheel -m 755 "$ROOT_STAGE/helper" "$HELPER"
 /usr/bin/install -o root -g wheel -m 644 "$ROOT_STAGE/libssl.3.dylib" "$TARGET/libssl.3.dylib"
 /usr/bin/install -o root -g wheel -m 644 "$ROOT_STAGE/libcrypto.3.dylib" "$TARGET/libcrypto.3.dylib"
-/usr/bin/install -o root -g wheel -m 644 "$ROOT_STAGE/prepa-ca-bundle.pem" "$TARGET/prepa-ca-bundle.pem"
+# Nuvex 4 ya no usa el certificado incluido de versiones anteriores.
+/bin/rm -f "$TARGET/prepa-ca-bundle.pem"
 write_rule
 finish_installation
 INSTALL

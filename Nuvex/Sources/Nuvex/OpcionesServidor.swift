@@ -12,7 +12,7 @@ struct OpcionesServidor: View {
     @State private var expandida = false
 
     private var personalizadas: Bool {
-        perfil.trust != "system" || !perfil.realm.isEmpty || !perfil.manageRoutes || !perfil.manageDNS
+        !perfil.confianzaAutomatica || !perfil.realm.isEmpty || !perfil.manageRoutes || !perfil.manageDNS
     }
 
     var body: some View {
@@ -20,7 +20,6 @@ struct OpcionesServidor: View {
             Desplegable(personalizadas ? "Opciones del servidor · Personalizadas" : "Opciones del servidor", abierto: $expandida) {
                 Picker("Certificado del servidor", selection: confianza) {
                     Text("Verificar automáticamente").tag("system")
-                    Text("Certificado incluido (Prepa)").tag("bundle")
                     Text("Este certificado (huella)").tag("sha256")
                 }
                 if perfil.trust.hasPrefix("sha256:") {
@@ -55,15 +54,14 @@ struct OpcionesServidor: View {
     }
 
     private var descripcionCertificado: String {
-        switch perfil.trust {
-        case "system": return "La opción habitual: Nuvex comprueba el certificado por ti."
-        case "bundle": return "Solo para el servidor de Prepa, si tu organización te lo indica."
-        default: return "Solo se acepta el certificado con esta huella. Si cambia, Nuvex te avisará."
-        }
+        perfil.trust.hasPrefix("sha256:")
+            ? "Solo se acepta el certificado con esta huella. Si cambia, Nuvex te avisará."
+            : "La opción habitual: Nuvex comprueba el certificado por ti."
     }
 
     private var confianza: Binding<String> {
-        Binding(get: { perfil.trust.hasPrefix("sha256:") ? "sha256" : perfil.trust },
+        // La cadena completada por Nuvex sigue siendo «Verificar automáticamente».
+        Binding(get: { perfil.trust.hasPrefix("sha256:") ? "sha256" : "system" },
                 set: { perfil.trust = $0 == "sha256" ? "sha256:" : $0 })
     }
 

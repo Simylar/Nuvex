@@ -107,7 +107,7 @@ esa:
 | Opción (`trust`) | Argumento del motor | Qué acepta |
 | --- | --- | --- |
 | Verificar automáticamente (`system`) | `--ca-file=/etc/ssl/cert.pem` | Una cadena hasta una autoridad pública incluida en macOS y un nombre que coincide con el servidor |
-| Certificado incluido (`bundle`) | `--ca-file=prepa-ca-bundle.pem` | Una cadena hasta una autoridad del conjunto fijo incluido en Nuvex, que añade el intermedio que el servidor de Prepa no envía; no es un superconjunto del archivo del sistema |
+| Verificar automáticamente, con la cadena completada (`intermediate:<DER en base64>`) | `--ca-file=/var/run/nuvex/<uid>/<id>/autoridades.pem` | Lo mismo que `system`, con un intermedio que el servidor no envía y que Nuvex verificó al guardarlo. El ayudante escribe ese archivo en cada inicio: `/etc/ssl/cert.pem` de ese momento más el intermedio |
 | Huella (`sha256:<hex>`) | `--trusted-cert=<hex>` | Solo el certificado con esa huella SHA-256 exacta |
 
 El motor incluido no carga las rutas por defecto de OpenSSL
@@ -118,6 +118,25 @@ sería exclusiva: un certificado válido para otra autoridad también se aceptar
 Sin `--ca-file` no hay autoridades y solo la huella puede validar el servidor.
 Los certificados añadidos al Llavero no se usan. `tests/test_motor_confianza.sh`
 lo comprueba con una copia del motor y un servidor TLS local.
+
+Un intermedio guardado no añade autoridades: el motor no usa
+`X509_V_FLAG_PARTIAL_CHAIN`, así que la cadena tiene que terminar en una raíz
+autofirmada del archivo del sistema. `nuvexconfig.py` solo comprueba la forma
+(un certificado en base64 canónico cuyo emisor no es él mismo, comparando
+bytes); la comprobación que cuenta la hace OpenSSL: al generar el ayudante,
+`nuvexctl.sh` pregunta a `nuvex-sondeo --comprobar-intermedio` si no es su
+propio emisor, si es una autoridad y si llega a una raíz de `/etc/ssl/cert.pem`
+con el nivel de seguridad de TLS. Si no, esa conexión queda fuera del ayudante
+(«el certificado intermedio guardado ya no es válido») y las demás se preparan
+igual. Así el intermedio solo ayuda a construir una cadena que las
+autoridades del sistema ya aceptarían. El perfil lo guarda dentro de
+`trust`, así que la huella de configuración del ayudante lo cubre y viaja con
+las copias y exportaciones. La antigua opción `bundle` («Certificado incluido
+(Prepa)», un conjunto fijo de autoridades con el intermedio RapidSSL TLS RSA CA
+G1) desaparece: `nuvexconfig.py` la convierte al leer, guardar o importar en
+`intermediate:` con ese intermedio, y el paquete ya no incluye
+`prepa-ca-bundle.pem`; la instalación completa del ayudante lo retira de
+`/Library/PrivilegedHelperTools/Nuvex`.
 
 El motor conecta por IPv4: usa la primera dirección IPv4 del nombre. El alta y
 Ajustes no guardan una dirección IPv6 nueva. Una conexión ya guardada o
@@ -149,8 +168,21 @@ ayudante ni de su huella.
    SNI, solo las autoridades de `--ca-file` o la huella tal como la guarda el
    perfil) y su regla de aceptación. Informa del resultado de la verificación, si el nombre
    coincide, emisor, validez, huella, si la cadena llegó incompleta (código
-   20/21 con un solo certificado y AIA) o si es de fábrica de Fortinet. No
-   descarga intermedios.
+   20/21 con un solo certificado y AIA) o si es de fábrica de Fortinet.
+   Con `--intermedio`, añade a las autoridades el intermedio guardado, como
+   el archivo que prepara el ayudante.
+3b. **Completar**: si la cadena no llega a una autoridad (20/21), el nombre
+   coincide y el certificado indica una dirección `http://` de caIssuers, pide
+   ese archivo (HTTP/1.0, sin cookies ni redirecciones, 64 KB como máximo, con
+   un único plazo para resolver, conectar y leer) y acepta DER, PEM o PKCS#7.
+   Solo contacta direcciones públicas: nunca la propia Mac, la red privada,
+   enlace local ni multidifusión, en IPv4 o IPv6, porque esa dirección la
+   elige un certificado que aún no es de confianza. Un candidato autofirmado o
+   que no es autoridad se descarta; el resto se da por bueno solo si
+   `X509_verify_cert` con propósito de servidor TLS y el nivel de seguridad
+   del saludo construye la cadena hasta las autoridades cargadas pasando por
+   él. Entonces informa `via:
+   "intermedio"` con el certificado en base64 y sigue con Reconocer.
 4. **Reconocer**: solo con el certificado aceptado, `GET /remote/info` y
    `GET /remote/login`, sin cookies, credenciales ni redirecciones, y cada
    conexión debe presentar el mismo certificado ya aceptado. Es
@@ -188,10 +220,23 @@ comprobar en cada pulsación, por si era pasajero. Cualquier otro resultado,
 certificados rechazados incluidos, avisa con su causa y deja continuar; el
 motor repite siempre su propia validación.
 
+Un intermedio completado se aplica solo: el veredicto lleva
+`trustCompletada` y el alta o Ajustes cambian la confianza de «system» (o de
+otro intermedio, si el servidor lo renovó) a `intermediate:…`, con «VPN
+Fortinet encontrada · Nuvex completó el certificado del servidor.». Nunca
+sustituye una huella, y vuelve a «system» si cambia el servidor.
+`VerificacionServidor` guarda el mismo resultado para la confianza nueva, así
+que el cambio no repite la comprobación. En Opciones del servidor sigue siendo
+«Verificar automáticamente».
+
 `tests/test_sondeo.sh` compara el sondeo con una copia del motor sobre
 servidores HTTPS de 127.0.0.1 (válido, intermedio que falta, caducado, otro
 nombre, otra autoridad, de fábrica con y sin huella, comodín, web normal,
-puerto cerrado y servidor mudo). `tests/test_verificacion_servidor.sh` prueba
+puerto cerrado y servidor mudo) y la cadena completada con un servidor HTTP
+local que publica el intermedio (DER o PKCS#7), la raíz, un intermedio ajeno,
+uno con RSA de 1024 bits o nada: el motor acepta con el archivo que prepara el
+ayudante y rechaza sin él o con el débil. Para contactar ese servidor local,
+las pruebas pasan `--aia-locales pruebas`, que la app nunca usa. `tests/test_verificacion_servidor.sh` prueba
 la lectura, cada veredicto, la espera de Conectar y el lector de la app con el
 sondeo real en local.
 

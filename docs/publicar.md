@@ -30,6 +30,9 @@ Nuvex/.build/artifacts/sparkle/Sparkle/bin/generate_keys -f Nuvex-EdDSA-clave-pr
 
 - `NUVEX_CERTIFICADO_P12` y `NUVEX_CERTIFICADO_FRASE`: el certificado «Nuvex Release» y su frase, que se importan en un llavero temporal que se borra al terminar.
 - `SPARKLE_ED_PRIVATE_KEY`: la clave que firma cada ZIP y delta; esas firmas se registran en el appcast. Llega a `generate_appcast` por la entrada estándar.
+- `NUVEX_CLIENTE_GOOGLE_JSON`: el archivo del cliente de Google «App de escritorio» de Nuvex. El flujo lo escribe en un archivo temporal y `build.sh` lo incorpora a Info.plist; `publicar.sh` rechaza una versión que no lo incluya. Este secreto no lo guarda `configurar-publicacion.sh`: súbelo una vez con `gh secret set NUVEX_CLIENTE_GOOGLE_JSON --repo Simylar/Nuvex < ~/.config/nuvex/cliente-google.json`.
+
+El cliente de Google nunca se sube al repositorio. Para compilar en tu Mac con él, guarda el archivo en `~/.config/nuvex/cliente-google.json` (o indica otra ruta con `NUVEX_CLIENTE_GOOGLE`). Sin ese archivo la app compila igual y pide un cliente propio para leer Gmail. Google no trata como confidencial el secreto de un cliente de escritorio, que viaja dentro de la app; PKCE protege cada inicio de sesión.
 
 El flujo pasa las pruebas, compila, firma, crea el GitHub Release y actualiza `appcast.xml` en la rama `gh-pages`. Una etiqueta cuyo mensaje contenga «beta» se publica en el canal beta. El artefacto incluye `release-manifest.txt`, que fija versión, build, commit, bundle, canal, motor, Xcode, SDK y Swift, y `SHA256SUMS` para verificar localmente el ZIP, los deltas, las notas y el appcast.
 

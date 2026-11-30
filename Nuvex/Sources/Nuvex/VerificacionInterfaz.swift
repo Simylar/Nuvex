@@ -428,7 +428,8 @@ enum VerificacionInterfaz {
             let cuenta = CuentaGoogle(lectorLlavero: { _ in (cliente, errSecSuccess) },
                 escritorLlavero: escritor, borradorLlavero: { true },
                 pedirTokens: { _ in ["refresh_token": "ficticio", "access_token": "ficticio", "expires_in": 3600] },
-                abrirNavegador: { navegador.valor = $0; return true }, revocarToken: { _ in nil })
+                abrirNavegador: { navegador.valor = $0; return true }, revocarToken: { _ in nil },
+                clienteNuvex: nil)
             let origen = OrigenGmail(desenlaces: cuenta.$desenlace.eraseToAnyPublisher())
             let paginas = Caja<[PaginaAjustes]>([]), guardados = Caja<Set<String>>(["a", "b"])
             let preferencias = Preferencias(url: carpeta.appendingPathComponent("\(nombre).json"))

@@ -4,30 +4,15 @@ Algunas VPN envían un código por correo cada vez que te conectas. Nuvex puede 
 
 Por defecto Nuvex pide permiso de **lectura** (`gmail.readonly`). Solo busca correos del remitente que indiques en cada conexión, recibidos después de empezar a conectar, y nunca guarda el código ni el contenido del correo. Opcionalmente puede enviar a la papelera el mensaje cuyo código completó una conexión, con un permiso adicional explicado más abajo.
 
-Como Nuvex no es una app de Google verificada, usas tu propio cliente OAuth. Se crea una sola vez y es gratis.
+Nuvex trae su propio cliente de Google: no hace falta crear nada en Google Cloud. Si tu organización exige su propio proyecto de Google, puedes usar un cliente propio (al final de esta guía).
 
-## 1. Crea el cliente OAuth (una vez)
+## 1. Conecta la cuenta en Nuvex
 
-1. Entra en [Google Cloud Console](https://console.cloud.google.com/) con tu cuenta de Google y crea un proyecto, por ejemplo «Nuvex».
-2. En **APIs y servicios › Biblioteca**, busca **Gmail API** y pulsa **Habilitar**.
-3. En **APIs y servicios › Pantalla de consentimiento de OAuth** (o **Google Auth Platform**):
-   - Tipo de usuario: **Externo**.
-   - Nombre de la app: «Nuvex». Correo de asistencia: el tuyo.
-   - En **Público** o **Usuarios de prueba**, añade tu dirección de Gmail.
-   - Pulsa **Publicar app** para pasarla a **En producción**. Si la dejas en modo de prueba, Google cierra la sesión cada 7 días y Nuvex te pedirá volver a entrar.
-4. En **APIs y servicios › Credenciales**, pulsa **Crear credenciales › ID de cliente de OAuth**:
-   - Tipo de aplicación: **App de escritorio**.
-   - Nombre: «Nuvex en mi Mac».
-5. Descarga el archivo JSON del cliente de escritorio. No lo compartas: contiene su secreto.
+1. Abre **Ajustes de Nuvex › Códigos por correo** y pulsa **Iniciar sesión con Google**. Se abre el navegador.
+2. Si Google muestra «Google no verificó esta app», pulsa **Configuración avanzada › Ir a Nuvex** y acepta el permiso de lectura de Gmail. Nuvex no es una app verificada por Google.
+3. Al volver, Nuvex muestra tu dirección y «Sesión guardada». La disponibilidad real de Google y el permiso se comprueban al leer un código.
 
-## 2. Conecta la cuenta en Nuvex
-
-1. Abre **Ajustes de Nuvex › Cuenta de Google**, pulsa **Importar archivo de Google…** y selecciona el JSON descargado. Si ya tienes los datos separados, usa **Introducir los datos manualmente**. Nuvex admite únicamente clientes de escritorio; importar no inicia sesión ni concede acceso a Gmail.
-2. Pulsa **Iniciar sesión con Google**. Se abre el navegador.
-3. Google mostrará «Google no verificó esta app». Es normal con un cliente propio: pulsa **Configuración avanzada › Ir a Nuvex** y acepta el permiso de lectura de Gmail.
-4. Al volver, Nuvex muestra tu dirección y «Sesión guardada». La disponibilidad real de Google y el permiso se comprueban al leer un código.
-
-El secreto y el token de la sesión se guardan en el Llavero de macOS. Cambiar una configuración con sesión guardada requiere confirmación y después volver a iniciar sesión. Los datos técnicos de la cuenta configurada están en **Opciones de la cuenta**. La lectura es opcional: puedes seguir conectándote y escribir el código sin configurar Google.
+El token de la sesión se guarda cifrado junto a tus contraseñas, con la clave en el Llavero de macOS. La lectura es opcional: puedes seguir conectándote y escribir el código sin configurar Google.
 
 La cuenta se comprueba en segundo plano y los cambios quedan bloqueados mientras
 termina. En macOS 27.2 se observó que el Llavero clásico puede pedir autorización
@@ -36,7 +21,7 @@ respondiendo durante la espera, pero Gmail puede requerir esa intervención.
 Si no se concede el acceso, Nuvex conserva la cuenta y ofrece recuperarlo; no
 es necesario importar de nuevo el cliente.
 
-## 3. Activa la lectura en cada conexión
+## 2. Activa la lectura en cada conexión
 
 En **Ajustes de Nuvex › (tu conexión) › Código de verificación**:
 
@@ -69,7 +54,7 @@ El equipo debe estar despierto para consultar Gmail. Durante una suspensión rea
 
 ## Enviar el correo usado a la papelera · Opcional
 
-En **Ajustes de Nuvex › Cuenta de Google › Correos con códigos**, activa
+En **Ajustes de Nuvex › Códigos por correo**, activa
 **Enviar el correo a la papelera después de usar el código**. Está desactivado
 por defecto, también al actualizar. La elección se guarda inmediatamente y se
 conserva al reiniciar; se aplica a todas las conexiones que lean códigos de Gmail.
@@ -128,3 +113,18 @@ autorización incremental ni se solicita `https://mail.google.com/`.
 - **Cerrar sesión** en Ajustes › Cuenta de Google revoca el acceso en Google y lo borra del Llavero.
 - Al cerrar sesión se retiran también los permisos guardados de esa sesión; se conserva el cliente para volver a iniciar sesión.
 - También puedes retirarlo desde [tu cuenta de Google › Seguridad › Apps de terceros](https://myaccount.google.com/connections).
+
+## Usar tu propio cliente de Google · Opcional
+
+Solo hace falta si tu organización no permite el cliente de Nuvex. Las cuentas configuradas con un cliente propio en versiones anteriores lo conservan: Nuvex nunca lo sustituye sin que lo pidas.
+
+1. Entra en [Google Cloud Console](https://console.cloud.google.com/) y crea un proyecto, por ejemplo «Nuvex».
+2. En **APIs y servicios › Biblioteca**, busca **Gmail API** y pulsa **Habilitar**.
+3. En **APIs y servicios › Pantalla de consentimiento de OAuth** (o **Google Auth Platform**):
+   - Tipo de usuario: **Externo**. Nombre de la app: «Nuvex». Correo de asistencia: el tuyo.
+   - En **Público** o **Usuarios de prueba**, añade tu dirección de Gmail.
+   - Pulsa **Publicar app** para pasarla a **En producción**. Si la dejas en modo de prueba, Google cierra la sesión cada 7 días.
+4. En **Credenciales › Crear credenciales › ID de cliente de OAuth**, elige **App de escritorio** y descarga el archivo JSON. No lo compartas.
+5. En Nuvex, abre **Códigos por correo › Avanzado › Usar un cliente propio…**, pulsa **Importar archivo de Google…** y vuelve a iniciar sesión. Si ya tienes los datos separados, usa **Introducir los datos manualmente**.
+
+**Avanzado › Usar el cliente de Nuvex…** retira el acceso del cliente propio, lo borra y vuelve al de Nuvex; después inicia sesión otra vez.

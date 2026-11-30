@@ -98,6 +98,24 @@ el botón repara; si faltan datos de la persona, va al campo exacto; y ningún
   respuestas (túnel rechazado, contraseña ilegible), algo que el contrato
   permite.
 
+### Cliente de Google de Nuvex
+
+- Leer Gmail ya no exige crear un proyecto en Google Cloud: con el cliente que
+  trae la compilación, Códigos por correo ofrece directamente **Iniciar sesión
+  con Google**. El cliente propio (importar o entrada manual) pasa a
+  **Avanzado › Usar un cliente propio…**.
+- La sesión guarda con qué cliente se abrió (`integrado`) y se renueva con ese
+  mismo cliente. Un cliente propio de una versión anterior se conserva y nunca
+  se sustituye en silencio; **Usar el cliente de Nuvex…** pide confirmación,
+  retira su acceso y obliga a iniciar sesión de nuevo.
+- No se abre otra sesión encima de una cuenta que no se pudo leer. Cancelar
+  mientras se guarda el primer inicio borra la sesión recién escrita.
+- Una compilación sin el archivo del cliente funciona como antes (pide un
+  cliente propio). Las versiones publicadas lo exigen.
+- Pendiente de validación manual: el inicio de sesión real con la cuenta de
+  Google, la pantalla de consentimiento y el aviso «Google no verificó esta
+  app».
+
 ## Nuvex 4.0, fase 4: Ajustes con un solo estado e icono Hexa
 
 Se aplica la propuesta aprobada: Ajustes con un estado único de salud y un

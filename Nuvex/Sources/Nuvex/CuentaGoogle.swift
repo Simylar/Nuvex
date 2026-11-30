@@ -22,16 +22,44 @@ enum ErrorGoogle: LocalizedError, Equatable {
     }
 }
 
+/// Cliente OAuth «App de escritorio». El de Nuvex se incorpora al compilar
+/// (Info.plist); Google no trata como confidencial el secreto de un cliente
+/// distribuido en una app de escritorio, por eso PKCE protege cada intento.
+struct ClienteGoogle: Equatable, Sendable {
+    let id: String
+    let secreto: String
+
+    init?(id: String, secreto: String) {
+        let id = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secreto = secreto.trimmingCharacters(in: .whitespacesAndNewlines)
+        func imprimible(_ valor: String) -> Bool {
+            !valor.isEmpty && valor.unicodeScalars.allSatisfy { $0.value > 32 && $0.value < 127 }
+        }
+        guard id.hasSuffix(".apps.googleusercontent.com"), imprimible(id), imprimible(secreto) else { return nil }
+        self.id = id
+        self.secreto = secreto
+    }
+
+    /// El cliente incorporado a esta copia de Nuvex, si la compilación lo trae.
+    static func delPaquete(_ bundle: Bundle = .main) -> ClienteGoogle? {
+        guard let id = bundle.object(forInfoDictionaryKey: "NuvexGoogleCliente") as? String,
+              let secreto = bundle.object(forInfoDictionaryKey: "NuvexGoogleSecreto") as? String else { return nil }
+        return ClienteGoogle(id: id, secreto: secreto)
+    }
+}
+
 /// Cuenta de Google con lectura de Gmail y modificación opcional, para leer los
-/// códigos de verificación. Usa el cliente OAuth «App de escritorio» del
-/// propio usuario (docs/gmail.md). El token de renovación y el secreto del
-/// cliente se guardan en el Llavero; el token de acceso solo vive en memoria.
+/// códigos de verificación. Usa el cliente de Nuvex o, si la persona lo eligió,
+/// su propio cliente «App de escritorio» (docs/gmail.md). El token de
+/// renovación y el cliente usado se guardan cifrados; el token de acceso solo
+/// vive en memoria.
 @MainActor
 final class CuentaGoogle: ObservableObject {
     static let shared: CuentaGoogle = {
         if ModoDemostracion.activo {
             return CuentaGoogle(lectorLlavero: { _ in (nil, errSecItemNotFound) },
-                                escritorLlavero: { _ in false }, borradorLlavero: { false })
+                                escritorLlavero: { _ in false }, borradorLlavero: { false },
+                                clienteNuvex: nil)
         }
         return CuentaGoogle()
     }()
@@ -79,6 +107,9 @@ final class CuentaGoogle: ObservableObject {
         var correo: String?
         /// Ausente en cuentas antiguas: se conserva el alcance de solo lectura.
         var permisos: Set<String>?
+        /// La sesión se abrió con el cliente de Nuvex. Ausente: cliente propio,
+        /// que nunca se sustituye en silencio.
+        var integrado: Bool?
     }
 
     private var guardado: Guardado?
@@ -110,6 +141,8 @@ final class CuentaGoogle: ObservableObject {
     private let pedirTokens: @MainActor ([String: String]) async throws -> [String: Any]
     private let abrirNavegador: @MainActor (URL) -> Bool
     private let revocarToken: @MainActor (String) async -> String?
+    /// Cliente incorporado a esta copia de Nuvex.
+    let clienteNuvex: ClienteGoogle?
 
     init(lectorLlavero: (@MainActor (Bool) -> (datos: Data?, estado: OSStatus))? = nil,
          lectorSegundoPlano: @escaping @Sendable (Bool) -> (datos: Data?, estado: OSStatus) = { CuentaGoogle.leerLlavero(interactivo: $0) },
@@ -121,7 +154,9 @@ final class CuentaGoogle: ObservableObject {
          },
          pedirTokens: @escaping @MainActor ([String: String]) async throws -> [String: Any] = CuentaGoogle.pedirToken,
          abrirNavegador: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) },
-         revocarToken: @escaping @MainActor (String) async -> String? = CuentaGoogle.revocarEnGoogle) {
+         revocarToken: @escaping @MainActor (String) async -> String? = CuentaGoogle.revocarEnGoogle,
+         clienteNuvex: ClienteGoogle? = ClienteGoogle.delPaquete()) {
+        self.clienteNuvex = clienteNuvex
         self.lectorLlavero = lectorLlavero
         self.lectorSegundoPlano = lectorSegundoPlano
         self.escritorLlavero = escritorLlavero
@@ -172,6 +207,23 @@ final class CuentaGoogle: ObservableObject {
     }
 
     var clienteID: String? { guardado?.clienteID }
+    /// La cuenta usa (o usará al iniciar sesión) el cliente de Nuvex.
+    var usaClienteNuvex: Bool {
+        guard let guardado else { return clienteNuvex != nil }
+        return guardado.integrado == true
+    }
+    /// Hay un cliente con el que iniciar sesión, propio o de Nuvex.
+    var puedeIniciarSesion: Bool { clienteParaIniciar != nil }
+
+    /// Un cliente propio se respeta siempre. La sesión del cliente de Nuvex
+    /// se abre con el que trae esta copia, aunque la anterior usara otro.
+    private var clienteParaIniciar: ClienteGoogle? {
+        if let guardado, guardado.integrado != true {
+            return ClienteGoogle(id: guardado.clienteID, secreto: guardado.secreto)
+        }
+        if let clienteNuvex { return clienteNuvex }
+        return guardado.flatMap { ClienteGoogle(id: $0.clienteID, secreto: $0.secreto) }
+    }
     var puedeModificarCorreo: Bool {
         !comprobandoLlavero && correo != nil && !permisoPapeleraRechazado
             && guardado?.permisos?.contains(Self.permisoModificar) == true
@@ -212,7 +264,7 @@ final class CuentaGoogle: ObservableObject {
     }
 
     private func recalcular(caducada: Bool = false) {
-        guard let guardado else { estado = .sinCliente; return }
+        guard let guardado else { estado = clienteNuvex == nil ? .sinCliente : .desconectada; return }
         guard guardado.tokenRenovacion != nil, let correo = guardado.correo else { estado = .desconectada; return }
         estado = caducada ? .caducada(correo) : .conectada(correo)
     }
@@ -277,7 +329,11 @@ final class CuentaGoogle: ObservableObject {
     @discardableResult
     func iniciarSesion(modificarCorreo: Bool = false) -> UUID? {
         guard !comprobandoLlavero, !escribiendoLlavero else { return nil }
-        guard let guardado else { error = ErrorGoogle.sinCliente.localizedDescription; return nil }
+        if case .llaveroNoDisponible = estado {
+            error = "Recupera primero el acceso a las contraseñas guardadas para conservar la cuenta."
+            return nil
+        }
+        guard let cliente = clienteParaIniciar else { error = ErrorGoogle.sinCliente.localizedDescription; return nil }
         // Lo sustituye un intento nuevo: no es una cancelación de la persona.
         cancelarInicio(publicar: false)
         let id = UUID()
@@ -296,7 +352,7 @@ final class CuentaGoogle: ObservableObject {
                 let estadoOAuth = ExtractorCodigo.verificadorPKCE()
                 var url = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
                 url.queryItems = [
-                    URLQueryItem(name: "client_id", value: guardado.clienteID),
+                    URLQueryItem(name: "client_id", value: cliente.id),
                     URLQueryItem(name: "redirect_uri", value: servidor.direccion),
                     URLQueryItem(name: "response_type", value: "code"),
                     URLQueryItem(name: "scope", value: permisosSolicitados),
@@ -318,7 +374,7 @@ final class CuentaGoogle: ObservableObject {
                 }
                 guard let codigo = respuesta["code"] else { throw ErrorGoogle.respuesta("Google no devolvió el código de autorización.") }
                 let tokens = try await pedirTokens([
-                    "code": codigo, "client_id": guardado.clienteID, "client_secret": guardado.secreto,
+                    "code": codigo, "client_id": cliente.id, "client_secret": cliente.secreto,
                     "redirect_uri": servidor.direccion, "grant_type": "authorization_code", "code_verifier": verificador,
                 ])
                 try Task.checkCancellation()
@@ -327,8 +383,8 @@ final class CuentaGoogle: ObservableObject {
                     throw ErrorGoogle.respuesta("Google no entregó un token de renovación. Quita el acceso de Nuvex en tu cuenta de Google y vuelve a intentarlo.")
                 }
                 let correo = (tokens["id_token"] as? String).flatMap(ExtractorCodigo.correoDeIDToken) ?? "tu cuenta"
-                await self?.completarInicio(id, renovacion: renovacion, correo: correo, tokens: tokens,
-                                           permisosSolicitados: permisosSolicitados)
+                await self?.completarInicio(id, cliente: cliente, renovacion: renovacion, correo: correo,
+                                           tokens: tokens, permisosSolicitados: permisosSolicitados)
             } catch {
                 guard self?.idInicio == id else { return }
                 self?.fallarInicio(error)
@@ -353,11 +409,19 @@ final class CuentaGoogle: ObservableObject {
         if estado == .esperandoNavegador { recalcular() }
     }
 
-    private func completarInicio(_ id: UUID, renovacion: String, correo: String, tokens: [String: Any],
-                                permisosSolicitados: String) async {
-        guard var guardado, !escribiendoLlavero else {
+    private func completarInicio(_ id: UUID, cliente: ClienteGoogle, renovacion: String, correo: String,
+                                tokens: [String: Any], permisosSolicitados: String) async {
+        // El token pertenece al cliente con el que se pidió: se guardan juntos.
+        // Un cliente propio que cambió mientras tanto invalida el intento.
+        let propio = self.guardado.map { $0.integrado != true } ?? false
+        guard !escribiendoLlavero, !propio || self.guardado?.clienteID == cliente.id else {
             fallarInicio(ErrorGoogle.respuesta("La cuenta guardada estaba cambiando. Vuelve a iniciar sesión."))
             return
+        }
+        var guardado = self.guardado ?? Guardado(clienteID: cliente.id, secreto: cliente.secreto, integrado: true)
+        if guardado.integrado == true {
+            guardado.clienteID = cliente.id
+            guardado.secreto = cliente.secreto
         }
         guardado.tokenRenovacion = renovacion
         guardado.correo = correo
@@ -389,9 +453,11 @@ final class CuentaGoogle: ObservableObject {
         }
         invalidarRenovacion()
         if cancelacionDuranteEscritura {
-            // Se deshace la sesión recién escrita. Si no se puede, lo guardado
-            // es la verdad: la cuenta queda conectada y se explica.
-            if let anterior, await escribirLlavero(anterior) {
+            // Se deshace la sesión recién escrita: se restaura la anterior o,
+            // si no había (cliente de Nuvex), se borra. Si no se puede, lo
+            // guardado es la verdad: la cuenta queda conectada y se explica.
+            let revertida = if let anterior { await escribirLlavero(anterior) } else { await borrarDelLlavero() }
+            if revertida {
                 self.guardado = anterior
             } else {
                 self.guardado = guardado
@@ -419,7 +485,7 @@ final class CuentaGoogle: ObservableObject {
         Log.escribir("cuenta de Google conectada para leer códigos")
         recalcular()
         if let intento { desenlace = .init(intento: intento, resultado: .autorizado) }
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp?.activate(ignoringOtherApps: true)
     }
 
     private func fallarInicio(_ fallo: Error) {
@@ -647,6 +713,13 @@ final class CuentaGoogle: ObservableObject {
         var resultado: CFTypeRef?
         let estado = LlaveroSistema.copiar(consulta, &resultado)
         return (resultado as? Data, estado)
+    }
+
+    private func borrarDelLlavero() async -> Bool {
+        guard !escribiendoLlavero else { return false }
+        escribiendoLlavero = true
+        defer { escribiendoLlavero = false }
+        return await borradorLlavero()
     }
 
     private func escribirLlavero(_ guardado: Guardado) async -> Bool {

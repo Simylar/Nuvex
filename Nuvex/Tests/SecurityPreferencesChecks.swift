@@ -174,6 +174,7 @@ struct SecurityPreferencesChecks {
         try await comprobarRenovacionCompartidaCaducada()
         try await comprobarCorreoUsado()
         try await comprobarCierrePermisosCorreo()
+        try await comprobarClienteNuvex()
         // El Llavero de las pruebas está en memoria: una entrada inexistente se
         // distingue sin consultar el de la Mac.
         let resultado = AccesoLlavero.comprobar(servicio: "nuvex.prueba.\(UUID().uuidString)", cuenta: "inexistente")
@@ -463,6 +464,123 @@ struct SecurityPreferencesChecks {
             _ = try CuentaGoogle.permisosConcedidos("openid email", solicitados: modificar)
             preconditionFailure("una concesión sin acceso a Gmail no debe reemplazar la sesión anterior")
         } catch is ErrorGoogle {}
+    }
+
+    /// Espera una condición sin bloquear el actor principal, con límite.
+    @MainActor
+    private static func esperar(_ motivo: String, _ condicion: () -> Bool) async throws {
+        let limite = Date().addingTimeInterval(5)
+        while !condicion() {
+            precondition(Date() < limite, "tiempo agotado: \(motivo)")
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    /// El cliente de Nuvex permite iniciar sesión sin configurar nada, se
+    /// guarda junto al token y nunca sustituye en silencio un cliente propio.
+    @MainActor
+    private static func comprobarClienteNuvex() async throws {
+        precondition(ClienteGoogle(id: "prueba.example.invalid", secreto: "ficticio") == nil)
+        precondition(ClienteGoogle(id: "prueba.apps.googleusercontent.com", secreto: "  ") == nil)
+        precondition(ClienteGoogle(id: "con espacio.apps.googleusercontent.com", secreto: "ficticio") == nil)
+        precondition(ClienteGoogle.delPaquete() == nil, "las pruebas no llevan el cliente de Nuvex")
+        let nuvex = ClienteGoogle(id: " nuvex.apps.googleusercontent.com\n", secreto: "integrado")!
+        precondition(nuvex.id == "nuvex.apps.googleusercontent.com")
+
+        var escritos: [Data] = []
+        var navegador: URL?
+        var pedidos: [[String: String]] = []
+        let cuenta = CuentaGoogle(lectorLlavero: { _ in (nil, errSecItemNotFound) },
+            escritorLlavero: { escritos.append($0); return true }, borradorLlavero: { true },
+            pedirTokens: { campos in
+                pedidos.append(campos)
+                return ["refresh_token": "ficticio", "access_token": "ficticio", "expires_in": 3600,
+                        "scope": CuentaGoogle.permisos]
+            },
+            abrirNavegador: { navegador = $0; return true }, revocarToken: { _ in nil }, clienteNuvex: nuvex)
+        precondition(cuenta.estado == .desconectada && cuenta.usaClienteNuvex && cuenta.puedeIniciarSesion,
+                     "con el cliente de Nuvex basta con iniciar sesión")
+        precondition(cuenta.problemaParaLeerCorreo == .sinCuenta)
+        precondition(cuenta.iniciarSesion() != nil)
+        try await esperar("abrir la autorización") { navegador != nil }
+        let items = URLComponents(url: navegador!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func valor(_ nombre: String) -> String? { items.first { $0.name == nombre }?.value }
+        precondition(valor("client_id") == nuvex.id, "la autorización usa el cliente de Nuvex")
+        let destino = URL(string: "\(valor("redirect_uri")!)/?code=muestra&state=\(valor("state")!)")!
+        _ = try await URLSession.shared.data(from: destino)
+        try await esperar("completar el inicio de sesión") { cuenta.estado == .conectada("tu cuenta") }
+        precondition(pedidos.last?["client_id"] == nuvex.id && pedidos.last?["client_secret"] == "integrado",
+                     "el código se canjea con el mismo cliente")
+        let guardado = try JSONSerialization.jsonObject(with: escritos.last!) as? [String: Any] ?? [:]
+        precondition(guardado["integrado"] as? Bool == true && guardado["clienteID"] as? String == nuvex.id,
+                     "la sesión recuerda que usa el cliente de Nuvex")
+        let cerrada = await cuenta.cerrarSesion()
+        precondition(cerrada && cuenta.estado == .desconectada && cuenta.usaClienteNuvex)
+
+        // Cancelar mientras se guarda el primer inicio no deja una cuenta
+        // conectada: no había nada que restaurar, así que se borra.
+        var liberar: CheckedContinuation<Bool, Never>?
+        var borradosCancelacion = 0
+        var navegadorCancelable: URL?
+        let cancelable = CuentaGoogle(lectorLlavero: { _ in (nil, errSecItemNotFound) },
+            escritorLlavero: { _ in await withCheckedContinuation { liberar = $0 } },
+            borradorLlavero: { borradosCancelacion += 1; return true },
+            pedirTokens: { _ in ["refresh_token": "ficticio", "access_token": "ficticio", "expires_in": 3600] },
+            abrirNavegador: { navegadorCancelable = $0; return true }, revocarToken: { _ in nil }, clienteNuvex: nuvex)
+        let intentoCancelado = cancelable.iniciarSesion()
+        try await esperar("abrir la autorización cancelable") { navegadorCancelable != nil }
+        let itemsCancelable = URLComponents(url: navegadorCancelable!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func valorCancelable(_ nombre: String) -> String? { itemsCancelable.first { $0.name == nombre }?.value }
+        _ = try await URLSession.shared.data(from:
+            URL(string: "\(valorCancelable("redirect_uri")!)/?code=muestra&state=\(valorCancelable("state")!)")!)
+        try await esperar("empezar a guardar la sesión") { liberar != nil }
+        cancelable.cancelarInicio()
+        liberar?.resume(returning: true)
+        try await esperar("deshacer la sesión cancelada") {
+            cancelable.desenlace?.intento == intentoCancelado && !cancelable.escribiendoLlavero
+        }
+        precondition(cancelable.desenlace?.resultado == .cancelado && borradosCancelacion == 1
+                     && cancelable.estado == .desconectada && cancelable.error == nil,
+                     "cancelar el primer inicio con el cliente de Nuvex borra la sesión recién escrita")
+
+        // Una sesión anterior del cliente de Nuvex se renueva con el suyo, pero
+        // el siguiente inicio usa el cliente que trae esta copia.
+        var abiertas: [URL] = []
+        let anterior = CuentaGoogle(lectorLlavero: { _ in
+            (Data(#"{"clienteID":"anterior.apps.googleusercontent.com","secreto":"viejo","tokenRenovacion":"ficticio","correo":"cuenta@example.invalid","integrado":true}"#.utf8), errSecSuccess)
+        }, escritorLlavero: { _ in true }, borradorLlavero: { true },
+            pedirTokens: { campos in
+                precondition(campos["client_id"] == "anterior.apps.googleusercontent.com",
+                             "el token se renueva con el cliente que lo emitió")
+                return ["access_token": "ficticio", "expires_in": 3600]
+            },
+            abrirNavegador: { abiertas.append($0); return false }, revocarToken: { _ in nil }, clienteNuvex: nuvex)
+        _ = try await anterior.tokenAcceso()
+        anterior.iniciarSesion()
+        try await esperar("abrir la autorización con el cliente actual") { !abiertas.isEmpty }
+        precondition(abiertas.last?.absoluteString.contains("client_id=\(nuvex.id)") == true)
+
+        // Un cliente propio se respeta aunque esta copia traiga el de Nuvex.
+        abiertas = []
+        let propio = CuentaGoogle(lectorLlavero: { _ in
+            (Data(#"{"clienteID":"propio.apps.googleusercontent.com","secreto":"ficticio"}"#.utf8), errSecSuccess)
+        }, escritorLlavero: { _ in true }, borradorLlavero: { true },
+            abrirNavegador: { abiertas.append($0); return false }, revocarToken: { _ in nil }, clienteNuvex: nuvex)
+        precondition(!propio.usaClienteNuvex && propio.puedeIniciarSesion)
+        propio.iniciarSesion()
+        try await esperar("abrir la autorización con el cliente propio") { !abiertas.isEmpty }
+        precondition(abiertas.last?.absoluteString.contains("client_id=propio.apps.googleusercontent.com") == true,
+                     "un cliente propio nunca se sustituye en silencio")
+        try await esperar("terminar el intento fallido") { propio.estado == .desconectada }
+        await propio.olvidarCliente()
+        precondition(propio.estado == .desconectada && propio.usaClienteNuvex && propio.clienteID == nil,
+                     "olvidar el cliente propio vuelve al de Nuvex")
+
+        // Sin acceso a las contraseñas guardadas no se abre otra sesión encima.
+        let bloqueada = CuentaGoogle(lectorLlavero: { _ in (nil, errSecInteractionNotAllowed) },
+            abrirNavegador: { _ in preconditionFailure("no debe abrir Google con el Llavero bloqueado") },
+            clienteNuvex: nuvex)
+        precondition(bloqueada.iniciarSesion() == nil && bloqueada.error != nil)
     }
 
     @MainActor

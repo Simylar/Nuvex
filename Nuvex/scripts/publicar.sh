@@ -106,6 +106,8 @@ if [ "$MODO" = etiqueta ]; then
     || falla "sube antes la rama $RAMA (git push); la etiqueta debe apuntar a un commit publicado"
   gh secret list --repo "$REPO" 2>/dev/null | grep -q SPARKLE_ED_PRIVATE_KEY \
     || falla "faltan los secretos en GitHub; ejecuta scripts/configurar-publicacion.sh"
+  gh secret list --repo "$REPO" 2>/dev/null | grep -q NUVEX_CLIENTE_GOOGLE_JSON \
+    || falla "falta el secreto NUVEX_CLIENTE_GOOGLE_JSON en GitHub (docs/publicar.md)"
   paso "Compilación de Nuvex para preparar las bibliotecas de prueba"
   NUVEX_CANAL=publicada "$RAIZ_APP/build.sh"
   paso "Pruebas"
@@ -198,6 +200,11 @@ PLIST="$APP/Contents/Info.plist"
 VERSION_PAQUETE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
 COMPILACION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")"
 COMMIT_PAQUETE="$(/usr/libexec/PlistBuddy -c 'Print :NuvexCommit' "$PLIST")"
+# Una versión publicada siempre lleva el cliente de Google de Nuvex.
+if [ "$MODO" != simular ]; then
+  /usr/libexec/PlistBuddy -c 'Print :NuvexGoogleCliente' "$PLIST" >/dev/null 2>&1 \
+    || falla "la app no incluye el cliente de Google de Nuvex (NUVEX_CLIENTE_GOOGLE, docs/publicar.md)"
+fi
 CANAL_PAQUETE="$(/usr/libexec/PlistBuddy -c 'Print :NuvexCanal' "$PLIST")"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")"
 ARQUITECTURAS="$(lipo -archs "$APP/Contents/MacOS/Nuvex")"

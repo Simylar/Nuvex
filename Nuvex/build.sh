@@ -143,6 +143,18 @@ else
   printf 'Aviso: falta Resources/sparkle_ed_public_key; esta compilación no buscará actualizaciones.\n' >&2
 fi
 
+# Cliente de Google de Nuvex: permite «Iniciar sesión con Google» sin que
+# cada persona cree su propio cliente. El archivo vive fuera del repositorio
+# (o en el secreto NUVEX_CLIENTE_GOOGLE_JSON de GitHub Actions). Sin él, la
+# app compila igual y pide importar un cliente propio.
+# Sus valores nunca pasan por variables del shell: con bash -x no aparecen.
+CLIENTE_GOOGLE="${NUVEX_CLIENTE_GOOGLE:-$HOME/.config/nuvex/cliente-google.json}"
+if [ ! -f "$CLIENTE_GOOGLE" ]; then
+  [ -z "${NUVEX_CLIENTE_GOOGLE:-}" ] \
+    || { echo "No se encontró el cliente de Google indicado en NUVEX_CLIENTE_GOOGLE" >&2; exit 1; }
+  printf 'Aviso: sin cliente de Google de Nuvex; la lectura de Gmail pedirá un cliente propio.\n' >&2
+fi
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -186,6 +198,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 $SPARKLE_PLIST
 </dict></plist>
 PLIST
+if [ -f "$CLIENTE_GOOGLE" ]; then
+  python3 scripts/cliente_google.py "$CLIENTE_GOOGLE" "$APP/Contents/Info.plist"
+fi
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 # Sparkle llega firmado por sus autores y se conserva tal cual. Sin --deep, la

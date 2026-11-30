@@ -56,7 +56,7 @@ El formulario inicial conserva los datos sin guardar al cerrar y reabrir la vent
 
 Los éxitos rutinarios de los asistentes no muestran avisos por defecto; puedes activarlos en Automatización. Si ya habías elegido recibirlos, se conserva esa preferencia.
 
-La revisión de flujos, decisiones y verificaciones está en [Experiencia de usuario](docs/experiencia-de-usuario.md). La posibilidad de un cliente OAuth común se analiza por separado en [Cliente OAuth de Nuvex](docs/gmail-cliente-nuvex.md); no está implementada.
+La revisión de flujos, decisiones y verificaciones está en [Experiencia de usuario](docs/experiencia-de-usuario.md). Nuvex incluye su propio cliente de Google, así que leer Gmail solo requiere iniciar sesión; los requisitos de ese cliente están en [Cliente OAuth de Nuvex](docs/gmail-cliente-nuvex.md).
 
 La confirmación local con Touch ID, cuando está disponible, se configura en **General** para Nuvex completo y se solicita una vez durante la preparación inicial. El diálogo de administrador pertenece a macOS: Nuvex no puede imponer Touch ID allí. Un ayudante vigente se reutiliza al conectar; los cambios de conexión o del motor pueden requerir una nueva autorización.
 

@@ -177,7 +177,9 @@ struct AjustesCuentaGoogle: View {
                     .foregroundStyle(Paleta.textoSecundario)
             } else if cuenta.estado == .sinCliente || cambiandoCliente {
                 Section {
-                    Text("Google requiere un cliente de escritorio para permitir la lectura de códigos. Puedes importar el archivo que descargues de Google Cloud.")
+                    Text(cuenta.clienteNuvex == nil
+                         ? "Google requiere un cliente de escritorio para permitir la lectura de códigos. Puedes importar el archivo que descargues de Google Cloud."
+                         : "Solo hace falta si tu organización exige su propio proyecto de Google. Importa el archivo del cliente de escritorio y vuelve a iniciar sesión.")
                         .foregroundStyle(Paleta.textoSecundario)
                         .fixedSize(horizontal: false, vertical: true)
                     Button("Importar archivo de Google…", action: importarCliente)
@@ -196,7 +198,7 @@ struct AjustesCuentaGoogle: View {
                     }
                     if cambiandoCliente { Button("Cancelar") { cambiandoCliente = false } }
                 } header: {
-                    Text("Preparar la lectura de códigos · Opcional")
+                    Text(cuenta.clienteNuvex == nil ? "Preparar la lectura de códigos · Opcional" : "Usar un cliente propio")
                 } footer: {
                     Text("Puedes seguir conectándote y escribir el código cuando se solicite. Importar el archivo guarda el cliente en el Llavero; el acceso a Gmail se autoriza después en Google.")
                         .foregroundStyle(Paleta.textoSecundario)
@@ -208,16 +210,25 @@ struct AjustesCuentaGoogle: View {
                 }
             } else {
                 Section {
-                    Desplegable("Opciones de la cuenta") {
-                        LabeledContent("ID de cliente") {
-                            Text(cuenta.clienteID ?? "").font(Tipo.monoNota).lineLimit(1).truncationMode(.middle)
-                                .textSelection(.enabled)
-                        }
-                        HStack {
-                            Button("Cambiar cliente…") { cambiandoCliente = true }
-                            Spacer()
-                            Button("Olvidar cuenta y cliente…", role: .destructive) { confirmarOlvido = true }
-                                .estiloBoton(.destructivo)
+                    Desplegable("Avanzado") {
+                        if cuenta.usaClienteNuvex {
+                            LabeledContent("Cliente de Google") { Text("El de Nuvex") }
+                            Button("Usar un cliente propio…") { cambiandoCliente = true }
+                        } else {
+                            LabeledContent("Cliente propio") {
+                                Text(cuenta.clienteID ?? "").font(Tipo.monoNota).lineLimit(1).truncationMode(.middle)
+                                    .textSelection(.enabled)
+                            }
+                            HStack {
+                                Button("Cambiar cliente…") { cambiandoCliente = true }
+                                Spacer()
+                                if cuenta.clienteNuvex != nil {
+                                    Button("Usar el cliente de Nuvex…") { confirmarOlvido = true }
+                                } else {
+                                    Button("Olvidar cuenta y cliente…", role: .destructive) { confirmarOlvido = true }
+                                        .estiloBoton(.destructivo)
+                                }
+                            }
                         }
                     }
                 }
@@ -234,7 +245,7 @@ struct AjustesCuentaGoogle: View {
                 if preferencias.ajustes.enviarCorreoPapelera && !cuenta.puedeModificarCorreo {
                     Text(cuenta.mensajePapeleraPendiente)
                         .foregroundStyle(Paleta.textoSecundario)
-                    if cuenta.clienteID != nil && cuenta.correo != nil {
+                    if cuenta.puedeIniciarSesion && cuenta.correo != nil {
                         Button("Autorizar la papelera…") { confirmarPapelera = true }
                     }
                 }
@@ -257,18 +268,25 @@ struct AjustesCuentaGoogle: View {
         .formularioNuvex()
         .navigationTitle("Códigos por correo")
         .confirmationDialog("¿Permitir mover los correos usados a la papelera?", isPresented: $confirmarPapelera) {
-            Button(cuenta.clienteID == nil ? "Activar" : "Activar y autorizar en Google…") {
+            Button(cuenta.puedeIniciarSesion ? "Activar y autorizar en Google…" : "Activar") {
                 guard guardarPapelera(true) else { return }
                 if case .llaveroNoDisponible = cuenta.estado { return }
-                if cuenta.clienteID != nil { origen.vincular(intento: cuenta.iniciarSesion(modificarCorreo: true)) }
+                if cuenta.puedeIniciarSesion { origen.vincular(intento: cuenta.iniciarSesion(modificarCorreo: true)) }
             }
         } message: {
             Text("Google requiere un permiso que también permite modificar y enviar correo. Nuvex lo usará solo para leer códigos y enviar a la papelera el mensaje utilizado tras confirmar la VPN. No borrará mensajes definitivamente. Si cancelas Google, la opción quedará pendiente de autorización.")
         }
-        .confirmationDialog("¿Olvidar la cuenta de Google?", isPresented: $confirmarOlvido) {
-            Button("Olvidar", role: .destructive) { Task { await cuenta.olvidarCliente() } }
+        .confirmationDialog(cuenta.clienteNuvex == nil ? "¿Olvidar la cuenta de Google?" : "¿Usar el cliente de Nuvex?",
+                            isPresented: $confirmarOlvido) {
+            if cuenta.clienteNuvex == nil {
+                Button("Olvidar", role: .destructive) { Task { await cuenta.olvidarCliente() } }
+            } else {
+                Button("Usar el cliente de Nuvex") { Task { await cuenta.olvidarCliente() } }
+            }
         } message: {
-            Text("Nuvex retirará su acceso a Gmail y borrará el cliente del Llavero. Las conexiones que leen el código del correo volverán a pedírtelo.")
+            Text(cuenta.clienteNuvex == nil
+                 ? "Nuvex retirará su acceso a Gmail y borrará el cliente del Llavero. Las conexiones que leen el código del correo volverán a pedírtelo."
+                 : "Nuvex retirará el acceso de tu cliente propio y lo borrará. Después inicia sesión con Google para seguir leyendo códigos; mientras tanto, las conexiones te pedirán el código.")
         }
         .confirmationDialog("¿Reemplazar la configuración de Google?", isPresented: Binding(
             get: { clientePendiente != nil },

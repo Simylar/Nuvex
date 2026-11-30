@@ -136,6 +136,12 @@ enum Captura {
             }
             guardar(AjustesCuentaGoogle().frame(width: 540, height: 640),
                     nombre: "google-primer-uso-\(sufijo)", en: carpeta, oscuro: oscuro)
+            // Copia con el cliente de Nuvex: basta con iniciar sesión.
+            let conClienteNuvex = CuentaGoogle(lectorLlavero: { _ in (nil, errSecItemNotFound) },
+                escritorLlavero: { _ in false }, borradorLlavero: { false },
+                clienteNuvex: ClienteGoogle(id: "muestra.apps.googleusercontent.com", secreto: "ficticio"))
+            guardar(AjustesCuentaGoogle(cuenta: conClienteNuvex).frame(width: 540, height: 640),
+                    nombre: "google-cliente-nuvex-\(sufijo)", en: carpeta, oscuro: oscuro)
             // Configurar Gmail desde una conexión: aviso con la vuelta a ella.
             // Sin modelo cargado, la conexión de muestra cuenta como guardada.
             let perfilGuardado = OrigenGmail.shared.perfilGuardado
@@ -321,7 +327,7 @@ enum Captura {
         let comprobando = CuentaGoogle(lectorSegundoPlano: { _ in
             continuar.wait()
             return (nil, errSecInteractionNotAllowed)
-        })
+        }, clienteNuvex: nil)
         for oscuro in [false, true] {
             guardar(AjustesCuentaGoogle(cuenta: comprobando, preferencias: preferencias)
                 .frame(width: 540, height: 580),
@@ -330,7 +336,7 @@ enum Captura {
         let datos = Data(#"{"clienteID":"muestra.apps.googleusercontent.com","secreto":"ficticio","tokenRenovacion":"ficticio","correo":"persona@example.com","permisos":["https://www.googleapis.com/auth/gmail.modify"]}"#.utf8)
         let cuenta = CuentaGoogle(lectorLlavero: { _ in (datos, 0) },
             escritorLlavero: { _ in false }, borradorLlavero: { false },
-            pedirTokens: { _ in throw ErrorGoogle.respuesta("invalid_grant") })
+            pedirTokens: { _ in throw ErrorGoogle.respuesta("invalid_grant") }, clienteNuvex: nil)
         for activar in [false, true] {
             preferencias.modificar { $0.enviarCorreoPapelera = activar }
             for oscuro in [false, true] {
@@ -344,7 +350,7 @@ enum Captura {
         }
         let soloLectura = CuentaGoogle(lectorLlavero: { _ in
             (Data(#"{"clienteID":"muestra.apps.googleusercontent.com","secreto":"ficticio","tokenRenovacion":"ficticio","correo":"persona@example.com"}"#.utf8), 0)
-        }, escritorLlavero: { _ in false }, borradorLlavero: { false })
+        }, escritorLlavero: { _ in false }, borradorLlavero: { false }, clienteNuvex: nil)
         for oscuro in [false, true] {
             guardar(AjustesCuentaGoogle(cuenta: soloLectura, preferencias: preferencias)
                 .frame(width: 540, height: 580),
@@ -373,7 +379,7 @@ enum Captura {
         let datos = Data(#"{"clienteID":"muestra.apps.googleusercontent.com","secreto":"ficticio","tokenRenovacion":"ficticio","correo":"persona@example.com"}"#.utf8)
         let cuenta = CuentaGoogle(lectorLlavero: { _ in (datos, 0) },
             escritorLlavero: { _ in false }, borradorLlavero: { false },
-            pedirTokens: { _ in throw ErrorGoogle.sinSesion })
+            pedirTokens: { _ in throw ErrorGoogle.sinSesion }, clienteNuvex: nil)
         for caso in ["guardada", "nueva", "solo-lectura", "personalizada"] {
             let url = temporal.appendingPathComponent("\(caso)/ajustes.json")
             let preferencias = Preferencias(url: url)

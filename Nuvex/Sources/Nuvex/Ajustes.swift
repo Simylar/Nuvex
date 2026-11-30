@@ -998,12 +998,17 @@ private struct DetalleConexion: View {
     @FocusState private var foco: CampoConexion?
     @State private var solicitudOpciones = 0
     @State private var solicitudRemitente = 0
+    @StateObject private var verificacion = VerificacionServidor()
+    @State private var esperandoComprobacion = false
+    @State private var avisoComprobacion: String?
+    @State private var lectura: (texto: String, servidor: String)?
+    @State private var grupoDeDireccion: String?
 
     private var id: String { perfil.id }
     private var guardado: VPNProfile? { modelo.profiles.first { $0.id == id } }
     private var esNueva: Bool { guardado == nil }
     private var vpn: VPNStatus? { modelo.vpns.first { $0.id == id } }
-    private var busy: Bool { modelo.guardandoConfiguracion || modelo.instalandoAyudante }
+    private var busy: Bool { modelo.guardandoConfiguracion || modelo.instalandoAyudante || esperandoComprobacion }
 
     private var password: Binding<String> {
         Binding(get: { borradores.passwords[id] ?? "" },
@@ -1052,7 +1057,70 @@ private struct DetalleConexion: View {
     }
 
     private func guardar() {
+        leerDireccion()
+        avisoComprobacion = nil
         guard motivo == nil else { borradores.intentos.insert(id); return }
+        // Un servidor nuevo o cambiado se comprueba antes de pedir la
+        // autorización de administrador; solo un fallo seguro lo detiene.
+        guard servidorCambiado || perfil.trust != guardado?.trust, verificacion.activa else { guardarConexion(); return }
+        let servidor = perfil.server, trust = perfil.trust
+        esperandoComprobacion = true
+        Task { @MainActor in
+            let veredicto = await verificacion.confirmar(servidor: servidor, trust: trust)
+            esperandoComprobacion = false
+            guard perfil.server == servidor, perfil.trust == trust else { return }
+            if let veredicto, veredicto.bloquea {
+                avisoComprobacion = "No se guardó: primero corrige el servidor."
+                foco = .servidor
+                return
+            }
+            guardarConexion()
+        }
+    }
+
+    private var claveComprobacion: String { [perfil.id, perfil.server, perfil.trust].joined(separator: "|") }
+
+    private func servidorCambio(_ anterior: String, _ nuevo: String) {
+        borradores.tocados.insert(id + ".server")
+        avisoComprobacion = nil
+        if nuevo.count - anterior.count > 1 {
+            leerDireccion()
+        } else if let lectura, nuevo != lectura.servidor {
+            self.lectura = nil
+        }
+    }
+
+    private func comprobarServidor() {
+        let servidor = perfil.server.trimmingCharacters(in: .whitespaces)
+        guard !Validacion.vacio(servidor), Validacion.servidorValido(servidor), !Validacion.esIPv6(servidor) else {
+            verificacion.olvidar()
+            return
+        }
+        verificacion.solicitar(servidor: servidor, trust: perfil.trust, grupo: grupoDeDireccion)
+    }
+
+    /// Igual que en el alta: una dirección pegada se queda en servidor y puerto.
+    private func leerDireccion() {
+        guard let leida = LecturaServidor.leer(perfil.server) else { return }
+        perfil.server = leida.servidor
+        lectura = (leida.descripcion, leida.servidor)
+        if let grupo = leida.grupo, Validacion.vacio(perfil.realm) {
+            perfil.realm = grupo
+            grupoDeDireccion = grupo
+            solicitudOpciones += 1
+        }
+    }
+
+    private func accionVerificacion(_ accion: VeredictoServidor.Accion) {
+        switch accion {
+        case .usarPuerto(let puerto):
+            if let direccion = DireccionServidor(perfil.server) { perfil.server = "\(direccion.host):\(puerto)" }
+        case .opciones:
+            solicitudOpciones += 1
+        }
+    }
+
+    private func guardarConexion() {
         let idGuardado = id
         modelo.guardarConexion(esNueva ? perfil.conNombreSugerido : perfil, password: password.wrappedValue) { resultado in
             guard resultado.confirmaImportacion([idGuardado]) else { return }
@@ -1071,7 +1139,9 @@ private struct DetalleConexion: View {
             .barraAcciones { barraGuardado }
         .navigationTitle(perfil.name.isEmpty ? "Nueva conexión" : perfil.name)
         .onChange(of: perfil.name) { _, _ in borradores.tocados.insert(id + ".name") }
-        .onChange(of: perfil.server) { _, _ in borradores.tocados.insert(id + ".server") }
+        .onChange(of: perfil.server, servidorCambio)
+        .onChange(of: foco) { anterior, _ in if anterior == .servidor { leerDireccion() } }
+        .task(id: claveComprobacion) { comprobarServidor() }
         .onChange(of: perfil.username) { _, _ in borradores.tocados.insert(id + ".username") }
         .onChange(of: perfil.trust) { _, _ in borradores.tocados.insert(id + ".trust") }
         .onAppear { aplicarCampo(modelo.campoDestino) }
@@ -1228,6 +1298,12 @@ private struct DetalleConexion: View {
                         && Validacion.servidorValido(perfil.server.trimmingCharacters(in: .whitespaces)) {
                         AvisoCampo(Validacion.avisoIPv6)
                     }
+                    if let lectura {
+                        Label(lectura.texto, systemImage: "info.circle.fill")
+                            .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    EstadoServidorVista(estado: verificacion.estado, alAccion: accionVerificacion)
                     TextField("Usuario", text: $perfil.username, prompt: Text("usuario"))
                         .textContentType(.username)
                         .focused($foco, equals: .usuario)
@@ -1237,7 +1313,7 @@ private struct DetalleConexion: View {
                     filaContrasena
                 }
                 SeccionCodigoCorreo(perfilID: id, perfilGuardado: !esNueva, solicitudRemitente: solicitudRemitente)
-                OpcionesServidor(perfil: $perfil, solicitud: solicitudOpciones)
+                OpcionesServidor(perfil: $perfil, solicitud: solicitudOpciones, grupoDeDireccion: grupoDeDireccion)
                 Section {
                     Toggle("Mostrar en la barra de menús", isOn: $perfil.enabled)
                 } footer: {
@@ -1347,6 +1423,14 @@ private struct DetalleConexion: View {
             } else if modelo.instalandoAyudante {
                 HStack(spacing: Espacio.s) { ProgressView().controlSize(.small); Text("Esperando la autorización de macOS…") }
                     .foregroundStyle(Paleta.textoSecundario)
+            } else if esperandoComprobacion {
+                HStack(spacing: Espacio.s) {
+                    ProgressView().controlSize(.small)
+                    Text("Guardar espera a que termine la comprobación del servidor y sigue solo.")
+                }
+                .foregroundStyle(Paleta.textoSecundario)
+            } else if let avisoComprobacion {
+                Label(avisoComprobacion, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Paleta.avisoTexto)
             } else if borradores.intentos.contains(id), let motivo {
                 Label(motivo, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Paleta.avisoTexto)
             } else if !hayCambios, let resumen = modelo.resumenGuardado, resumen.hayProblemas {

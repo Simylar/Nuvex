@@ -29,18 +29,9 @@ limpiar() {
 trap limpiar EXIT
 
 # Copia compilable del motor con el requisito de root desactivado.
-cp -R "$ENGINE_DIR" "$T/motor"
-if [ ! -f "$T/motor/Makefile" ]; then
-  (cd "$T/motor" && { [ -x configure ] || ./autogen.sh; } >/dev/null 2>&1 \
-    && PKG_CONFIG_PATH="$OPENSSL_PREFIX/lib/pkgconfig" ./configure \
-      --enable-legacy-pppd --with-pppd=/usr/sbin/pppd >/dev/null)
-fi
-sed -i '' 's/if (geteuid() != 0) {/if (0) {/' "$T/motor/src/main.c"
-grep -q 'if (0) {' "$T/motor/src/main.c" || { echo "motor: no se pudo preparar la copia de prueba" >&2; exit 1; }
-# Sin objetos copiados: se compila todo desde el código actual.
-rm -f "$T/motor/src/"*.o "$T/motor/openfortivpn"
-make -C "$T/motor" -j4 >/dev/null 2>&1 || { echo "motor: la copia de prueba no compila" >&2; exit 1; }
-M="$T/motor/openfortivpn"
+# shellcheck source=tests/motor_prueba.sh
+source "$ROOT/tests/motor_prueba.sh"
+compilar_motor_prueba "$T" || exit 1
 
 # Autoridad y certificado de prueba para localhost, más otra autoridad ajena.
 cd "$T"
@@ -69,27 +60,10 @@ for p in 18443 18444 18445 18446; do
 done
 [ -n "$PUERTO" ] || { echo "motor: no se pudo abrir el servidor TLS de prueba" >&2; exit 1; }
 
-# Ejecuta el motor con un entorno mínimo y devuelve si aceptó el certificado.
-resultado() {
-  local entorno="$1"; shift
-  local salida
-  # shellcheck disable=SC2086
-  salida="$(env -i PATH=/usr/bin:/bin $entorno /usr/bin/perl -e 'alarm shift; exec @ARGV' 8 "$M" "localhost:$PUERTO" \
-    -c /dev/null -u prueba -p prueba -v -v "$@" 2>&1 || true)"
-  [ -z "${NUVEX_DEPURAR:-}" ] || printf "%s\n" "$salida" >&2
-  if grep -qE 'Gateway certificate validation succeeded|digest found in white list' <<<"$salida"; then
-    echo acepta
-  elif grep -q 'validation failed, and the certificate digest is not' <<<"$salida"; then
-    echo rechaza
-  else
-    echo desconocido
-  fi
-}
-
 espera() {
   local esperado="$1" nombre="$2" entorno="$3"; shift 3
   local obtenido
-  obtenido="$(resultado "$entorno" "$@")"
+  obtenido="$(ENTORNO_MOTOR="$entorno" veredicto_motor "localhost:$PUERTO" "$@")"
   [ "$obtenido" = "$esperado" ] || falla "$nombre: se esperaba «$esperado» y fue «$obtenido»"
 }
 

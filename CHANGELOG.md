@@ -25,6 +25,7 @@ Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pa
 - Si el archivo de contraseñas no se puede abrir, «Empezar de nuevo…» lo guarda aparte, sin borrarlo, y conserva las conexiones.
 - **Añadir conexión** queda al final de la lista de conexiones; importar perfiles se hace desde Copias de seguridad.
 - Guardar o cerrar la sesión de Google ya no bloquea la interfaz mientras macOS pide permiso para el Llavero.
+- **El servidor se comprueba solo**: al escribir el servidor, Nuvex comprueba sin tu contraseña que existe, que es una VPN Fortinet y si la VPN aceptará su certificado, y lo explica bajo el campo. Si pegas la dirección del navegador, se queda con el servidor y el puerto, y propone el grupo de acceso. **Conectar** espera la comprobación y, si el nombre no existe o no es una VPN Fortinet, no pide la autorización de administrador.
 - **Certificados más estrictos**: cada conexión confía solo en lo que eliges en **Opciones del servidor**. Con una huella, Nuvex acepta únicamente ese certificado; con la verificación automática, solo las autoridades públicas incluidas en macOS.
 - Si escribes una dirección IPv6, el formulario explica que Nuvex conecta por IPv4 en lugar de fallar al conectar.
 

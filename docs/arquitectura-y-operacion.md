@@ -124,6 +124,67 @@ Ajustes no guardan una dirección IPv6 nueva. Una conexión ya guardada o
 importada con IPv6 no invalida la configuración ni impide cambiar sus otros
 datos, pero Ajustes la señala siempre y no ofrece conectarla.
 
+### Comprobación del servidor antes de conectar
+
+Al escribir el servidor en el alta o en una conexión de Ajustes, la app lo
+comprueba sin credenciales ni privilegios con `nuvex-sondeo`, un ejecutable
+pequeño que se compila con `build.sh` junto al motor, enlazado a sus mismas
+bibliotecas de OpenSSL (`Nuvex/Sondeo/nuvex-sondeo.c`). No forma parte del
+ayudante ni de su huella.
+
+1. **Leer** (`LecturaServidor`): una dirección pegada del navegador se queda en
+   servidor y puerto. Se descartan usuario, contraseña, parámetros y
+   fragmento; `/remote/…` se ignora y una ruta de un solo segmento se propone
+   como grupo de acceso, rellenado y señalado en Opciones del servidor si el
+   campo estaba vacío. El esquema solo sirve para reconocerla: nunca se
+   contacta por `http://`. Se aplica al pegar, al salir del campo y al pulsar
+   Conectar o Guardar, no mientras se teclea.
+2. **Encontrar**: resuelve el nombre solo por IPv4 y usa la primera dirección,
+   como el motor, y conecta con plazo. Distingue «no existe» (con red
+   disponible según `NWPathMonitor`), «solo IPv6», «no se pudo resolver»,
+   «rechazada» y «sin respuesta». Si no se escribió puerto y el 443 no
+   responde, prueba el 10443 y propone **Usar el puerto 10443** solo si ahí
+   hay una VPN Fortinet con un certificado aceptado.
+3. **Confiar**: repite el saludo del motor (TLS 1.2 o superior, sus cifrados,
+   SNI, solo las autoridades de `--ca-file` o la huella tal como la guarda el
+   perfil) y su regla de aceptación. Informa del resultado de la verificación, si el nombre
+   coincide, emisor, validez, huella, si la cadena llegó incompleta (código
+   20/21 con un solo certificado y AIA) o si es de fábrica de Fortinet. No
+   descarga intermedios.
+4. **Reconocer**: solo con el certificado aceptado, `GET /remote/info` y
+   `GET /remote/login`, sin cookies, credenciales ni redirecciones, y cada
+   conexión debe presentar el mismo certificado ya aceptado. Es
+   FortiGate si `/remote/info` devuelve `<info><api …>` o `/remote/login`
+   redirige a sí mismo o menciona Fortinet; «no es una VPN Fortinet» exige
+   dos respuestas HTTP completas, 2xx o 4xx, sin esas señales: una
+   redirección, un error del servidor o una respuesta cortada son dudosos y
+   solo avisan. «No existe» exige una respuesta negativa definitiva del DNS
+   también para IPv6; cualquier otro fallo es «no se pudo resolver».
+
+`VerificacionServidor` coordina el sondeo fuera de `VPNModel`: espera 0,7 s
+tras la última tecla, cancela la comprobación anterior y detiene su proceso,
+comparte resultados cinco minutos entre formularios, repite al pulsar
+Conectar un resultado más antiguo y los descarta si cambian el servidor, la
+confianza o la red (cualquier cambio de ruta o de interfaces). El sondeo se ejecuta sin variables de entorno heredadas y
+con un límite de 20 s; sin resultado, el estado es «No se pudo comprobar
+ahora» y no se guarda. En el entorno aislado no se contacta con nadie.
+
+Conectar (alta) y Guardar con un servidor o confianza cambiados (Ajustes)
+esperan la comprobación en curso, o la adelantan si aún esperaba a que se
+terminara de escribir. Solo dos fallos seguros detienen la acción antes del
+diálogo de administrador: el nombre no existe con red disponible, o responde
+con un certificado válido pero no es una VPN Fortinet. Ese fallo se vuelve a
+comprobar en cada pulsación, por si era pasajero. Cualquier otro resultado,
+certificados rechazados incluidos, avisa con su causa y deja continuar; el
+motor repite siempre su propia validación.
+
+`tests/test_sondeo.sh` compara el sondeo con una copia del motor sobre
+servidores HTTPS de 127.0.0.1 (válido, intermedio que falta, caducado, otro
+nombre, otra autoridad, de fábrica con y sin huella, comodín, web normal,
+puerto cerrado y servidor mudo). `tests/test_verificacion_servidor.sh` prueba
+la lectura, cada veredicto, la espera de Conectar y el lector de la app con el
+sondeo real en local.
+
 ### Lector de Gmail
 
 - `enviarCorreoPapelera` vive en `ajustes.json`, desactivado de serie y sin

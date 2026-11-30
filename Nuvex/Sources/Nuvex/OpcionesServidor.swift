@@ -7,6 +7,8 @@ struct OpcionesServidor: View {
     /// Cambia cada vez que un aviso de certificado o de túnel pide abrirlas,
     /// aunque la persona las haya cerrado después de la vez anterior.
     var solicitud = 0
+    /// Grupo de acceso tomado de una dirección pegada: se señala para confirmarlo.
+    var grupoDeDireccion: String?
     @State private var expandida = false
 
     private var personalizadas: Bool {
@@ -33,6 +35,11 @@ struct OpcionesServidor: View {
                     .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
                     .fixedSize(horizontal: false, vertical: true)
                 TextField("Grupo de acceso", text: $perfil.realm, prompt: Text("Opcional; tu organización lo llama «realm»"))
+                if let grupoDeDireccion, !grupoDeDireccion.isEmpty, perfil.realm == grupoDeDireccion {
+                    Text("Tomado de la dirección que pegaste. Confírmalo con tu organización.")
+                        .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Toggle("Acceder a las redes de esta VPN", isOn: $perfil.manageRoutes)
                 Toggle("Resolver direcciones con esta VPN", isOn: $perfil.manageDNS)
                 Text("Estas opciones controlan las rutas y el DNS. Cámbialas solo si tu organización te lo indica o si varias VPN interfieren entre sí.")

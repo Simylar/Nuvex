@@ -41,7 +41,7 @@ El script compila, pasa las pruebas, guarda la versión anterior en un ZIP, reem
 
 ## Primer uso
 
-1. Al abrir Nuvex sin conexiones aparece directamente **Añadir conexión**. Escribe el servidor, el usuario y la contraseña que te dio tu organización. El nombre es opcional: si lo dejas vacío, Nuvex usa la dirección del servidor. No hace falta escribir el puerto 443.
+1. Al abrir Nuvex sin conexiones aparece directamente **Añadir conexión**. Escribe el servidor, el usuario y la contraseña que te dio tu organización. El nombre es opcional: si lo dejas vacío, Nuvex usa la dirección del servidor. No hace falta escribir el puerto 443. Mientras rellenas el resto, Nuvex comprueba el servidor sin usar tu contraseña y explica bajo el campo si encontró la VPN Fortinet o qué le pasa a su certificado. Puedes pegar la dirección completa del navegador.
 2. Usa **Opciones del servidor** solo si tu organización te dio un certificado, una huella verificada o un grupo de acceso (realm). Las rutas y el DNS tienen valores predeterminados y se pueden ajustar allí. Los certificados del sistema se verifican automáticamente; Nuvex no adivina ni omite la confianza TLS.
 3. Pulsa **Conectar**. Nuvex guarda el perfil y la contraseña en el Llavero, prepara el ayudante y empieza a conectar. macOS pide autorización solo cuando corresponde. Si falla guardar la contraseña, no encadena la autorización del ayudante.
 4. La misma ventana muestra el progreso, permite cancelar y ofrece **Introducir código** cuando hace falta. Solo anuncia **Conectada** al confirmar el túnel. Si cancelas un permiso o falla un paso, conserva el avance y ofrece una acción concreta; no repite el intento automáticamente. Al editar una conexión ya guardada, puedes conservar su contraseña del Llavero.

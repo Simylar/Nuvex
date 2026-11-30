@@ -110,6 +110,16 @@ if ! otool -l "$APP/Contents/MacOS/Nuvex" | grep -q '@executable_path/../Framewo
   install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Nuvex"
 fi
 cp "$MOTOR_CACHE/openfortivpn" "$MOTOR_CACHE/libssl.3.dylib" "$MOTOR_CACHE/libcrypto.3.dylib" "$APP/Contents/Resources/"
+# Sondeo del servidor: comprueba como el motor, con sus mismas bibliotecas de
+# OpenSSL, sin privilegios ni credenciales. No forma parte del ayudante.
+SONDEO="$APP/Contents/Resources/nuvex-sondeo"
+cc -O2 -Wall -Werror -mmacosx-version-min=14.0 -I"$OPENSSL_PREFIX/include" \
+  "$ROOT/Nuvex/Sondeo/nuvex-sondeo.c" -L"$OPENSSL_PREFIX/lib" -lssl -lcrypto -o "$SONDEO"
+for biblioteca in libssl.3.dylib libcrypto.3.dylib; do
+  ANTERIOR="$(otool -L "$SONDEO" | awk -v b="$biblioteca" 'index($1, b) {print $1; exit}')"
+  install_name_tool -change "$ANTERIOR" "@loader_path/$biblioteca" "$SONDEO" 2>/dev/null
+done
+codesign --force --sign - "$SONDEO"
 cp "$ROOT/nuvexctl.sh" "$ROOT/nuvexconfig.py" "$ROOT/nuvexconnect.py" "$APP/Contents/Resources/"
 cp scripts/install_helper.applescript "$APP/Contents/Resources/"
 cp Resources/prepa-ca-bundle.pem Resources/nuvex_mark.svg Resources/nuvex_logo.svg Resources/nuvex_wordmark.svg "$APP/Contents/Resources/"

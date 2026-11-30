@@ -13,6 +13,9 @@ swiftc -sdk "$SDKROOT" -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
   -D NUVEX_PRUEBAS "$ROOT/Nuvex/Sources/Nuvex/EntornoNuvex.swift" "$ROOT/Nuvex/Sources/Nuvex/AlmacenSecretos.swift" \
   "$ROOT/Nuvex/Sources/Nuvex/Modelos.swift" \
   "$ROOT/Nuvex/Sources/Nuvex/BorradorBienvenida.swift" \
+  "$ROOT/Nuvex/Sources/Nuvex/VerificacionServidor.swift" \
+  "$ROOT/Nuvex/Sources/Nuvex/Diseno.swift" \
+  "$ROOT/Nuvex/Sources/Nuvex/GeometriaVentanaCodigo.swift" \
   "$ROOT/Nuvex/Sources/Nuvex/Preferencias.swift" \
   "$ROOT/Nuvex/Sources/Nuvex/Soporte.swift" \
   "$ROOT/Nuvex/Sources/Nuvex/GuardadoConfiguracion.swift" \

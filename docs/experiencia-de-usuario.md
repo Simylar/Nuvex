@@ -138,6 +138,41 @@ el botón repara; si faltan datos de la persona, va al campo exacto; y ningún
   exige volver a autorizar el ayudante, ya previsto en 4.0. Pendiente de
   validación manual: conectar de verdad las dos conexiones con el motor nuevo.
 
+### Verificar el servidor, fase B: comprobar y explicar
+
+- Bajo el campo Servidor, en el alta y en cada conexión de Ajustes, Nuvex
+  comprueba el servidor mientras se rellena el resto: «Buscando el
+  servidor…», «Comprobando el certificado como lo hará la VPN…» y
+  «Reconociendo la VPN Fortinet…». Sin usuario, contraseña ni ayudante.
+- Resultados con su causa: «VPN Fortinet encontrada» con emisor y
+  vencimiento; «responde, pero no es una VPN Fortinet»; «No se encuentra»;
+  certificado propio o de fábrica, intermedio que falta, caducado, para otro
+  nombre o distinto de la huella, con **Opciones del servidor**; puerto que no
+  responde, con **Usar el puerto 10443** si ahí hay una VPN Fortinet; y «No se
+  pudo comprobar desde esta red», que deja conectar.
+- Pegar una dirección del navegador deja servidor y puerto («Usaré … de la
+  dirección que pegaste») y propone el grupo de acceso de la ruta en Opciones
+  del servidor, abiertas y con la nota «Tomado de la dirección que pegaste».
+- **Conectar** espera la comprobación («Conectar espera a que termine la
+  comprobación y sigue solo»). Si el nombre no existe o no es una VPN
+  Fortinet, no pide la autorización de administrador y lleva al campo
+  Servidor. En Ajustes, **Guardar** hace lo mismo cuando cambia el servidor o
+  la confianza.
+- Medido sin credenciales con las dos conexiones reales: las dos se reconocen
+  como VPN Fortinet con su confianza actual; con «Verificar automáticamente»,
+  una se explicaría como certificado de fábrica y la otra como intermedio que
+  falta, lo que corresponde a las fases C y D.
+- Fuera de esta fase, según lo aprobado: la ficha **Confiar en este
+  servidor** (fase C) y completar el intermedio (fase D). Hasta entonces, un
+  certificado rechazado avisa y deja conectar.
+- Pruebas: `tests/test_sondeo.sh` (sondeo frente al motor con servidores
+  locales; detecta una expectativa falsa en ambos) y
+  `tests/test_verificacion_servidor.sh` (lectura, veredictos, espera de
+  Conectar, sondeo real con servidor local y límite de tiempo). Muestras
+  `alta-servidor-*` en claro y oscuro con resultados fijos. Pendiente de
+  validación manual: escribir y pegar direcciones reales en la app, VoiceOver
+  y el comportamiento con la red cambiando.
+
 ## Nuvex 4.0, fase 4: Ajustes con un solo estado e icono Hexa
 
 Se aplica la propuesta aprobada: Ajustes con un estado único de salud y un

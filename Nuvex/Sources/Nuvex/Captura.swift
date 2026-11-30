@@ -116,6 +116,7 @@ enum Captura {
             modeloAlta.estados[borrador.perfil.id] = .error(Fallo.interpretar("Could not authenticate to gateway"))
             guardar(BienvenidaView(modelo: modeloAlta, borrador: borrador, cerrar: {}),
                     nombre: "alta-autenticacion-\(sufijo)", en: carpeta, oscuro: oscuro)
+            muestrasVerificacion(modelo: modelo, sufijo: sufijo, carpeta: carpeta, oscuro: oscuro)
             let sinEstado = VPNModel(muestra: ())
             sinEstado.errorConsulta = "Fallo simulado"
             guardar(PanelVPN(modelo: sinEstado).background(.background),
@@ -315,6 +316,62 @@ enum Captura {
             guardar(HojaIconos(), nombre: "iconos-barra-\(oscuro ? "oscuro" : "claro")", en: carpeta, oscuro: oscuro)
             guardar(GuiaEstiloView(desplazable: false), nombre: "guia-estilo-\(oscuro ? "oscuro" : "claro")",
                     en: carpeta, oscuro: oscuro)
+        }
+    }
+
+    /// Comprobación del servidor bajo el campo, con resultados fijos y
+    /// servidores ficticios: no se contacta con nadie.
+    private static func muestrasVerificacion(modelo: VPNModel, sufijo: String, carpeta: String, oscuro: Bool) {
+        func cert(aceptado: Bool = true, verificacion: Int = 0, nombre: Bool = true, cadena: Int = 2,
+                  emisor: String = "DigiCert Global G2", organizacion: String? = "DigiCert Inc") -> InformeSondeo.Certificado {
+            InformeSondeo.Certificado(aceptado: aceptado, via: aceptado ? "autoridad" : "ninguna",
+                                      verificacion: verificacion, nombre: nombre, autofirmado: false, cadena: cadena,
+                                      aia: true, noAntes: 1_780_000_000, noDespues: 1_804_204_799, huella: "",
+                                      sujeto: "FGT60F0000000000", emisor: emisor, emisorOrganizacion: organizacion)
+        }
+        func informe(red: String = "ok", fortinet: String? = nil, cert: InformeSondeo.Certificado? = nil) -> InformeSondeo {
+            InformeSondeo(red: red, tls: red == "ok" ? "ok" : nil, fortinet: fortinet, senales: [], cert: cert)
+        }
+        let casos: [(String, String, EstadoVerificacion, String?)] = [
+            ("comprobando", "vpn.empresa.example", .comprobando(.certificado), nil),
+            ("valido", "vpn.empresa.example", .lista(VeredictoServidor.interpretar(
+                direccion: DireccionServidor("vpn.empresa.example")!, trust: "system",
+                informe: informe(fortinet: "si", cert: cert()), redDisponible: true)), nil),
+            ("pegado", "vpn.escuela.example:10443", .lista(VeredictoServidor.interpretar(
+                direccion: DireccionServidor("vpn.escuela.example:10443")!, trust: "system",
+                informe: informe(fortinet: "si", cert: cert(emisor: "Sectigo RSA", organizacion: "Sectigo Limited")),
+                redDisponible: true, grupo: "alumnos")), "alumnos"),
+            ("fabrica", "vpn.oficina.example", .lista(VeredictoServidor.interpretar(
+                direccion: DireccionServidor("vpn.oficina.example")!, trust: "system",
+                informe: informe(cert: cert(aceptado: false, verificacion: 19, nombre: false, cadena: 3,
+                                            emisor: "fortinet-subca2001", organizacion: "Fortinet")),
+                redDisponible: true)), nil),
+            ("noforti", "empresa.example", .lista(VeredictoServidor.interpretar(
+                direccion: DireccionServidor("empresa.example")!, trust: "system",
+                informe: informe(fortinet: "no", cert: cert()), redDisponible: true)), nil),
+            ("interno", "vpn.intranet.example", .lista(VeredictoServidor.interpretar(
+                direccion: DireccionServidor("vpn.intranet.example")!, trust: "system",
+                informe: informe(red: "sinResolver"), redDisponible: true)), nil),
+            ("puerto", "vpn.empresa.example", .lista(VeredictoServidor.interpretar(
+                direccion: DireccionServidor("vpn.empresa.example")!, trust: "system",
+                informe: informe(red: "sinRespuesta"), alterno: informe(fortinet: "si", cert: cert()),
+                redDisponible: true)), nil),
+        ]
+        for (nombre, servidor, estado, grupo) in casos {
+            let borrador = BorradorBienvenida()
+            borrador.perfil.server = servidor
+            borrador.perfil.username = "persona"
+            borrador.password = "ficticia"
+            if let grupo {
+                borrador.perfil.realm = grupo
+                borrador.grupoDeDireccion = grupo
+                borrador.lectura = "Usaré vpn.escuela.example en el puerto 10443, de la dirección que pegaste."
+                borrador.servidorLeido = servidor
+            }
+            guardar(BienvenidaView(modelo: modelo, borrador: borrador,
+                                   verificacion: VerificacionServidor(estadoFijo: estado), cerrar: {})
+                .frame(width: 520, height: grupo == nil ? 700 : 900),
+                    nombre: "alta-servidor-\(nombre)-\(sufijo)", en: carpeta, oscuro: oscuro)
         }
     }
 

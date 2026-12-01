@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -65,6 +66,10 @@ final class VPNModel: ObservableObject {
     /// Intentos cuyo código salió de Gmail y esperan ver el túnel para
     /// recordar la lectura (con los segundos que tardó el correo).
     private var lecturaPorConfirmar: [String: (intento: Date, segundos: Int?)] = [:]
+    /// Resultados de los inicios de sesión de Google lanzados desde la ventana del código.
+    private var desenlacesGoogle: AnyCancellable?
+    private var iniciosGoogle: AnyCancellable?
+    private var ofertasGmail: AnyCancellable?
     #if DEBUG
     /// Modelo con datos de ejemplo para capturas: no consulta el motor.
     var esMuestra = false
@@ -236,6 +241,34 @@ final class VPNModel: ObservableObject {
             if self.memoriaCodigo.ajustes.correo[id] != nil { return true }
             return self.memoriaCodigo.modificarCorreo(de: id, perfilGuardado: true) { $0 = .fortinet }
         }
+        // «Resolver aquí»: la ventana del código inicia sesión en Google y,
+        // al volver, sigue buscando en la misma solicitud si sigue abierta.
+        SolicitudCodigo.iniciarGoogle = { [weak self] pista in
+            CuentaGoogle.shared.iniciarSesion(
+                modificarCorreo: self?.memoriaCodigo.ajustes.enviarCorreoPapelera ?? false, pista: pista)
+        }
+        SolicitudCodigo.puedeIniciarGoogle = { CuentaGoogle.shared.listaParaIniciar }
+        SolicitudCodigo.cuentaGuardada = { CuentaGoogle.shared.correoGuardado }
+        SolicitudCodigo.ofrecerGmail = { [weak self] id in
+            guard let self, CuentaGoogle.shared.listaParaIniciar, CuentaGoogle.shared.correo == nil,
+                  let servidor = self.profiles.first(where: { $0.id == id })?.server else { return false }
+            return self.memoriaCodigo.ajustes.proponerDesdeCorreo(de: id, servidor: servidor)
+        }
+        desenlacesGoogle = CuentaGoogle.shared.$desenlace.compactMap { $0 }.sink { desenlace in
+            MainActor.assumeIsolated { SolicitudCodigo.recibirDesenlace(desenlace) }
+        }
+        iniciosGoogle = CuentaGoogle.shared.$idInicio.sink { intento in
+            MainActor.assumeIsolated { SolicitudCodigo.inicioEnCurso(intento) }
+        }
+        SolicitudCodigo.lecturaPermitida = { [weak self] id in
+            guard let self, let servidor = self.profiles.first(where: { $0.id == id })?.server else { return false }
+            return self.memoriaCodigo.ajustes.correo[id] != nil
+                || self.memoriaCodigo.ajustes.proponerDesdeCorreo(de: id, servidor: servidor)
+        }
+        // objectWillChange avisa antes del cambio: se recalcula después.
+        ofertasGmail = CuentaGoogle.shared.objectWillChange
+            .merge(with: memoriaCodigo.objectWillChange)
+            .sink { _ in Task { @MainActor in SolicitudCodigo.actualizarOfertas() } }
         let control = ControlRemoto(modelo: self)
         control.iniciar()
         self.control = control

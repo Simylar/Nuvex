@@ -493,6 +493,11 @@ sesión. El cliente se conserva; «Olvidar cuenta y cliente…» (solo con un
 cliente propio y sin el de Nuvex) retira también el cliente. Cambiar de cuenta
 pide a Google elegir cuenta y revoca el token anterior solo después de guardar
 una cuenta distinta.
+La ventana del código puede iniciar sesión con `login_hint` de la cuenta
+guardada. Solo la ventana que lanzó un intento consume su desenlace
+(`SolicitudCodigo.recibirDesenlace`), y solo mientras su solicitud siga
+abierta: entonces vuelve a buscar en la misma solicitud; si terminó, no busca
+ni reconecta. Desde Ajustes, `OrigenGmail` sigue su propio intento.
 Los intentos de inicio OAuth tienen identidad propia y se cancelan al cambiar
 de cliente. Sus respuestas y errores tardíos no pueden reemplazar ni cancelar
 un inicio posterior. Lo mismo se aplica a errores de renovación: un

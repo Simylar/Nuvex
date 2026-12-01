@@ -52,6 +52,20 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     static var alRechazarLectura: (@MainActor (_ perfilID: String) -> Void)?
     /// Segundos que suele tardar el correo de la conexión, si se conocen.
     static var segundosHabituales: (@MainActor (_ perfilID: String) -> Int?)?
+    /// Abre Google para iniciar sesión desde esta ventana; `pista`: la cuenta
+    /// guardada, que Google propone. Devuelve el intento, o nil si no empezó.
+    static var iniciarGoogle: (@MainActor (_ pista: String?) -> UUID?)?
+    /// Se puede iniciar sesión ahora: hay cliente, el Llavero responde y no
+    /// hay otra operación de la cuenta en curso.
+    static var puedeIniciarGoogle: (@MainActor () -> Bool)?
+    /// La cuenta guardada, también si caducó, para proponerla en Google.
+    static var cuentaGuardada: (@MainActor () -> String?)?
+    /// Sin cuenta de Google: se ofrece leer el código de Gmail salvo que la
+    /// persona ya lo rechazara en esta conexión.
+    static var ofrecerGmail: (@MainActor (_ perfilID: String) -> Bool)?
+    /// La conexión no rechazó la lectura: lo decidido al volver de Google
+    /// manda sobre lo que se pulsó antes de ir.
+    static var lecturaPermitida: (@MainActor (_ perfilID: String) -> Bool)?
 
     /// Solicitudes abiertas, por conexión, para que `nuvex code` pueda responder.
     /// Cada cambio se anuncia con `.solicitudCodigoCambio`.
@@ -75,6 +89,20 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     /// El correo tarda más del doble de lo habitual: se invita a escribirlo.
     @Published private(set) var tardando = false
     private var vigilancia: Task<Void, Never>?
+    /// Inicio de sesión de Google lanzado desde esta ventana, pendiente.
+    @Published private(set) var inicioGoogle: UUID?
+    /// Cómo terminó el último inicio si no se pudo seguir buscando.
+    @Published private(set) var avisoInicio: String?
+    /// «Sesión recuperada.»: la búsqueda siguió sola tras volver de Google.
+    @Published private(set) var reanudada: String?
+    /// Sin cuenta, se propone leer el código de Gmail.
+    @Published private(set) var ofreceGmail = false
+    /// El inicio pendiente viene de esa propuesta: al volver, la conexión
+    /// pasa a leer Gmail.
+    private var activarAlVolver = false
+    #if DEBUG
+    private var resolverEnMuestra: Bool?
+    #endif
     /// Cuándo pidió el servidor el código.
     private let pedido = Date()
 
@@ -120,9 +148,26 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         }
     }
 
+    /// Una solicitud abierta que busca con el lector configurado, sin
+    /// ventana ni límite de tiempo: para comprobar «Resolver aquí».
+    static func leerDeMuestra(perfilID: String, accion: @escaping (SolicitudCodigo) -> Void) async -> EntregaCodigo? {
+        let solicitud = SolicitudCodigo(perfilID: perfilID, nombre: "Muestra", inicio: Date())
+        abiertas[perfilID] = solicitud
+        return await withCheckedContinuation { continuacion in
+            solicitud.continuacion = continuacion
+            solicitud.empezarLectura()
+            accion(solicitud)
+        }
+    }
+
+    /// Termina una solicitud de muestra como si la persona cancelara.
+    func cancelarMuestra() { resolver(nil) }
+
     /// Solicitud de ejemplo para las capturas: no abre ventanas ni espera.
     static func muestra(nombre: String, codigo: String = "", correo: EstadoCorreo, automatico: Bool = false,
-                        propuesto: Bool = false, habitual: Int? = nil, tardando: Bool = false) -> SolicitudCodigo {
+                        propuesto: Bool = false, habitual: Int? = nil, tardando: Bool = false,
+                        resolverAqui: Bool? = nil, iniciando: Bool = false, ofrece: Bool = false,
+                        reanudada: String? = nil, aviso: String? = nil) -> SolicitudCodigo {
         let solicitud = SolicitudCodigo(perfilID: "muestra", nombre: nombre, inicio: Date())
         solicitud.codigo = codigo
         solicitud.estadoCorreo = correo
@@ -130,6 +175,11 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         solicitud.tardando = tardando
         if automatico { solicitud.envioAutomatico = CodigoRecibido(codigo: codigo, remitente: "noreply@empresa.com") }
         solicitud.propuestoDelCorreo = propuesto
+        solicitud.resolverEnMuestra = resolverAqui
+        solicitud.inicioGoogle = iniciando ? UUID() : nil
+        solicitud.ofreceGmail = ofrece
+        solicitud.reanudada = reanudada
+        solicitud.avisoInicio = aviso
         return solicitud
     }
     #endif
@@ -166,10 +216,15 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         descubriendo = false
         propuestoDelCorreo = false
         tardando = false
+        reanudada = nil
+        ofreceGmail = false
         vigilancia?.cancel()
         vigilancia = nil
         switch Self.lector?(perfilID, inicio, alCambiar) ?? .noConfigurado {
-        case .noConfigurado: estadoCorreo = .noConfigurado; return
+        case .noConfigurado:
+            estadoCorreo = .noConfigurado
+            ofreceGmail = Self.ofrecerGmail?(perfilID) ?? false
+            return
         case .problema(let problema): estadoCorreo = .problema(problema); return
         case .disponible(let nombre, let lectura): cuenta = nombre; tarea = lectura
         case .descubrir(let nombre, let lectura): cuenta = nombre; tarea = lectura; descubriendo = true
@@ -222,6 +277,94 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
             case .noConfigurado, .encontrado, .problema, .ambiguo:
                 break
             }
+        }
+    }
+
+    // MARK: Resolver aquí
+
+    /// Problemas que se arreglan iniciando sesión en Google sin salir de la
+    /// ventana: la sesión caducó, falta el permiso o aún no hay cuenta.
+    func resuelveAqui(_ problema: ProblemaGmail) -> Bool {
+        switch problema {
+        case .sesionCaducada, .sinPermiso, .sinCuenta: return puedeIniciarGoogle
+        default: return false
+        }
+    }
+
+    var puedeIniciarGoogle: Bool {
+        #if DEBUG
+        if let resolverEnMuestra { return resolverEnMuestra }
+        #endif
+        return Self.puedeIniciarGoogle?() ?? false
+    }
+
+    /// Abre Google con la cuenta guardada propuesta. La búsqueda sigue sola
+    /// al volver si esta solicitud sigue abierta; nunca reinicia la VPN.
+    func iniciarSesionGoogle() {
+        guard continuacion != nil, inicioGoogle == nil else { return }
+        let ofreciendo = estadoCorreo == .noConfigurado
+        guard let intento = Self.iniciarGoogle?(Self.cuentaGuardada?()) else {
+            avisoInicio = "No se pudo abrir el inicio de sesión de Google. Puedes escribir el código."
+            return
+        }
+        activarAlVolver = ofreciendo
+        avisoInicio = nil
+        inicioGoogle = intento
+    }
+
+    /// Resultado de un inicio de sesión de Google. Solo lo consume la ventana
+    /// que lo lanzó, y solo mientras su solicitud siga abierta.
+    static func recibirDesenlace(_ desenlace: RetornoGmail.Desenlace) {
+        for solicitud in abiertas.values where solicitud.inicioGoogle == desenlace.intento {
+            solicitud.volverDeGoogle(desenlace.resultado)
+        }
+    }
+
+    /// La cuenta o las preferencias cambiaron: la oferta de leer Gmail se
+    /// recalcula. Nunca empieza a buscar ni activa la lectura.
+    static func actualizarOfertas() {
+        for solicitud in abiertas.values where solicitud.continuacion != nil && solicitud.inicioGoogle == nil {
+            guard solicitud.estadoCorreo == .noConfigurado else { continue }
+            let ofrece = Self.ofrecerGmail?(solicitud.perfilID) ?? false
+            if solicitud.ofreceGmail != ofrece { solicitud.ofreceGmail = ofrece }
+        }
+    }
+
+    /// Otro inicio (desde Ajustes u otra ventana) sustituyó al de esta
+    /// ventana: ese no tendrá desenlace, así que deja de esperarlo.
+    static func inicioEnCurso(_ intento: UUID?) {
+        guard let intento else { return }
+        for solicitud in abiertas.values {
+            guard let propio = solicitud.inicioGoogle, propio != intento else { continue }
+            solicitud.inicioGoogle = nil
+            solicitud.activarAlVolver = false
+            solicitud.avisoInicio = "Se abrió otro inicio de sesión de Google. Puedes volver a intentarlo o escribir el código."
+        }
+    }
+
+    private func volverDeGoogle(_ resultado: RetornoGmail.Resultado) {
+        inicioGoogle = nil
+        let activar = activarAlVolver
+        activarAlVolver = false
+        guard continuacion != nil else { return }
+        switch resultado {
+        case .autorizado:
+            if activar && Self.lecturaPermitida?(perfilID) == false {
+                // Mientras tanto se eligió «Prefiero escribirlo yo».
+                avisoInicio = "Google quedó autorizado. Esta conexión está configurada para escribir el código."
+                ofreceGmail = false
+                return
+            }
+            if activar && Self.alActivarLectura?(perfilID) != true {
+                avisoInicio = "Google quedó autorizado, pero no se pudo activar la lectura en esta conexión. Escribe el código."
+                return
+            }
+            reintentarCorreo()
+            if case .buscando = estadoCorreo { reanudada = activar ? "Gmail conectado." : "Sesión recuperada." }
+        case .cancelado:
+            avisoInicio = "Se canceló el inicio de sesión. Puedes volver a intentarlo o escribir el código."
+        case .fallido:
+            avisoInicio = "No se pudo iniciar sesión con Google. Puedes volver a intentarlo o escribir el código."
         }
     }
 
@@ -487,14 +630,22 @@ struct PanelCodigoView: View {
     private var estadoCorreo: some View {
         switch solicitud.estadoCorreo {
         case .noConfigurado:
-            EmptyView()
+            if solicitud.ofreceGmail {
+                VStack(spacing: Espacio.xs) {
+                    Text("¿Te llega por correo? Nuvex puede leerlo de Gmail.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    inicioGoogle(boton: "Leerlo de Gmail…", principal: false)
+                }
+                .font(Tipo.apoyo)
+            }
         case .buscando(let desde, let cuenta, let aviso):
             VStack(alignment: .leading, spacing: Espacio.xs) {
                 TimelineView(.periodic(from: desde, by: 1)) { contexto in
                     let segundos = max(0, Int(contexto.date.timeIntervalSince(desde)))
                     HStack(spacing: Espacio.s) {
                         ProgressView().controlSize(.small)
-                        Text("Buscando en \(cuenta)… \(segundos / 60):\(String(format: "%02d", segundos % 60))")
+                        Text("\(solicitud.reanudada.map { "\($0) Buscando…" } ?? "Buscando en \(cuenta)…") \(segundos / 60):\(String(format: "%02d", segundos % 60))")
                             .monospacedDigit()
                     }
                     .font(Tipo.apoyo)
@@ -546,6 +697,15 @@ struct PanelCodigoView: View {
             Label(mensaje, systemImage: "questionmark.circle")
                 .font(Tipo.apoyo)
                 .fixedSize(horizontal: false, vertical: true)
+        case .problema(let problema) where solicitud.resuelveAqui(problema):
+            // Se arregla aquí: un botón, y la búsqueda sigue sola al volver.
+            VStack(spacing: Espacio.s) {
+                Label(textoResolverAqui(problema), systemImage: "exclamationmark.triangle")
+                    .font(Tipo.cuerpoEnfasis)
+                    .fixedSize(horizontal: false, vertical: true)
+                inicioGoogle(boton: "Iniciar sesión con Google…", principal: true)
+            }
+            .font(Tipo.apoyo)
         case .problema(let problema):
             VStack(spacing: Espacio.s) {
                 Label(tituloCorreo(problema), systemImage: "exclamationmark.triangle")
@@ -569,6 +729,42 @@ struct PanelCodigoView: View {
                 .buttonStyle(.link)
             }
             .font(Tipo.apoyo)
+        }
+    }
+
+    /// El botón que abre Google o, mientras tanto, qué falta hacer allí.
+    @ViewBuilder
+    private func inicioGoogle(boton: String, principal: Bool) -> some View {
+        if solicitud.inicioGoogle != nil {
+            HStack(spacing: Espacio.s) {
+                ProgressView().controlSize(.small)
+                Text("Completa el inicio de sesión en el navegador.")
+            }
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+        } else {
+            if principal {
+                Button(boton) { solicitud.iniciarSesionGoogle() }
+                    .estiloBoton(.principal)
+                    .accessibilityHint("Abre Google en el navegador; al volver, Nuvex sigue buscando el código de «\(solicitud.nombre)»")
+            } else {
+                Button(boton) { solicitud.iniciarSesionGoogle() }
+                    .buttonStyle(.link)
+                    .accessibilityHint("Abre Google en el navegador para leer el código de «\(solicitud.nombre)»")
+            }
+            if let aviso = solicitud.avisoInicio {
+                Text(aviso)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func textoResolverAqui(_ problema: ProblemaGmail) -> String {
+        switch problema {
+        case .sinPermiso: "Google pidió que vuelvas a autorizar la lectura de Gmail."
+        case .sinCuenta: "Inicia sesión con Google para leer el código."
+        default: "Google pidió que vuelvas a iniciar sesión."
         }
     }
 

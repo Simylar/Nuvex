@@ -298,6 +298,25 @@ enum Captura {
                 nombre: "codigo-api-desactivada", en: carpeta, oscuro: false)
         guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.sesionCaducada))),
                 nombre: "codigo-sesion-caducada-oscuro", en: carpeta, oscuro: true)
+        // «Resolver aquí»: el problema de Google se arregla en la ventana.
+        for (sufijo, oscuro) in [("claro", false), ("oscuro", true)] {
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.sesionCaducada),
+                                                        resolverAqui: true)),
+                    nombre: "codigo-resolver-aqui-\(sufijo)", en: carpeta, oscuro: oscuro)
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.sesionCaducada),
+                                                        resolverAqui: true, iniciando: true)),
+                    nombre: "codigo-resolver-esperando-\(sufijo)", en: carpeta, oscuro: oscuro)
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central",
+                                                        correo: .buscando(desde: Date().addingTimeInterval(-3), cuenta: "persona@example.com"),
+                                                        reanudada: "Sesión recuperada.")),
+                    nombre: "codigo-resolver-reanudada-\(sufijo)", en: carpeta, oscuro: oscuro)
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .noConfigurado, ofrece: true)),
+                    nombre: "codigo-ofrece-gmail-\(sufijo)", en: carpeta, oscuro: oscuro)
+        }
+        guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.sinPermiso),
+                                                    resolverAqui: true,
+                                                    aviso: "Se canceló el inicio de sesión. Puedes volver a intentarlo o escribir el código.")),
+                nombre: "codigo-resolver-cancelado", en: carpeta, oscuro: false)
         for (sufijo, oscuro) in [("claro", false), ("oscuro", true)] {
             guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central",
                                                         correo: .buscando(desde: Date().addingTimeInterval(-2), cuenta: "persona@example.com"),

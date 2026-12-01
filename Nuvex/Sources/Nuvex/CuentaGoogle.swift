@@ -117,6 +117,14 @@ final class CuentaGoogle: ObservableObject {
     /// cuenta, la revocación tardía anularía también la sesión nueva.
     @Published private(set) var revocandoAnterior = false
 
+    /// Se puede abrir Google ahora mismo, sin pisar una cuenta que el
+    /// Llavero aún no devolvió ni otra operación en curso.
+    var listaParaIniciar: Bool {
+        guard puedeIniciarSesion, !comprobandoLlavero, !escribiendoLlavero, !revocandoAnterior else { return false }
+        if case .llaveroNoDisponible = estado { return false }
+        return true
+    }
+
     /// Desde cuándo está guardada la cuenta actual, si se sabe.
     var sesionDesde: Date? { guardado?.desde }
 
@@ -146,7 +154,9 @@ final class CuentaGoogle: ObservableObject {
     }
     private var renovacionEnCurso: RenovacionEnCurso?
     private var inicio: Task<Void, Never>?
-    private var idInicio: UUID?
+    /// Inicio de sesión en curso. Publicado para que la ventana del código
+    /// sepa si otro inicio sustituyó al suyo sin desenlace.
+    @Published private(set) var idInicio: UUID?
     private var servidor: ServidorRedireccion?
     private let lectorLlavero: (@MainActor (Bool) -> (datos: Data?, estado: OSStatus))?
     private let lectorSegundoPlano: @Sendable (Bool) -> (datos: Data?, estado: OSStatus)
@@ -361,7 +371,9 @@ final class CuentaGoogle: ObservableObject {
     /// `elegirCuenta`: Google muestra el selector de cuentas aunque haya una
     /// sesión abierta en el navegador («Cambiar de cuenta…»).
     @discardableResult
-    func iniciarSesion(modificarCorreo: Bool = false, elegirCuenta: Bool = false) -> UUID? {
+    /// `pista`: la cuenta que Google propone («login_hint»), al recuperar una
+    /// sesión caducada o un permiso desde la ventana del código.
+    func iniciarSesion(modificarCorreo: Bool = false, elegirCuenta: Bool = false, pista: String? = nil) -> UUID? {
         guard !comprobandoLlavero, !escribiendoLlavero else { return nil }
         if case .llaveroNoDisponible = estado {
             error = "Recupera primero el acceso a las contraseñas guardadas para conservar la cuenta."
@@ -399,7 +411,7 @@ final class CuentaGoogle: ObservableObject {
                     URLQueryItem(name: "state", value: estadoOAuth),
                     URLQueryItem(name: "access_type", value: "offline"),
                     URLQueryItem(name: "prompt", value: elegirCuenta ? "select_account consent" : "consent"),
-                ]
+                ] + (elegirCuenta ? [] : (pista.map { [URLQueryItem(name: "login_hint", value: $0)] } ?? []))
                 guard abrirNavegador(url.url!) else {
                     throw ErrorGoogle.respuesta("No se pudo abrir el navegador para iniciar sesión. Revisa el navegador predeterminado y vuelve a intentarlo.")
                 }

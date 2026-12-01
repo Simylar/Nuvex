@@ -369,6 +369,48 @@ recientes solo se revisaban a partir de los 6 s).
   ventana ya lo acota. El bucle de red del lector no tiene prueba automática;
   sí sus reglas (`SoporteGmail.candidatos` y `coincide`).
 
+### Resolver aquí — 1 de diciembre de 2026
+
+Fase 2 de «Gmail más inteligente». Hoy, una sesión caducada obligaba a ir a
+Ajustes, iniciar sesión, volver y pulsar «Volver a buscar» (3 clics y dos
+ventanas); ahora es 1 clic y el paso en Google.
+
+- **Sesión caducada, permiso o cuenta que falta** en una conexión que lee
+  Gmail: «Google pidió que vuelvas a iniciar sesión.» (o «…autorizar la
+  lectura de Gmail.», «Inicia sesión con Google para leer el código.») con
+  **Iniciar sesión con Google…**, con `login_hint` de la cuenta guardada.
+  Mientras tanto: «Completa el inicio de sesión en el navegador.». Al volver:
+  «Sesión recuperada. Buscando…» en la misma solicitud. Cancelar o un fallo
+  en Google lo dicen bajo el botón y no vuelven a buscar.
+- **Sin cuenta**: «¿Te llega por correo? Nuvex puede leerlo de Gmail.» con
+  **Leerlo de Gmail…** (enlace, no acción principal). Al autorizar activa la
+  lectura con el formato de FortiToken; si no se puede guardar, no busca y lo
+  explica. No aparece si la conexión rechazó la lectura ni si el Llavero aún
+  no devolvió la cuenta.
+- **Lo que no cambia**: PKCE, `state` y la identidad de cada intento. Solo la
+  ventana que lanzó el inicio consume su desenlace y solo con la solicitud
+  abierta; una solicitud terminada no vuelve a buscar ni reconecta (el
+  **Conectar** de la conexión es la acción explícita). La API desactivada, el
+  cliente no válido o el Llavero siguen llevando a Ajustes.
+- **Pruebas**: `test_interaccion.sh` (`comprobarResolverAqui`) recorre
+  cancelar, fallar, no poder abrir Google, el desenlace de otro intento, el
+  doble clic, la reanudación con entrega del código, el desenlace tardío, la
+  oferta sin cuenta (con y sin guardar la lectura) y la lectura rechazada.
+  Sin `reintentarCorreo()` la prueba falla. Muestras: `codigo-resolver-aqui`,
+  `codigo-resolver-esperando`, `codigo-resolver-reanudada`,
+  `codigo-resolver-cancelado` y `codigo-ofrece-gmail`.
+- **Ajustes tras la revisión**:
+  - Un inicio desde Ajustes que sustituye al de la ventana ya no la deja
+    esperando: `idInicio` se publica y la ventana lo explica. Esto lo detecté
+    yo antes de la revisión de Codex.
+  - Codex encontró 2 hallazgos medios. Primero, un «Prefiero escribirlo yo»
+    elegido mientras Google seguía abierto manda al volver. Segundo, la oferta
+    se recalcula cuando cambian la cuenta o las preferencias, sin empezar a
+    buscar. Los dos están cubiertos en `comprobarResolverAqui`.
+- **Diferencias con el prototipo**: se conservan **Cancelar** y **Enviar
+  código** bajo el aviso (el prototipo solo mostraba el botón de Google), para
+  poder seguir escribiendo el código a mano.
+
 ### Diferencias con el prototipo
 
 - Se conservan el campo Nombre, «Mostrar en la barra de menús»,

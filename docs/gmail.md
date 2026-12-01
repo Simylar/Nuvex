@@ -68,6 +68,23 @@ Si el código no aparece, escribe en **Detalles › Patrón** una expresión reg
 3. Al encontrar el código, lo escribe y conecta. Puedes pulsar **Revisar** para detenerlo.
 4. Si no llega a tiempo, puedes escribirlo a mano o un asistente puede enviarlo con `nuvex codigo`.
 
+### Si Google pide iniciar sesión otra vez
+
+Si la sesión caducó (por ejemplo, cambiaste la contraseña de Google) o falta el
+permiso de lectura, la ventana del código dice «Google pidió que vuelvas a
+iniciar sesión.» con **Iniciar sesión con Google…**. Google propone la misma
+cuenta. Al volver, la ventana muestra «Sesión recuperada. Buscando…» y sigue
+buscando en el mismo intento, sin otro **Conectar**. Si el intento terminó
+mientras tanto, la cuenta queda recuperada, pero Nuvex no vuelve a conectar por
+su cuenta: pulsa **Conectar** cuando quieras. Un permiso que falta se vuelve a
+autorizar sin cerrar la sesión.
+
+Si aún no hay cuenta de Google, la ventana pregunta «¿Te llega por correo?
+Nuvex puede leerlo de Gmail.» con **Leerlo de Gmail…**: al iniciar sesión, la
+conexión pasa a leer el correo de FortiToken y la búsqueda empieza en ese
+momento. No se pregunta en las conexiones donde elegiste **Prefiero escribirlo
+yo**.
+
 Nuvex revisa el árbol MIME completo, incluidas partes de texto que Gmail entrega mediante `attachmentId`. Prueba primero el texto plano y también HTML si el primero no contiene un código. Elige el candidato más reciente por la fecha interna de Gmail y no reutiliza el mismo mensaje durante la sesión. El cuerpo acumulado tiene un límite de 256 KiB. Tras perder red o reactivar la Mac, una búsqueda pendiente se reanuda automáticamente si el intento de conexión sigue vigente.
 
 El equipo debe estar despierto para consultar Gmail. Durante una suspensión real macOS detiene CPU y red; Nuvex reconcilia el estado al reactivarse, pero no puede recibir el correo mientras está dormido.

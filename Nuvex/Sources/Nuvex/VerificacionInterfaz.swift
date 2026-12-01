@@ -72,6 +72,16 @@ enum VerificacionInterfaz {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
         precondition(origenComprobado, "la comprobación del origen del código debe terminar")
+        var resolverComprobado = false
+        Task {
+            await comprobarResolverAqui()
+            resolverComprobado = true
+        }
+        let limiteResolver = Date().addingTimeInterval(10)
+        while !resolverComprobado && Date() < limiteResolver {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        precondition(resolverComprobado, "la comprobación de «Resolver aquí» debe terminar")
         if sinFoco {
             print("Componentes de interfaz: modelo, alta y origen del código comprobados; foco y teclado omitidos en GitHub Actions")
             return
@@ -168,6 +178,164 @@ enum VerificacionInterfaz {
             precondition(completado && entrega?.codigo == (cancelar ? nil : muestra))
             precondition(SolicitudCodigo.abiertas[id] == nil && !ventana.isVisible)
         }
+    }
+
+    /// «Resolver aquí»: Google se arregla desde la ventana del código y la
+    /// búsqueda sigue sola en la misma solicitud. Un desenlace ajeno,
+    /// cancelado, fallido o tardío no busca ni conecta nada.
+    private static func comprobarResolverAqui() async {
+        let lector = SolicitudCodigo.lector, iniciar = SolicitudCodigo.iniciarGoogle
+        let puede = SolicitudCodigo.puedeIniciarGoogle, guardada = SolicitudCodigo.cuentaGuardada
+        let ofrecer = SolicitudCodigo.ofrecerGmail, activar = SolicitudCodigo.alActivarLectura
+        let permitida = SolicitudCodigo.lecturaPermitida
+        defer {
+            SolicitudCodigo.lecturaPermitida = permitida
+            SolicitudCodigo.lector = lector
+            SolicitudCodigo.iniciarGoogle = iniciar
+            SolicitudCodigo.puedeIniciarGoogle = puede
+            SolicitudCodigo.cuentaGuardada = guardada
+            SolicitudCodigo.ofrecerGmail = ofrecer
+            SolicitudCodigo.alActivarLectura = activar
+        }
+        let recibido = CodigoRecibido(codigo: "246810", remitente: "noreply@example.invalid", llegada: Date())
+        var sesionValida = false, sinLectura = false, lecturas = 0
+        var pistas: [String?] = [], intentos: [UUID] = [], abrirFalla = false
+        SolicitudCodigo.lector = { _, _, _ in
+            lecturas += 1
+            if sinLectura { return .noConfigurado }
+            if !sesionValida { return .problema(.sesionCaducada) }
+            return .disponible(cuenta: "persona@example.invalid", tarea: Task { .codigo(recibido) })
+        }
+        SolicitudCodigo.puedeIniciarGoogle = { true }
+        SolicitudCodigo.cuentaGuardada = { "persona@example.invalid" }
+        SolicitudCodigo.iniciarGoogle = { pista in
+            guard !abrirFalla else { return nil }
+            pistas.append(pista)
+            intentos.append(UUID())
+            return intentos.last
+        }
+        func buscando(_ solicitud: SolicitudCodigo) -> Bool {
+            if case .buscando = solicitud.estadoCorreo { return true }
+            return false
+        }
+
+        // Sesión caducada: un clic, la misma cuenta propuesta y la búsqueda
+        // sigue sola al volver, sin otro Conectar.
+        let recuperada = await SolicitudCodigo.leerDeMuestra(perfilID: "resolver-aqui") { solicitud in
+            precondition(solicitud.estadoCorreo == .problema(.sesionCaducada) && solicitud.resuelveAqui(.sesionCaducada))
+            precondition(!solicitud.resuelveAqui(.apiDesactivada), "lo que no se arregla iniciando sesión sigue en Ajustes")
+            solicitud.iniciarSesionGoogle()
+            solicitud.iniciarSesionGoogle()
+            precondition(intentos.count == 1 && solicitud.inicioGoogle == intentos[0]
+                         && pistas == ["persona@example.invalid"], "un segundo clic no abre otro inicio")
+            SolicitudCodigo.recibirDesenlace(.init(intento: UUID(), resultado: .autorizado))
+            precondition(solicitud.inicioGoogle != nil && solicitud.estadoCorreo == .problema(.sesionCaducada),
+                         "el inicio de otra ventana o de Ajustes no cambia esta")
+            SolicitudCodigo.recibirDesenlace(.init(intento: intentos[0], resultado: .cancelado))
+            precondition(solicitud.inicioGoogle == nil && solicitud.avisoInicio != nil
+                         && solicitud.estadoCorreo == .problema(.sesionCaducada) && lecturas == 1,
+                         "cancelar en Google no vuelve a buscar")
+            solicitud.iniciarSesionGoogle()
+            SolicitudCodigo.recibirDesenlace(.init(intento: intentos[1], resultado: .fallido))
+            precondition(solicitud.inicioGoogle == nil && solicitud.avisoInicio != nil && lecturas == 1)
+            abrirFalla = true
+            solicitud.iniciarSesionGoogle()
+            precondition(solicitud.inicioGoogle == nil && solicitud.avisoInicio?.contains("No se pudo abrir") == true)
+            abrirFalla = false
+            // Un inicio desde Ajustes sustituye al de la ventana sin desenlace:
+            // deja de esperarlo. El fin de un inicio (nil) no basta para eso.
+            solicitud.iniciarSesionGoogle()
+            SolicitudCodigo.inicioEnCurso(nil)
+            precondition(solicitud.inicioGoogle != nil)
+            SolicitudCodigo.inicioEnCurso(solicitud.inicioGoogle)
+            precondition(solicitud.inicioGoogle != nil)
+            SolicitudCodigo.inicioEnCurso(UUID())
+            precondition(solicitud.inicioGoogle == nil && solicitud.avisoInicio?.contains("otro inicio") == true)
+            solicitud.iniciarSesionGoogle()
+            sesionValida = true
+            SolicitudCodigo.recibirDesenlace(.init(intento: intentos.last!, resultado: .autorizado))
+            precondition(buscando(solicitud) && solicitud.reanudada == "Sesión recuperada." && solicitud.avisoInicio == nil)
+        }
+        precondition(recuperada?.codigo == "246810", "la misma solicitud recibe el código")
+
+        // Si la solicitud terminó mientras tanto, volver de Google no busca
+        // ni reconecta: la VPN solo se conecta con un nuevo Conectar.
+        sesionValida = false
+        var tardio: UUID?
+        let terminada = await SolicitudCodigo.leerDeMuestra(perfilID: "resolver-tardio") { solicitud in
+            solicitud.iniciarSesionGoogle()
+            tardio = solicitud.inicioGoogle
+            solicitud.cancelarMuestra()
+        }
+        precondition(terminada == nil)
+        let antes = lecturas
+        sesionValida = true
+        SolicitudCodigo.recibirDesenlace(.init(intento: tardio!, resultado: .autorizado))
+        precondition(lecturas == antes, "una solicitud terminada no vuelve a buscar")
+
+        // Sin cuenta: «Leerlo de Gmail…» inicia sesión y activa la lectura de
+        // esta conexión; si no se puede guardar, no busca y lo explica.
+        sinLectura = true
+        SolicitudCodigo.ofrecerGmail = { _ in sinLectura }
+        var guardar = false
+        SolicitudCodigo.alActivarLectura = { _ in
+            guard guardar else { return false }
+            sinLectura = false
+            return true
+        }
+        let sinGuardar = await SolicitudCodigo.leerDeMuestra(perfilID: "ofrece-sin-guardar") { solicitud in
+            precondition(solicitud.estadoCorreo == .noConfigurado && solicitud.ofreceGmail)
+            solicitud.iniciarSesionGoogle()
+            SolicitudCodigo.recibirDesenlace(.init(intento: solicitud.inicioGoogle!, resultado: .autorizado))
+            precondition(!buscando(solicitud) && solicitud.avisoInicio != nil, "sin guardar la lectura no se busca")
+            solicitud.cancelarMuestra()
+        }
+        precondition(sinGuardar == nil)
+        guardar = true
+        let ofrecida = await SolicitudCodigo.leerDeMuestra(perfilID: "ofrece-gmail") { solicitud in
+            solicitud.iniciarSesionGoogle()
+            SolicitudCodigo.recibirDesenlace(.init(intento: solicitud.inicioGoogle!, resultado: .autorizado))
+            precondition(!sinLectura && buscando(solicitud) && solicitud.reanudada == "Gmail conectado." && !solicitud.ofreceGmail)
+        }
+        precondition(ofrecida?.codigo == "246810")
+        // «Prefiero escribirlo yo» mientras Google seguía abierto manda.
+        sinLectura = true
+        var rechazo = false
+        SolicitudCodigo.lecturaPermitida = { _ in !rechazo }
+        let rechazoDurante = await SolicitudCodigo.leerDeMuestra(perfilID: "ofrece-rechazo-durante") { solicitud in
+            solicitud.iniciarSesionGoogle()
+            rechazo = true
+            SolicitudCodigo.recibirDesenlace(.init(intento: solicitud.inicioGoogle!, resultado: .autorizado))
+            precondition(sinLectura && !buscando(solicitud) && !solicitud.ofreceGmail && solicitud.avisoInicio != nil,
+                         "una decisión posterior no se pisa al volver de Google")
+            solicitud.cancelarMuestra()
+        }
+        precondition(rechazoDurante == nil)
+        SolicitudCodigo.lecturaPermitida = permitida
+        // La oferta sigue a la cuenta: aparece cuando el Llavero termina sin
+        // cuenta y desaparece al conectar una, sin buscar por su cuenta.
+        var disponible = false
+        SolicitudCodigo.ofrecerGmail = { _ in disponible }
+        let seguida = await SolicitudCodigo.leerDeMuestra(perfilID: "ofrece-sigue-cuenta") { solicitud in
+            precondition(!solicitud.ofreceGmail)
+            disponible = true
+            let antes = lecturas
+            SolicitudCodigo.actualizarOfertas()
+            precondition(solicitud.ofreceGmail && lecturas == antes)
+            disponible = false
+            SolicitudCodigo.actualizarOfertas()
+            precondition(!solicitud.ofreceGmail && solicitud.estadoCorreo == .noConfigurado && lecturas == antes)
+            solicitud.cancelarMuestra()
+        }
+        precondition(seguida == nil)
+        // Rechazada la lectura, no se ofrece.
+        sinLectura = true
+        SolicitudCodigo.ofrecerGmail = { _ in false }
+        let rechazada = await SolicitudCodigo.leerDeMuestra(perfilID: "ofrece-rechazada") { solicitud in
+            precondition(!solicitud.ofreceGmail)
+            solicitud.cancelarMuestra()
+        }
+        precondition(rechazada == nil)
     }
 
     private static func comprobarOrigenCodigo() async {

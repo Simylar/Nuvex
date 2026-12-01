@@ -32,7 +32,7 @@ extension VPNModel {
     /// código por correo, lo solicita y lo entrega por entrada estándar.
     nonisolated static func conectarProceso(id: String, name: String, sinInteraccion: Bool = false,
         alPedirCodigo: @escaping @MainActor @Sendable () -> Void = {},
-        alEntregarCodigo: @escaping @MainActor @Sendable (MensajeCodigoGmail?) -> Void = { _ in }
+        alEntregarCodigo: @escaping @MainActor @Sendable (EntregaCodigo) -> Void = { _ in }
     ) async -> Result<Void, ErrorVPN> {
         // Los correos con el código se buscan a partir de este momento.
         let inicioIntento = Date()
@@ -83,7 +83,7 @@ extension VPNModel {
                         acumulado.registrarEntrega(llegadaCorreo: entrega.llegada)
                         do {
                             try entrada.fileHandleForWriting.write(contentsOf: Data((entrega.codigo + "\n").utf8))
-                            alEntregarCodigo(entrega.mensaje)
+                            alEntregarCodigo(entrega)
                         } catch {
                             Log.escribir("no se pudo entregar el código al motor")
                         }

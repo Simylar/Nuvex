@@ -217,6 +217,7 @@ enum Captura {
         }
         capturarPapelera(en: carpeta)
         capturarEditorCorreo(en: carpeta)
+        capturarCuentaLectura(modelo: modelo, en: carpeta)
         borradores.seleccion = .ayudante
         guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 820, height: 640),
                 nombre: "ajustes-ayudante-claro", en: carpeta, oscuro: false)
@@ -297,6 +298,16 @@ enum Captura {
                 nombre: "codigo-api-desactivada", en: carpeta, oscuro: false)
         guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.sesionCaducada))),
                 nombre: "codigo-sesion-caducada-oscuro", en: carpeta, oscuro: true)
+        for (sufijo, oscuro) in [("claro", false), ("oscuro", true)] {
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central",
+                                                        correo: .buscando(desde: Date().addingTimeInterval(-2), cuenta: "persona@example.com"),
+                                                        habitual: 4)),
+                    nombre: "codigo-habitual-\(sufijo)", en: carpeta, oscuro: oscuro)
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central",
+                                                        correo: .buscando(desde: Date().addingTimeInterval(-16), cuenta: "persona@example.com"),
+                                                        habitual: 4, tardando: true)),
+                    nombre: "codigo-tardando-\(sufijo)", en: carpeta, oscuro: oscuro)
+        }
         for (sufijo, oscuro) in [("claro", false), ("oscuro", true)] {
             guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", codigo: "482913",
                                                         correo: .encontrado(remitente: ConfigCorreo.fortinet.remitente),
@@ -471,6 +482,34 @@ enum Captura {
         }
     }
 
+    /// La cuenta con su resultado: «Sesión guardada» hasta leer un código en
+    /// esta sesión y «Funciona» después, con las conexiones que la usan.
+    private static func capturarCuentaLectura(modelo: VPNModel, en carpeta: String) {
+        let temporal = FileManager.default.temporaryDirectory.appendingPathComponent("nuvex-cuenta-lectura-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temporal) }
+        let preferencias = Preferencias(url: temporal.appendingPathComponent("ajustes.json"))
+        preferencias.modificar {
+            $0.correo["oficina"] = .fortinet
+            $0.correo["sur"] = .fortinet
+            $0.registrarLectura(de: "oficina", servidor: "vpn.empresa.com:443", segundos: 4, fecha: Date())
+        }
+        let datos = Data(#"{"clienteID":"muestra.apps.googleusercontent.com","secreto":"ficticio","tokenRenovacion":"ficticio","correo":"persona@example.com"}"#.utf8)
+        let cuenta = CuentaGoogle(lectorLlavero: { _ in (datos, 0) },
+            escritorLlavero: { _ in false }, borradorLlavero: { false },
+            pedirTokens: { _ in throw ErrorGoogle.sinSesion }, clienteNuvex: nil)
+        for caso in ["guardada", "funciona"] {
+            if caso == "funciona" { cuenta.registrarLecturaCorrecta(sesion: cuenta.idSesion) }
+            for oscuro in [false, true] {
+                for (ancho, alto) in [(CGFloat(540), CGFloat(520)), (CGFloat(880), CGFloat(640))] {
+                    guardar(AjustesCuentaGoogle(modelo: modelo, cuenta: cuenta, preferencias: preferencias)
+                        .frame(width: ancho, height: alto),
+                        nombre: "google-cuenta-\(caso)-\(Int(ancho))-\(oscuro ? "oscuro" : "claro")",
+                        en: carpeta, oscuro: oscuro)
+                }
+            }
+        }
+    }
+
     private static func capturarEditorCorreo(en carpeta: String) {
         let temporal = FileManager.default.temporaryDirectory.appendingPathComponent("nuvex-editor-correo-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: temporal) }
@@ -479,7 +518,7 @@ enum Captura {
             escritorLlavero: { _ in false }, borradorLlavero: { false },
             pedirTokens: { _ in throw ErrorGoogle.sinSesion }, clienteNuvex: nil)
         let servidor = "vpn.example.invalid"
-        for caso in ["guardada", "pide-codigo", "correo-detectado", "solo-lectura", "personalizada"] {
+        for caso in ["guardada", "pide-codigo", "correo-detectado", "solo-lectura", "personalizada", "con-lectura"] {
             let url = temporal.appendingPathComponent("\(caso)/ajustes.json")
             let preferencias = Preferencias(url: url)
             switch caso {
@@ -491,6 +530,12 @@ enum Captura {
                 }
             case "personalizada":
                 preferencias.modificar { $0.correo["muestra"] = ConfigCorreo(remitente: "noreply@empresa.example", asunto: "Código de acceso") }
+            case "con-lectura":
+                preferencias.modificar {
+                    $0.correo["muestra"] = .fortinet
+                    $0.registrarLectura(de: "muestra", servidor: servidor, segundos: 4,
+                                        fecha: Date().addingTimeInterval(-86_400))
+                }
             default:
                 preferencias.modificar { $0.correo["muestra"] = .fortinet }
             }

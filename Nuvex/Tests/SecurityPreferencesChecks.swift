@@ -175,6 +175,7 @@ struct SecurityPreferencesChecks {
         try await comprobarCorreoUsado()
         try await comprobarCierrePermisosCorreo()
         try await comprobarClienteNuvex()
+        try await comprobarCambioDeCuenta()
         // El Llavero de las pruebas está en memoria: una entrada inexistente se
         // distingue sin consultar el de la Mac.
         let resultado = AccesoLlavero.comprobar(servicio: "nuvex.prueba.\(UUID().uuidString)", cuenta: "inexistente")
@@ -478,6 +479,78 @@ struct SecurityPreferencesChecks {
 
     /// El cliente de Nuvex permite iniciar sesión sin configurar nada, se
     /// guarda junto al token y nunca sustituye en silencio un cliente propio.
+    /// «Cambiar de cuenta…»: Google muestra el selector, la cuenta nueva se
+    /// guarda y solo entonces se retira el acceso de la anterior. Mientras
+    /// Google lo retira no empieza otro inicio, y un fallo se explica.
+    @MainActor
+    private static func comprobarCambioDeCuenta() async throws {
+        let nuvex = ClienteGoogle(id: "nuvex.apps.googleusercontent.com", secreto: "integrado")!
+        func idToken(_ correo: String) -> String {
+            let carga = Data(#"{"email":"\#(correo)"}"#.utf8).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+            return "cabecera.\(carga).firma"
+        }
+        var siguiente = (token: "renovacion-a", correo: "a@example.invalid")
+        var navegador: URL?
+        var revocados: [String] = []
+        var liberarRevocacion: CheckedContinuation<String?, Never>?
+        let cuenta = CuentaGoogle(lectorLlavero: { _ in (nil, errSecItemNotFound) },
+            escritorLlavero: { _ in true }, borradorLlavero: { true },
+            pedirTokens: { _ in
+                ["refresh_token": siguiente.token, "access_token": "ficticio", "expires_in": 3600,
+                 "scope": CuentaGoogle.permisos, "id_token": idToken(siguiente.correo)]
+            },
+            abrirNavegador: { navegador = $0; return true },
+            revocarToken: { token in
+                revocados.append(token)
+                return await withCheckedContinuation { liberarRevocacion = $0 }
+            }, clienteNuvex: nuvex)
+        func iniciar(elegir: Bool, esperado: String) async throws -> URL {
+            navegador = nil
+            precondition(cuenta.iniciarSesion(elegirCuenta: elegir) != nil)
+            try await esperar("abrir la autorización") { navegador != nil }
+            let abierta = navegador!
+            let items = URLComponents(url: abierta, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            func valor(_ nombre: String) -> String? { items.first { $0.name == nombre }?.value }
+            let destino = URL(string: "\(valor("redirect_uri")!)/?code=muestra&state=\(valor("state")!)")!
+            _ = try await URLSession.shared.data(from: destino)
+            try await esperar("completar el inicio") { cuenta.estado == .conectada(esperado) }
+            return abierta
+        }
+        func prompt(_ url: URL) -> String? {
+            URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "prompt" }?.value
+        }
+        let primera = try await iniciar(elegir: false, esperado: "a@example.invalid")
+        precondition(prompt(primera) == "consent")
+        let desdeA = cuenta.sesionDesde
+        precondition(desdeA != nil && revocados.isEmpty)
+        cuenta.registrarLecturaCorrecta(sesion: cuenta.idSesion)
+        precondition(cuenta.lecturaVerificada)
+
+        // Otra cuenta: selector de cuentas, sesión nueva y revocación de la anterior.
+        siguiente = ("renovacion-b", "b@example.invalid")
+        let segunda = try await iniciar(elegir: true, esperado: "b@example.invalid")
+        precondition(prompt(segunda) == "select_account consent")
+        precondition(!cuenta.lecturaVerificada, "la cuenta nueva aún no leyó ningún código")
+        precondition(cuenta.sesionDesde != nil && cuenta.sesionDesde! >= desdeA!)
+        try await esperar("pedir la revocación") { revocados == ["renovacion-a"] }
+        precondition(cuenta.revocandoAnterior && cuenta.iniciarSesion() == nil && cuenta.error != nil,
+                     "volver a la cuenta anterior espera a que termine su revocación")
+        liberarRevocacion?.resume(returning: "Google no confirmó la revocación")
+        liberarRevocacion = nil
+        try await esperar("terminar la revocación") { !cuenta.revocandoAnterior }
+        precondition(cuenta.estado == .conectada("b@example.invalid"), "un fallo al revocar no toca la cuenta nueva")
+        precondition(cuenta.error?.contains("a@example.invalid") == true, "se avisa de que la anterior puede conservar acceso")
+
+        // La misma cuenta otra vez: no se revoca (anularía la sesión nueva) y
+        // conserva desde cuándo está guardada.
+        let desdeB = cuenta.sesionDesde
+        siguiente = ("renovacion-b2", "B@example.invalid")
+        _ = try await iniciar(elegir: true, esperado: "B@example.invalid")
+        precondition(revocados == ["renovacion-a"] && !cuenta.revocandoAnterior && cuenta.sesionDesde == desdeB)
+    }
+
     @MainActor
     private static func comprobarClienteNuvex() async throws {
         precondition(ClienteGoogle(id: "prueba.example.invalid", secreto: "ficticio") == nil)

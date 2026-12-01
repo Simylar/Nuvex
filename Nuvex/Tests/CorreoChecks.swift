@@ -363,6 +363,64 @@ struct CorreoChecks {
                      "una entrada ilegible no borra el rechazo de otra conexión")
         precondition(ConfigCorreo.descubrimiento.remitente == ConfigCorreo.fortinet.remitente
                      && ConfigCorreo.descubrimiento.espera < ConfigCorreo.fortinet.espera)
+
+        // Cada lectura correcta afina «Suele llegar en N s» sin que un caso
+        // aislado lo cambie de golpe, y guarda cuándo funcionó.
+        var lectura = AjustesApp()
+        let ayer = Date(timeIntervalSince1970: 1_800_000_000)
+        lectura.registrarLectura(de: "e", servidor: servidor, segundos: 4, fecha: ayer)
+        precondition(lectura.segundosHabituales(de: "e", servidor: servidor) == 4)
+        precondition(lectura.ultimaLectura(de: "e", servidor: servidor) == ayer)
+        precondition(lectura.seccionCodigo(de: "e", servidor: servidor) == .pideCodigo, "una lectura implica que el servidor pidió código")
+        lectura.registrarLectura(de: "e", servidor: servidor, segundos: 10, fecha: ayer.addingTimeInterval(60))
+        precondition(lectura.segundosHabituales(de: "e", servidor: servidor) == 6, "media ponderada: (4·2 + 10) / 3")
+        lectura.registrarLectura(de: "e", servidor: servidor, segundos: nil, fecha: ayer.addingTimeInterval(120))
+        precondition(lectura.segundosHabituales(de: "e", servidor: servidor) == 6, "sin segundos medidos se conserva la media")
+        precondition(lectura.ultimaLectura(de: "e", servidor: servidor) == ayer.addingTimeInterval(120))
+        lectura.registrarLectura(de: "e", servidor: servidor, segundos: -5, fecha: ayer)
+        precondition(lectura.segundosHabituales(de: "e", servidor: servidor) == 4, "un reloj desfasado cuenta como cero")
+        // Ver el correo otra vez no borra cuándo funcionó; otro servidor no lo hereda.
+        lectura.registrarCorreo(de: "e", servidor: servidor, remitente: ConfigCorreo.fortinet.remitente, segundos: 3)
+        precondition(lectura.ultimaLectura(de: "e", servidor: servidor) == ayer)
+        precondition(lectura.segundosHabituales(de: "e", servidor: servidor) == 4,
+                     "un correo propuesto sin confirmar no cambia lo habitual")
+        var descubierto = AjustesApp()
+        descubierto.registrarCorreo(de: "g", servidor: servidor, remitente: ConfigCorreo.fortinet.remitente, segundos: 12)
+        precondition(descubierto.segundosHabituales(de: "g", servidor: servidor) == nil,
+                     "sin una lectura que abriera el túnel no hay «Suele llegar»")
+        descubierto.registrarLectura(de: "g", servidor: servidor, segundos: 3, fecha: ayer)
+        precondition(descubierto.segundosHabituales(de: "g", servidor: servidor) == 3, "la primera lectura no hereda lo propuesto")
+        precondition(lectura.ultimaLectura(de: "e", servidor: "otra.example.invalid") == nil
+                     && lectura.segundosHabituales(de: "e", servidor: "otra.example.invalid") == nil)
+        lectura.registrarLectura(de: "e", servidor: "", segundos: 9, fecha: ayer)
+        precondition(lectura.segundosHabituales(de: "e", servidor: servidor) != 9, "un servidor vacío no cambia lo aprendido")
+        // Se guarda como campo opcional: los ajustes anteriores siguen leyéndose.
+        let releido = try ArchivoAjustes.leer(try ArchivoAjustes.escribir(lectura, sobre: [:]))
+        precondition(releido.ajustes.ultimaLectura(de: "e", servidor: servidor) == ayer)
+        precondition(releido.ajustes.codigoServidor == lectura.codigoServidor)
+        let antiguo = try ArchivoAjustes.leer(Data(#"{"version":3,"codigoServidor":{"f":{"servidor":"vpn.example.invalid","pideCodigo":true,"segundosCorreo":5}}}"#.utf8))
+        precondition(antiguo.ajustes.segundosHabituales(de: "f", servidor: "vpn.example.invalid") == nil
+                     && antiguo.ajustes.codigoServidor["f"]?.segundosCorreo == 5
+                     && antiguo.ajustes.ultimaLectura(de: "f", servidor: "vpn.example.invalid") == nil)
+
+        // «Está tardando»: el doble de lo habitual, nunca antes de 15 s.
+        precondition(SoporteGmail.umbralTardanza(habitual: 4) == 15 && SoporteGmail.umbralTardanza(habitual: 20) == 40)
+
+        // «funcionó hoy / ayer / hace N días / el 3 de octubre».
+        var calendario = Calendar(identifier: .gregorian)
+        calendario.timeZone = TimeZone(identifier: "America/Mexico_City")!
+        let ahora = calendario.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 9))!
+        func dias(_ n: Int) -> Date { calendario.date(byAdding: .day, value: -n, to: ahora)! }
+        precondition(TextoLectura.cuando(ahora.addingTimeInterval(-3_600), ahora: ahora, calendario: calendario) == "hoy")
+        precondition(TextoLectura.cuando(calendario.date(from: DateComponents(year: 2026, month: 11, day: 30, hour: 23))!,
+                                         ahora: ahora, calendario: calendario) == "ayer", "ayer por calendario, no por 24 h")
+        precondition(TextoLectura.cuando(dias(3), ahora: ahora, calendario: calendario) == "hace 3 días")
+        precondition(TextoLectura.cuando(dias(30), ahora: ahora, calendario: calendario) == "hace 30 días")
+        precondition(TextoLectura.cuando(ahora.addingTimeInterval(600), ahora: ahora, calendario: calendario) == "hoy", "reloj adelantado")
+        let antigua = TextoLectura.cuando(dias(59), ahora: ahora, calendario: calendario)
+        precondition(antigua.hasPrefix("el ") && antigua.contains("octubre"), antigua)
+        precondition(TextoLectura.lista([]) == "" && TextoLectura.lista(["A"]) == "A"
+                     && TextoLectura.lista(["A", "B"]) == "A y B" && TextoLectura.lista(["A", "B", "C"]) == "A, B y C")
     }
 
     private static func comprobarPreferenciaPapelera() throws {

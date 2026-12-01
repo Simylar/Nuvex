@@ -44,11 +44,16 @@ struct CodigoObservado: Codable, Equatable, Sendable {
     var pideCodigo: Bool
     /// Remitente del correo que trajo el código, si Nuvex lo vio llegar a Gmail.
     var remitenteCorreo: String?
-    /// Segundos entre la petición del código y la llegada de ese correo.
+    /// Segundos entre la petición del código y la llegada de ese correo, tal
+    /// como se vio al proponerlo; aún sin confirmar que abriera el túnel.
     var segundosCorreo: Int?
     /// La persona prefirió escribir el código: Nuvex deja de buscarlo en Gmail
     /// para proponerlo, hasta que vuelva a activar la lectura.
     var lecturaRechazada: Bool?
+    /// Última vez que un código leído de Gmail abrió el túnel de esta conexión.
+    var ultimaLectura: Date?
+    /// Lo que suele tardar el correo, solo de lecturas que abrieron el túnel.
+    var segundosLectura: Int?
 
     static func clave(_ servidor: String) -> String {
         servidor.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -151,7 +156,37 @@ struct AjustesApp: Equatable {
         let anterior = codigoServidor[id].flatMap { $0.servidor == clave ? $0 : nil }
         codigoServidor[id] = CodigoObservado(servidor: clave, pideCodigo: true, remitenteCorreo: remitente,
                                              segundosCorreo: segundos.map { max(0, $0) },
-                                             lecturaRechazada: anterior?.lecturaRechazada)
+                                             lecturaRechazada: anterior?.lecturaRechazada,
+                                             ultimaLectura: anterior?.ultimaLectura,
+                                             segundosLectura: anterior?.segundosLectura)
+    }
+
+    /// Un código leído de Gmail abrió el túnel: se guarda cuándo y se ajusta lo
+    /// que suele tardar el correo. Una sola muestra no sustituye lo habitual:
+    /// pesa un tercio.
+    mutating func registrarLectura(de id: String, servidor: String, segundos: Int?, fecha: Date) {
+        let clave = CodigoObservado.clave(servidor)
+        guard !clave.isEmpty else { return }
+        var visto = codigoServidor[id].flatMap { $0.servidor == clave ? $0 : nil }
+            ?? CodigoObservado(servidor: clave, pideCodigo: true)
+        visto.pideCodigo = true
+        if let nuevo = segundos.map({ max(0, $0) }) {
+            visto.segundosLectura = visto.segundosLectura.map {
+                Int(((Double($0) * 2 + Double(nuevo)) / 3).rounded())
+            } ?? nuevo
+        }
+        visto.ultimaLectura = fecha
+        codigoServidor[id] = visto
+    }
+
+    /// Lo que suele tardar en llegar el correo con el código de una conexión.
+    func segundosHabituales(de id: String, servidor: String) -> Int? {
+        codigoServidor[id].flatMap { $0.servidor == CodigoObservado.clave(servidor) ? $0.segundosLectura : nil }
+    }
+
+    /// Última lectura correcta de Gmail en una conexión, para su servidor actual.
+    func ultimaLectura(de id: String, servidor: String) -> Date? {
+        codigoServidor[id].flatMap { $0.servidor == CodigoObservado.clave(servidor) ? $0.ultimaLectura : nil }
     }
 
     /// La persona no quiere leer el código de Gmail en esta conexión. Desde

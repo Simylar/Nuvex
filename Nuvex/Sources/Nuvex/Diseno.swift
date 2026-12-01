@@ -356,13 +356,17 @@ struct IconoCuadrado: View {
 /// texto con zona de clic, no un segundo botón.
 struct Desplegable<Contenido: View>: View {
     private let titulo: String
+    /// Qué hay dentro, en gris a la derecha del título.
+    private let resumen: String?
     private let externo: Binding<Bool>?
     private let contenido: Contenido
     @State private var interno = false
     @Environment(\.accessibilityReduceMotion) private var reducir
 
-    init(_ titulo: String, abierto: Binding<Bool>? = nil, @ViewBuilder contenido: () -> Contenido) {
+    init(_ titulo: String, abierto: Binding<Bool>? = nil, resumen: String? = nil,
+         @ViewBuilder contenido: () -> Contenido) {
         self.titulo = titulo
+        self.resumen = resumen
         externo = abierto
         self.contenido = contenido()
     }
@@ -375,7 +379,13 @@ struct Desplegable<Contenido: View>: View {
             // modificador de Group se aplica a cada fila del contenido.
             Group { contenido }.frame(maxWidth: .infinity, alignment: .leading)
         } label: {
-            Text(titulo)
+            HStack(spacing: Espacio.m) {
+                Text(titulo)
+                Spacer(minLength: Espacio.m)
+                if let resumen {
+                    Text(resumen).foregroundStyle(Paleta.textoSecundario).lineLimit(1)
+                }
+            }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture {

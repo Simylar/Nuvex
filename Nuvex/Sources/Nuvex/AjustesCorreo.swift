@@ -104,6 +104,8 @@ struct AjustesCuentaGoogle: View {
     @State private var clientePendiente: (id: String, secreto: String)?
     @State private var confirmarPapelera = false
     @State private var errorPreferencia: String?
+    @State private var detalles = false
+    @State private var confirmarOlvidarCuenta = false
     @ObservedObject private var origen = OrigenGmail.shared
 
     static let guia = URL(string: "https://github.com/Simylar/Nuvex/blob/main/docs/gmail.md")!
@@ -145,7 +147,6 @@ struct AjustesCuentaGoogle: View {
                             .foregroundStyle(Paleta.textoSecundario).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
-                    pastillaEstado
                 }
                 .padding(.vertical, Espacio.xs)
             }
@@ -153,11 +154,17 @@ struct AjustesCuentaGoogle: View {
                 LabeledContent {
                     accionPrincipal
                 } label: {
-                    Text("Cuenta de Google")
-                    Text(cuenta.correo ?? subtitulo)
+                    Text(cuenta.correoGuardado ?? "Cuenta de Google")
+                    Text(subtituloCuenta)
                 }
-                if !usadaPor.isEmpty {
-                    LabeledContent("Usada por") { Text(usadaPor.joined(separator: ", ")) }
+                if conectada && !cuenta.comprobandoLlavero {
+                    LabeledContent("Cambiar de cuenta…") {
+                        Button("Cambiar…") {
+                            origen.vincular(intento: cuenta.iniciarSesion(
+                                modificarCorreo: preferencias.ajustes.enviarCorreoPapelera, elegirCuenta: true))
+                        }
+                        .disabled(cuenta.escribiendoLlavero || cuenta.revocandoAnterior)
+                    }
                 }
                 if let error = cuenta.error {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -169,6 +176,22 @@ struct AjustesCuentaGoogle: View {
                     Button("Permitir…") { Task { await cuenta.permitirContrasenas() } }
                         .estiloBoton(.principal)
                         .accessibilityHint("macOS pedirá permiso una vez para usar tus contraseñas guardadas")
+                }
+                if let aviso = cuenta.avisoPapelera {
+                    Label(aviso, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Paleta.avisoTexto)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Ocultar aviso") { cuenta.descartarAvisoPapelera() }
+                        .buttonStyle(.link)
+                }
+                if let error = errorPreferencia ?? preferencias.soloLectura {
+                    Text(error).foregroundStyle(Paleta.errorTexto)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                // Papelera, cliente y «Olvidar cuenta…»: plegados, porque casi
+                // nadie los necesita y la fila de arriba ya dice si funciona.
+                Desplegable("Detalles", abierto: $detalles, resumen: resumenDetalles) {
+                    detallesCuenta
                 }
             }
 
@@ -208,61 +231,6 @@ struct AjustesCuentaGoogle: View {
                     Text("Desbloquea el Llavero y permite el acceso de esta copia de Nuvex. Si macOS ofrece «Permitir siempre», esa decisión pertenece al Llavero. No hace falta volver a configurar Google.")
                         .foregroundStyle(Paleta.textoSecundario)
                 }
-            } else {
-                Section {
-                    Desplegable("Avanzado") {
-                        if cuenta.usaClienteNuvex {
-                            LabeledContent("Cliente de Google") { Text("El de Nuvex") }
-                            Button("Usar un cliente propio…") { cambiandoCliente = true }
-                        } else {
-                            LabeledContent("Cliente propio") {
-                                Text(cuenta.clienteID ?? "").font(Tipo.monoNota).lineLimit(1).truncationMode(.middle)
-                                    .textSelection(.enabled)
-                            }
-                            HStack {
-                                Button("Cambiar cliente…") { cambiandoCliente = true }
-                                Spacer()
-                                if cuenta.clienteNuvex != nil {
-                                    Button("Usar el cliente de Nuvex…") { confirmarOlvido = true }
-                                } else {
-                                    Button("Olvidar cuenta y cliente…", role: .destructive) { confirmarOlvido = true }
-                                        .estiloBoton(.destructivo)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Section {
-                Toggle("Enviar el correo a la papelera después de usar el código", isOn: Binding(
-                    get: { preferencias.ajustes.enviarCorreoPapelera },
-                    set: { activar in
-                        if activar && !cuenta.puedeModificarCorreo { confirmarPapelera = true }
-                        else { guardarPapelera(activar) }
-                    }))
-                    .disabled(preferencias.soloLectura != nil || cuenta.estado == .esperandoNavegador || cuenta.comprobandoLlavero || cuenta.escribiendoLlavero)
-                if preferencias.ajustes.enviarCorreoPapelera && !cuenta.puedeModificarCorreo {
-                    Text(cuenta.mensajePapeleraPendiente)
-                        .foregroundStyle(Paleta.textoSecundario)
-                    if cuenta.puedeIniciarSesion && cuenta.correo != nil {
-                        Button("Autorizar la papelera…") { confirmarPapelera = true }
-                    }
-                }
-                if let aviso = cuenta.avisoPapelera {
-                    Label(aviso, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Paleta.avisoTexto)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Ocultar aviso") { cuenta.descartarAvisoPapelera() }
-                        .buttonStyle(.link)
-                }
-                if let error = errorPreferencia ?? preferencias.soloLectura {
-                    Text(error).foregroundStyle(Paleta.errorTexto)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } footer: {
-                Text("Solo se mueve tras confirmar la VPN. Puedes recuperarlo desde la papelera de Gmail.")
-                    .foregroundStyle(Paleta.textoSecundario)
             }
         }
         .formularioNuvex()
@@ -288,6 +256,11 @@ struct AjustesCuentaGoogle: View {
                  ? "Nuvex retirará su acceso a Gmail y borrará el cliente del Llavero. Las conexiones que leen el código del correo volverán a pedírtelo."
                  : "Nuvex retirará el acceso de tu cliente propio y lo borrará. Después inicia sesión con Google para seguir leyendo códigos; mientras tanto, las conexiones te pedirán el código.")
         }
+        .confirmationDialog("¿Olvidar \(cuenta.correoGuardado ?? "la cuenta de Google")?", isPresented: $confirmarOlvidarCuenta) {
+            Button("Olvidar cuenta", role: .destructive) { Task { await cuenta.cerrarSesion() } }
+        } message: {
+            Text(mensajeOlvidarCuenta)
+        }
         .confirmationDialog("¿Reemplazar la configuración de Google?", isPresented: Binding(
             get: { clientePendiente != nil },
             set: { if !$0 { clientePendiente = nil } })) {
@@ -299,6 +272,110 @@ struct AjustesCuentaGoogle: View {
             Text("Tendrás que volver a iniciar sesión en Google para leer códigos. Tus conexiones VPN se conservan.")
         }
         .onDisappear { secreto = ""; clientePendiente = nil }
+    }
+
+    /// Lo que hay dentro de «Detalles», para leerlo sin abrirlo.
+    private var resumenDetalles: String {
+        var partes = ["papelera"]
+        if muestraCliente { partes.append(cuenta.usaClienteNuvex ? "cliente" : "cliente propio") }
+        if puedeOlvidar { partes.append("olvidar cuenta") }
+        return partes.joined(separator: ", ")
+    }
+
+    private var conectada: Bool {
+        if case .conectada = cuenta.estado { return true }
+        return false
+    }
+
+    private var muestraCliente: Bool {
+        guard !cuenta.comprobandoLlavero, !cambiandoCliente else { return false }
+        switch cuenta.estado {
+        case .sinCliente, .llaveroNoDisponible: return false
+        default: return true
+        }
+    }
+
+    private var puedeOlvidar: Bool {
+        cuenta.correoGuardado != nil && cuenta.estado != .esperandoNavegador
+    }
+
+    @ViewBuilder
+    private var detallesCuenta: some View {
+        Toggle("Enviar el correo a la papelera después de usar el código", isOn: Binding(
+            get: { preferencias.ajustes.enviarCorreoPapelera },
+            set: { activar in
+                if activar && !cuenta.puedeModificarCorreo { confirmarPapelera = true }
+                else { guardarPapelera(activar) }
+            }))
+            .disabled(preferencias.soloLectura != nil || cuenta.estado == .esperandoNavegador || cuenta.comprobandoLlavero || cuenta.escribiendoLlavero)
+        if preferencias.ajustes.enviarCorreoPapelera && !cuenta.puedeModificarCorreo {
+            Text(cuenta.mensajePapeleraPendiente)
+                .foregroundStyle(Paleta.textoSecundario)
+            if cuenta.puedeIniciarSesion && cuenta.correo != nil {
+                Button("Autorizar la papelera…") { confirmarPapelera = true }
+            }
+        }
+        Text("Solo se mueve tras confirmar la VPN. Puedes recuperarlo desde la papelera de Gmail.")
+            .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+            .fixedSize(horizontal: false, vertical: true)
+        if muestraCliente {
+            if cuenta.usaClienteNuvex {
+                LabeledContent("Cliente de Google") { Text("El de Nuvex") }
+                Button("Usar un cliente propio…") { cambiandoCliente = true }
+            } else {
+                LabeledContent("Cliente propio") {
+                    Text(cuenta.clienteID ?? "").font(Tipo.monoNota).lineLimit(1).truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+                HStack {
+                    Button("Cambiar cliente…") { cambiandoCliente = true }
+                    Spacer()
+                    if cuenta.clienteNuvex != nil {
+                        Button("Usar el cliente de Nuvex…") { confirmarOlvido = true }
+                    } else {
+                        Button("Olvidar cuenta y cliente…", role: .destructive) { confirmarOlvido = true }
+                            .estiloBoton(.destructivo)
+                    }
+                }
+            }
+        }
+        if puedeOlvidar {
+            Button("Olvidar cuenta…", role: .destructive) { confirmarOlvidarCuenta = true }
+                .estiloBoton(.destructivo)
+                .disabled(cuenta.escribiendoLlavero)
+        }
+    }
+
+    /// «Leyó un código hoy · usada por Oficina y Sucursal»: lo comprobado,
+    /// no solo lo guardado. Sin lecturas ni conexiones, el estado de la cuenta.
+    private var subtituloCuenta: String {
+        guard conectada, cuenta.correo != nil, !cuenta.comprobandoLlavero else { return subtitulo }
+        var partes: [String] = []
+        if let fecha = ultimaLecturaCuenta { partes.append("Leyó un código \(TextoLectura.cuando(fecha))") }
+        if !usadaPor.isEmpty {
+            let lista = TextoLectura.lista(usadaPor)
+            partes.append(partes.isEmpty ? "Usada por \(lista)" : "usada por \(lista)")
+        }
+        return partes.isEmpty ? subtitulo : partes.joined(separator: " · ")
+    }
+
+    /// La lectura más reciente entre las conexiones que usan Gmail, solo si
+    /// la hizo la cuenta actual: tras cambiar de cuenta no se hereda.
+    private var ultimaLecturaCuenta: Date? {
+        guard let modelo else { return nil }
+        let ultima = modelo.profiles
+            .filter { preferencias.ajustes.correo[$0.id] != nil }
+            .compactMap { preferencias.ajustes.ultimaLectura(de: $0.id, servidor: $0.server) }
+            .max()
+        guard let ultima, let desde = cuenta.sesionDesde else { return ultima }
+        return ultima >= desde ? ultima : nil
+    }
+
+    private var mensajeOlvidarCuenta: String {
+        let base = "Nuvex retirará su acceso a Gmail en Google."
+        guard !usadaPor.isEmpty else { return base }
+        return base + " " + TextoLectura.lista(usadaPor)
+            + (usadaPor.count == 1 ? " te pedirá" : " te pedirán") + " el código al conectar hasta que vuelvas a iniciar sesión."
     }
 
     @discardableResult
@@ -360,20 +437,11 @@ struct AjustesCuentaGoogle: View {
         return modelo.profiles.filter { preferencias.ajustes.correo[$0.id] != nil }.map(\.name)
     }
 
-    /// Estado de la cuenta en una palabra, junto al título.
-    @ViewBuilder
+    /// «Funciona» solo tras leer un código en esta sesión; antes, «Sesión guardada».
     private var pastillaEstado: some View {
-        let (texto, color): (String, Color) = {
-            if cuenta.comprobandoLlavero { return ("Comprobando…", Paleta.textoSecundario) }
-            switch cuenta.estado {
-            case .conectada: return ("Conectada", Paleta.exitoTexto)
-            case .caducada: return ("Sesión caducada", Paleta.avisoTexto)
-            case .llaveroNoDisponible: return ("Sin comprobar", Paleta.avisoTexto)
-            case .esperandoNavegador: return ("Esperando a Google…", Paleta.textoSecundario)
-            case .sinCliente, .desconectada: return ("Sin conectar", Paleta.textoSecundario)
-            }
-        }()
-        Text(texto)
+        let (texto, color): (String, Color) = cuenta.lecturaVerificada
+            ? ("Funciona", Paleta.exitoTexto) : ("Sesión guardada", Paleta.textoSecundario)
+        return Text(texto)
             .font(Tipo.nota.weight(.semibold))
             .foregroundStyle(color)
             .padding(.horizontal, Espacio.m)
@@ -404,7 +472,7 @@ struct AjustesCuentaGoogle: View {
                     Button("Cancelar") { cuenta.cancelarInicio() }
                 }
             case .conectada:
-                Button("Cerrar sesión") { Task { await cuenta.cerrarSesion() } }
+                pastillaEstado
             }
         }
     }
@@ -512,13 +580,6 @@ struct SeccionCodigoCorreo: View {
         }
     }
 
-    /// «Remitente … · asunto «…»» del lector guardado.
-    private var resumen: String {
-        guard let config else { return "" }
-        let asunto = config.asunto.trimmingCharacters(in: .whitespaces)
-        return "Remitente \(config.remitente)" + (asunto.isEmpty ? "" : " · asunto «\(asunto)»")
-    }
-
     var body: some View {
         Group {
             switch seccion {
@@ -562,14 +623,27 @@ struct SeccionCodigoCorreo: View {
         }
     }
 
+    /// «Suele llegar en 4 s · funcionó hoy»: lo que la conexión aprendió al
+    /// leer sus códigos. Sin datos todavía, qué hará Nuvex.
+    private var resultadoLectura: String {
+        var partes: [String] = []
+        if let segundos = preferencias.ajustes.segundosHabituales(de: perfilID, servidor: servidor) {
+            partes.append("Suele llegar en \(segundos) s")
+        }
+        if let fecha = preferencias.ajustes.ultimaLectura(de: perfilID, servidor: servidor) {
+            partes.append("funcionó \(TextoLectura.cuando(fecha))")
+        }
+        return partes.isEmpty ? "Nuvex lo lee de Gmail al conectar." : partes.joined(separator: " · ")
+    }
+
     @ViewBuilder
     private var lectura: some View {
         LabeledContent {
             Label("Activado", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(Paleta.exitoTexto)
         } label: {
-            Text("Se lee de Gmail")
-            Text(resumen).textSelection(.enabled)
+            Text("Código automático con Gmail")
+            Text(resultadoLectura)
         }
         if cuenta.correo == nil {
             LabeledContent {
@@ -581,48 +655,44 @@ struct SeccionCodigoCorreo: View {
             }
         }
         if let valor {
-            if esFortinet && !personalizar {
-                Button("Personalizar remitente y formato…") { personalizar = true }
-                    .buttonStyle(.link)
-            } else {
-                Desplegable("Remitente y formato", abierto: Binding(
-                    get: { personalizar || !esFortinet }, set: { personalizar = $0 })) {
-                    TextField("Remitente", text: campo(\.remitente), prompt: Text("noreply@empresa.com"))
-                        .focused($remitenteEnfocado)
-                    if let aviso = errores[.remitente] {
-                        Label(aviso, systemImage: "exclamationmark.triangle.fill")
-                            .font(Tipo.apoyo).foregroundStyle(Paleta.avisoTexto)
-                            .accessibilityLabel("Remitente: \(aviso)")
-                    }
-                    TextField("Asunto contiene", text: campo(\.asunto), prompt: Text("Opcional"))
-                    Picker("Esperar el correo", selection: Binding(get: { valor.espera }, set: { nuevo in cambiar { $0.espera = nuevo } })) {
-                        ForEach(Array(Set([60, 120, 180, valor.espera])).sorted(), id: \.self) { Text("Hasta \($0) s").tag($0) }
-                    }
-                    TextField("Patrón (expresión regular)", text: campo(\.patron), prompt: Text(#"Opcional, p. ej. Código: (\d{6})"#))
-                        .font(Tipo.mono)
-                    if let aviso = errores[.patron] {
-                        Label(aviso, systemImage: "exclamationmark.triangle.fill")
-                            .font(Tipo.apoyo).foregroundStyle(Paleta.errorTexto)
-                    }
-                    if !esFortinet {
-                        Button("Usar el formato de FortiToken (DoNotReply@notification.fortinet.net)") {
-                            cambiar { $0 = ConfigCorreo.fortinet }
-                        }
-                        .buttonStyle(.link)
-                    }
+            // Remitente, formato y prueba quedan plegados aunque estén
+            // personalizados: el resultado de arriba es lo que importa.
+            Desplegable("Detalles", abierto: $personalizar, resumen: "remitente, prueba, espera") {
+                TextField("Remitente", text: campo(\.remitente), prompt: Text("noreply@empresa.com"))
+                    .focused($remitenteEnfocado)
+                if let aviso = errores[.remitente] {
+                    Label(aviso, systemImage: "exclamationmark.triangle.fill")
+                        .font(Tipo.apoyo).foregroundStyle(Paleta.avisoTexto)
+                        .accessibilityLabel("Remitente: \(aviso)")
                 }
-            }
-            if borrador != nil {
-                Text("Los cambios no se guardan hasta corregirlos; sigue funcionando la configuración anterior.")
-                    .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                Button("Probar con el último correo") { if let config { probar(config) } }
-                    .disabled(probando || cuenta.correo == nil || config == nil)
-                    .help("Busca en Gmail el último correo de esta conexión con la configuración guardada.")
-                if probando { ProgressView().controlSize(.small) }
-                if let prueba { Text(prueba).font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario).textSelection(.enabled) }
+                TextField("Asunto contiene", text: campo(\.asunto), prompt: Text("Opcional"))
+                Picker("Esperar el correo", selection: Binding(get: { valor.espera }, set: { nuevo in cambiar { $0.espera = nuevo } })) {
+                    ForEach(Array(Set([60, 120, 180, valor.espera])).sorted(), id: \.self) { Text("Hasta \($0) s").tag($0) }
+                }
+                TextField("Patrón (expresión regular)", text: campo(\.patron), prompt: Text(#"Opcional, p. ej. Código: (\d{6})"#))
+                    .font(Tipo.mono)
+                if let aviso = errores[.patron] {
+                    Label(aviso, systemImage: "exclamationmark.triangle.fill")
+                        .font(Tipo.apoyo).foregroundStyle(Paleta.errorTexto)
+                }
+                if !esFortinet {
+                    Button("Usar el formato de FortiToken (DoNotReply@notification.fortinet.net)") {
+                        cambiar { $0 = ConfigCorreo.fortinet }
+                    }
+                    .buttonStyle(.link)
+                }
+                if borrador != nil {
+                    Text("Los cambios no se guardan hasta corregirlos; sigue funcionando la configuración anterior.")
+                        .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Button("Probar con el último correo") { if let config { probar(config) } }
+                        .disabled(probando || cuenta.correo == nil || config == nil)
+                        .help("Busca en Gmail el último correo de esta conexión con la configuración guardada.")
+                    if probando { ProgressView().controlSize(.small) }
+                    if let prueba { Text(prueba).font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario).textSelection(.enabled) }
+                }
             }
         }
         Button("Prefiero escribirlo yo", action: escribirloYo)

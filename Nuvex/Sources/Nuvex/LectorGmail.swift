@@ -105,18 +105,17 @@ enum LectorGmail {
         var ultimo: ProblemaGmail?
         var fallosConsecutivos = 0
         var inspeccion = RegistroInspeccionGmail()
-        var siguienteFallback = comienzo.addingTimeInterval(6)
         while Date() < limite, !Task.isCancelled {
             var pausa = SoporteGmail.pausaSinCorreo(segundosTranscurridos: Date().timeIntervalSince(comienzo))
             do {
                 let sesion = await CuentaGoogle.shared.idSesion
                 let token = try await CuentaGoogle.shared.tokenAcceso()
                 let excluir = await MainActor.run { usados }
-                let usarFallback = Date() >= siguienteFallback
-                if usarFallback { siguienteFallback = Date().addingTimeInterval(6) }
+                // Desde el primer sondeo se miran también los correos recién
+                // llegados: el índice de búsqueda de Gmail tarda unos segundos
+                // en incluirlos y la consulta con filtro aún no los ve.
                 let busqueda = try await buscar(config, desde: desde,
-                                                excluir: inspeccion.excluidos(usados: excluir), token: token,
-                                                incluirRecientes: usarFallback)
+                                                excluir: inspeccion.excluidos(usados: excluir), token: token)
                 inspeccion.registrarSinCodigo(busqueda.sinCodigo)
                 inspeccion.descartar(busqueda.descartados)
                 if !busqueda.descartados.isEmpty {
@@ -166,6 +165,7 @@ enum LectorGmail {
                     return .ambiguo(motivo)
                 case .reservado(let hallazgo):
                     Log.escribir("gmail op=\(operacion) estado=codigo_encontrado segundos=\(Int(Date().timeIntervalSince(comienzo)))")
+                    await MainActor.run { CuentaGoogle.shared.registrarLecturaCorrecta(sesion: sesion) }
                     let mensaje = await MainActor.run {
                         Preferencias.shared.soloLectura == nil && Preferencias.shared.ajustes.enviarCorreoPapelera
                             && CuentaGoogle.shared.idSesion == sesion && CuentaGoogle.shared.puedeModificarCorreo
@@ -243,28 +243,56 @@ enum LectorGmail {
     }
 
     private static func buscar(_ config: ConfigCorreo, desde: Date, excluir: Set<String>,
-                               token: String, incluirRecientes: Bool) async throws -> Busqueda {
+                               token: String) async throws -> Busqueda {
         let consulta = ExtractorCodigo.consultaGmail(remitente: config.remitente, asunto: config.asunto, desde: desde)
         var hallazgos: [Hallazgo] = []
         var sinCodigo: Set<String> = []
         var descartadosCabecera: Set<String> = []
         var descartadosFecha: Set<String> = []
-        let filtrados = try await listar(consulta, token: token)
-        var recientes: [String] = []
-        if incluirRecientes {
-            recientes = try await listar(nil, maximo: 25, token: token)
-        }
+        async let filtradosPendientes = listar(consulta, token: token)
+        async let recientesPendientes = listar(nil, maximo: 25, token: token)
+        let (filtrados, recientes) = try await (filtradosPendientes, recientesPendientes)
         let candidatos = SoporteGmail.candidatos(
             filtrados: filtrados, recientes: recientes, excluidos: excluir,
             desdeMinimaRecientes: desde.addingTimeInterval(-30)
         )
-        let adicionales = candidatos.filter { $0.desdeMinima != nil }.count
-        if adicionales > 0 {
-            Log.escribir("gmail estado=fallback_recientes candidatos=\(adicionales)")
+        let adicionales = candidatos.filter { $0.desdeMinima != nil }
+        if !adicionales.isEmpty {
+            Log.escribir("gmail estado=fallback_recientes candidatos=\(adicionales.count)")
+        }
+        // Los recientes ajenos se descartan solo por sus cabeceras, en
+        // paralelo: nunca se descarga el cuerpo de un correo que no es del
+        // remitente configurado.
+        // Un correo borrado entre la lista y la lectura (404) se omite: no
+        // impide leer los demás. Sesión, permiso, cuota o red sí detienen el
+        // sondeo, como al listar.
+        let cabeceras = try await withThrowingTaskGroup(of: (String, CabecerasGmail?).self) { grupo in
+            for candidato in adicionales {
+                grupo.addTask {
+                    do { return (candidato.id, try await leerCabeceras(candidato.id, token: token)) }
+                    catch where desaparecido(error) { return (candidato.id, nil) }
+                }
+            }
+            var todas: [String: CabecerasGmail?] = [:]
+            for try await (id, cabecera) in grupo { todas[id] = cabecera }
+            return todas
         }
         for candidato in candidatos {
-            switch try await leer(candidato.id, config: config,
-                                   desdeMinima: candidato.desdeMinima, token: token) {
+            if case .some(.none) = cabeceras[candidato.id] { descartadosCabecera.insert(candidato.id); continue }
+            if let desdeMinima = candidato.desdeMinima, let cabecera = cabeceras[candidato.id] ?? nil {
+                guard SoporteGmail.coincide(remitenteCabecera: cabecera.remitente, asuntoCabecera: cabecera.asunto,
+                                            config: config) else {
+                    descartadosCabecera.insert(candidato.id); continue
+                }
+                guard cabecera.fecha >= desdeMinima else { descartadosFecha.insert(candidato.id); continue }
+            }
+            let lectura: Lectura
+            do {
+                lectura = try await leer(candidato.id, config: config, desdeMinima: candidato.desdeMinima, token: token)
+            } catch where desaparecido(error) {
+                descartadosCabecera.insert(candidato.id); continue
+            }
+            switch lectura {
             case .hallazgo(let hallazgo):
                 hallazgos.append(hallazgo)
             case .sinCodigo:
@@ -281,6 +309,19 @@ enum LectorGmail {
                         descartadosFecha: descartadosFecha)
     }
 
+    /// El mensaje ya no existe: otro cliente lo borró o lo movió.
+    private static func desaparecido(_ error: Error) -> Bool {
+        guard let fallo = error as? FalloPeticion, case .servidor(404) = fallo.problema else { return false }
+        return true
+    }
+
+    /// Remitente, asunto y fecha de recepción, sin el contenido del correo.
+    private struct CabecerasGmail: Sendable {
+        let remitente: String
+        let asunto: String
+        let fecha: Date
+    }
+
     // MARK: API de Gmail
 
     private static let base = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
@@ -293,6 +334,20 @@ enum LectorGmail {
         url.queryItems = parametros
         let json = try await pedir(url.url!, token: token)
         return (json["messages"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+    }
+
+    private static func leerCabeceras(_ id: String, token: String) async throws -> CabecerasGmail {
+        guard let mensaje = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "\(base)/\(mensaje)?format=metadata&metadataHeaders=From&metadataHeaders=Subject")
+        else { return CabecerasGmail(remitente: "", asunto: "", fecha: .distantPast) }
+        let json = try await pedir(url, token: token)
+        let lista = (json["payload"] as? [String: Any])?["headers"] as? [[String: String]] ?? []
+        func valor(_ nombre: String) -> String {
+            lista.first { $0["name"]?.lowercased() == nombre }?["value"] ?? ""
+        }
+        let milisegundos = Double(json["internalDate"] as? String ?? "") ?? 0
+        return CabecerasGmail(remitente: valor("from"), asunto: valor("subject"),
+                              fecha: Date(timeIntervalSince1970: milisegundos / 1000))
     }
 
     private static func leer(_ id: String, config: ConfigCorreo,

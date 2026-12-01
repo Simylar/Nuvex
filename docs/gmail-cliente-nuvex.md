@@ -4,7 +4,7 @@
 «App de escritorio» de Nuvex, incorporado al compilar desde el secreto
 `NUVEX_CLIENTE_GOOGLE_JSON` (docs/publicar.md); nunca está en el repositorio.
 Con él basta con **Iniciar sesión con Google**. Los clientes propios se
-conservan y se pueden elegir en **Códigos por correo › Avanzado**. Volver al
+conservan y se pueden elegir en **Códigos por correo › Detalles**. Volver al
 cliente de Nuvex pide confirmación, retira el acceso del cliente propio y
 requiere iniciar sesión de nuevo. La sesión recuerda con qué cliente se abrió y
 se renueva con ese mismo cliente.
@@ -64,7 +64,7 @@ implementa, sin cambiarlo:
 | Renovación | `access_type=offline`; el token de actualización vive en el Llavero y una revocación lleva a «Vuelve a iniciar sesión». |
 | Secretos | Ninguno en el repositorio, perfiles, copias, registros ni capturas. El identificador del cliente se incorporaría al compilar la versión firmada, no al código fuente. |
 | Elección | Opcional y explícita. Los clientes personales importados siguen funcionando y no se migran en silencio. |
-| Revocación | Cerrar sesión pide a Google revocar el token y lo retira del Llavero; si Google no confirma la revocación, Nuvex lo avisa. |
+| Revocación | Olvidar cuenta pide a Google revocar el token y lo retira del Llavero; si Google no confirma la revocación, Nuvex lo avisa. Cambiar de cuenta revoca el token anterior solo cuando la nueva cuenta queda guardada y es distinta. |
 
 El cliente oficial no cambia la atribución de códigos. Un código solo se envía
 solo si pertenece sin duda al intento. Si llegan varios códigos, si otra

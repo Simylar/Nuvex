@@ -258,11 +258,12 @@ enum VerificacionInterfaz {
             return (inicio, modelo.prepararUsoCorreo(para: id) { _ in })
         }
         /// Un intento completo; `confirmar`: una consulta ve el túnel activo.
-        func intento(_ resultado: Result<Void, ErrorVPN>, pidio: Bool, confirmar: Bool = true) {
+        func intento(_ resultado: Result<Void, ErrorVPN>, pidio: Bool, confirmar: Bool = true,
+                     lectura: LecturaCorreoIntento? = nil) {
             let (inicio, uso) = empezar()
             if pidio { modelo.registrarPeticionCodigo(id, intento: inicio) }
             modelo.finalizarIntentoConexion(estado(false), inicioIntento: inicio, resultado: resultado, usoCorreo: uso,
-                                            pidioCodigo: pidio)
+                                            pidioCodigo: pidio, lecturaCorreo: lectura)
             if confirmar, case .success = resultado { modelo.aplicarEstadosConsultados([estado(true)], consultasCorreo: [:]) }
         }
         func seccion() -> SeccionCodigo { memoria.ajustes.seccionCodigo(de: id, servidor: servidor) }
@@ -293,6 +294,29 @@ enum VerificacionInterfaz {
         // Al cambiar de servidor no se sabe qué pide el nuevo.
         intento(.success(()), pidio: true)
         precondition(memoria.ajustes.seccionCodigo(de: id, servidor: "otra.example.invalid") == .oculta)
+
+        // «Funcionó hoy» y «Suele llegar en N s» solo tras un túnel confirmado
+        // por el intento vigente que usó el código leído de Gmail.
+        func leida() -> Date? { memoria.ajustes.ultimaLectura(de: id, servidor: servidor) }
+        let leido = LecturaCorreoIntento(segundos: 4)
+        intento(.failure(ErrorVPN(mensaje: "código rechazado")), pidio: true, lectura: leido)
+        precondition(leida() == nil, "un código rechazado no cuenta como lectura correcta")
+        intento(.success(()), pidio: true, confirmar: false, lectura: leido)
+        precondition(leida() == nil, "el código cero del proceso no basta")
+        modelo.aplicarEstadosConsultados([estado(false)], consultasCorreo: [:])
+        precondition(leida() == nil, "sin túnel en la consulta no se registra")
+        let (sustituido, usoSustituido) = empezar()
+        modelo.registrarPeticionCodigo(id, intento: sustituido)
+        modelo.finalizarIntentoConexion(estado(false), inicioIntento: sustituido, resultado: .success(()),
+                                        usoCorreo: usoSustituido, pidioCodigo: true, lecturaCorreo: leido)
+        _ = empezar()
+        modelo.aplicarEstadosConsultados([estado(true)], consultasCorreo: [:])
+        precondition(leida() == nil, "un intento sustituido no registra la lectura")
+        intento(.success(()), pidio: true, lectura: leido)
+        precondition(leida() != nil && memoria.ajustes.segundosHabituales(de: id, servidor: servidor) == 4)
+        let primera = leida()
+        intento(.success(()), pidio: true)
+        precondition(leida() == primera, "escribir el código a mano no cuenta como lectura de Gmail")
     }
 
     private static func comprobarCaidasYReintentos() {

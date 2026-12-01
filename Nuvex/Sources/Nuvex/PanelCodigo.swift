@@ -50,6 +50,8 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     static var alActivarLectura: (@MainActor (_ perfilID: String) -> Bool)?
     /// La persona desmarcó leerlos: no se vuelve a proponer.
     static var alRechazarLectura: (@MainActor (_ perfilID: String) -> Void)?
+    /// Segundos que suele tardar el correo de la conexión, si se conocen.
+    static var segundosHabituales: (@MainActor (_ perfilID: String) -> Int?)?
 
     /// Solicitudes abiertas, por conexión, para que `nuvex code` pueda responder.
     /// Cada cambio se anuncia con `.solicitudCodigoCambio`.
@@ -68,6 +70,11 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     @Published var leerSiempre = true
     /// La búsqueda en curso solo propone el código.
     private(set) var descubriendo = false
+    /// Lo que suele tardar el correo de esta conexión.
+    private(set) var habitual: Int?
+    /// El correo tarda más del doble de lo habitual: se invita a escribirlo.
+    @Published private(set) var tardando = false
+    private var vigilancia: Task<Void, Never>?
     /// Cuándo pidió el servidor el código.
     private let pedido = Date()
 
@@ -115,10 +122,12 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
 
     /// Solicitud de ejemplo para las capturas: no abre ventanas ni espera.
     static func muestra(nombre: String, codigo: String = "", correo: EstadoCorreo, automatico: Bool = false,
-                        propuesto: Bool = false) -> SolicitudCodigo {
+                        propuesto: Bool = false, habitual: Int? = nil, tardando: Bool = false) -> SolicitudCodigo {
         let solicitud = SolicitudCodigo(perfilID: "muestra", nombre: nombre, inicio: Date())
         solicitud.codigo = codigo
         solicitud.estadoCorreo = correo
+        solicitud.habitual = habitual
+        solicitud.tardando = tardando
         if automatico { solicitud.envioAutomatico = CodigoRecibido(codigo: codigo, remitente: "noreply@empresa.com") }
         solicitud.propuestoDelCorreo = propuesto
         return solicitud
@@ -156,14 +165,28 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         let tarea: Task<LectorGmail.Resultado, Never>
         descubriendo = false
         propuestoDelCorreo = false
+        tardando = false
+        vigilancia?.cancel()
+        vigilancia = nil
         switch Self.lector?(perfilID, inicio, alCambiar) ?? .noConfigurado {
         case .noConfigurado: estadoCorreo = .noConfigurado; return
         case .problema(let problema): estadoCorreo = .problema(problema); return
         case .disponible(let nombre, let lectura): cuenta = nombre; tarea = lectura
         case .descubrir(let nombre, let lectura): cuenta = nombre; tarea = lectura; descubriendo = true
         }
-        estadoCorreo = .buscando(desde: Date(), cuenta: cuenta)
+        let comienzo = Date()
+        estadoCorreo = .buscando(desde: comienzo, cuenta: cuenta)
         lectura = tarea
+        habitual = descubriendo ? nil : Self.segundosHabituales?(perfilID)
+        if let habitual {
+            let umbral = SoporteGmail.umbralTardanza(habitual: habitual)
+            vigilancia = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(umbral))
+                guard let self, !Task.isCancelled,
+                      case .buscando(let desde, _, _) = self.estadoCorreo, desde == comienzo else { return }
+                self.tardando = true
+            }
+        }
         tareaLectura = Task { [weak self] in
             let resultado = await tarea.value
             guard let self, !Task.isCancelled, self.continuacion != nil else { return }
@@ -275,6 +298,8 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         self.continuacion = nil
         tareas.forEach { $0.cancel() }
         tareas.removeAll()
+        vigilancia?.cancel()
+        vigilancia = nil
         lectura?.cancel()
         lectura = nil
         tareaLectura?.cancel()
@@ -454,6 +479,8 @@ struct PanelCodigoView: View {
         }
         .frame(idealWidth: Tamano.codigoAnchoIdeal, idealHeight: Tamano.codigoAltoIdeal)
         .onAppear { enfocado = true }
+        // Si el correo se retrasa, el campo queda listo para escribirlo.
+        .onChange(of: solicitud.tardando) { _, tarda in if tarda { enfocado = true } }
     }
 
     @ViewBuilder
@@ -476,6 +503,15 @@ struct PanelCodigoView: View {
                 if let aviso {
                     Text("\(aviso.titulo). Reintentando…")
                         .font(Tipo.apoyo)
+                } else if solicitud.tardando {
+                    Text("Está tardando más de lo habitual. Puedes escribirlo a mano.")
+                        .font(Tipo.apoyo)
+                        .foregroundStyle(Paleta.avisoTexto)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let habitual = solicitud.habitual {
+                    Text("Suele llegar en \(habitual) s.")
+                        .font(Tipo.apoyo)
+                        .foregroundStyle(.secondary)
                 }
             }
         case .encontrado(let remitente):

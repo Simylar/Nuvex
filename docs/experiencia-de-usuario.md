@@ -323,6 +323,52 @@ Tras probar la versión instalada:
   `.disabled` o sin reabrir tras un aviso. Las muestras de `capturas.sh` no
   incluyen la barra de la ventana.
 
+### Gmail al instante y sencillo — 1 de diciembre de 2026
+
+Fase 1 de la propuesta «Gmail más inteligente», con datos del registro real
+(13 de octubre a 30 de noviembre de 2026: 73 códigos, mediana de 4 s, 31 de
+ellos entre 9 y 10 s porque el índice de búsqueda de Gmail tardaba y los
+recientes solo se revisaban a partir de los 6 s).
+
+- **Al instante**: la búsqueda filtrada y los 25 correos recientes se piden a
+  la vez desde la primera consulta. De los recientes solo se leen cabeceras
+  (remitente, asunto, fecha); el cuerpo se descarga si coinciden. La ventana
+  del código dice «Suele llegar en N s.» y, pasado el doble (mínimo 15 s),
+  «Está tardando más de lo habitual. Puedes escribirlo a mano.» con el foco en
+  el campo.
+- **Gmail sencillo**: la conexión muestra el resultado y pliega Detalles
+  (remitente, asunto, espera, patrón, Probar) aunque estén personalizados. La
+  cuenta conserva la cabecera; su fila muestra la dirección, «Leyó un código
+  hoy · usada por…» y la pastilla «Funciona» (lectura correcta en esta sesión)
+  o «Sesión guardada». **Cambiar de cuenta…** pide elegir cuenta en Google y
+  retira el acceso de la anterior al cambiar; **Olvidar cuenta…** está en
+  Detalles con confirmación que nombra las conexiones.
+- **Lo que se guarda**: segundos habituales (media ponderada) y fecha de la
+  última lectura, solo cuando el túnel del intento vigente se confirma.
+  Campo opcional en `codigoServidor`, sin cambiar la versión del esquema.
+- **Pruebas**: `test_correo.sh` cubre la media, la fecha, su conservación al
+  releer y con ajustes anteriores, el umbral y los textos «hoy/ayer/hace N
+  días». `test_interaccion.sh` (`comprobarAprendizajeCodigo`) comprueba que un
+  código rechazado, un túnel sin confirmar, un intento sustituido o un código
+  escrito a mano no registran lectura. Muestras: `codigo-habitual`,
+  `codigo-tardando`, `editor-correo-con-lectura`, `google-cuenta-guardada` y
+  `google-cuenta-funciona`.
+- **Revisión de Codex** (7 hallazgos medios o bajos, todos corregidos):
+  cancelar un intento descarta su lectura pendiente; un correo borrado entre
+  la lista y la lectura (404) se omite sin detener el sondeo; «Suele llegar»
+  usa solo lecturas confirmadas (`segundosLectura`), no el tiempo visto al
+  proponer el código; mientras Google retira el acceso de la cuenta anterior
+  no empieza otro inicio, y si no lo confirma se avisa; una cuenta caducada se
+  puede olvidar; «Leyó un código…» no se hereda al cambiar de cuenta (fecha
+  `desde` en la sesión cifrada). `test_security_preferences.sh`
+  (`comprobarCambioDeCuenta`) cubre el cambio de cuenta con OAuth simulado.
+  Sin prueba automática: la cancelación durante la confirmación del túnel.
+- **Diferencias con la propuesta**: en lugar de la API de historial se
+  revisan los recientes desde la primera consulta (mismo efecto visible, sin
+  estado nuevo). «Volver a buscar» no amplía el plazo: el límite global de la
+  ventana ya lo acota. El bucle de red del lector no tiene prueba automática;
+  sí sus reglas (`SoporteGmail.candidatos` y `coincide`).
+
 ### Diferencias con el prototipo
 
 - Se conservan el campo Nombre, «Mostrar en la barra de menús»,
@@ -452,7 +498,7 @@ antes de corregirlo.
 | 3. Reparación del ayudante | `install-helper` establece primero el estado. Si la consulta de túneles responde, se reinstala o, con túneles activos, solo se repara la autorización. Si falla y los componentes están al día, también se repara solo la autorización. Si no se puede comprobar y hay un motor activo o indeterminado, se detiene y lo explica sin reemplazar motor, bibliotecas ni configuración protegida | Ocho casos con sustitutos y rutas temporales (`--dry-run`, sin el instalador real): ayudante ausente, consulta fallida, lista vacía válida y túnel activo |
 | 4. Vínculo pendiente | Si falla la escritura final de `credenciales.json`, el resultado del guardado lo indica, la memoria y el disco aplican la misma política y el vínculo se completa al recargar o guardar, sin volver a pedir la contraseña mientras siga en el Llavero | Por separado: fallo de preparación, fallo de la escritura final y recarga posterior |
 | 5. Automatización | La cabecera muestra el permiso efectivo (bloqueada, con confirmación o sin intervención) y cuántas conexiones están excluidas. «Abrir Nuvex al iniciar sesión» es una opción independiente y cada asistente se puede preparar por separado. Se conservan «Reintentar lo pendiente», las revocaciones y la configuración ajena | Política bloqueada, confirmación, conexiones excluidas, inicio desactivado y reintento tras revocar |
-| 6. Gmail por conexión | Desde la conexión o el panel de código se abre Cuenta de Google con «Volver a «X»». Al autorizar vuelve con la lectura activada; al cancelar o resolver el error, vuelve sin cambios. FortiToken sigue siendo la opción sencilla y el remitente y el formato quedan en «Personalizar remitente y formato…». Una edición no válida no se guarda. La prueba usa la configuración guardada de esa conexión | OAuth simulado y validación de campos (`test_correo.sh`) |
+| 6. Gmail por conexión | Desde la conexión o el panel de código se abre Cuenta de Google con «Volver a «X»». Al autorizar vuelve con la lectura activada; al cancelar o resolver el error, vuelve sin cambios. FortiToken sigue siendo la opción sencilla y el remitente y el formato quedan en «Detalles», plegado. Una edición no válida no se guarda. La prueba usa la configuración guardada de esa conexión | OAuth simulado y validación de campos (`test_correo.sh`) |
 
 En la misma ronda también se corrigió lo siguiente:
 

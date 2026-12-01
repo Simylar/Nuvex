@@ -99,6 +99,26 @@ final class CuentaGoogle: ObservableObject {
     /// Cómo terminó el último inicio de sesión, con su intento.
     @Published private(set) var desenlace: RetornoGmail.Desenlace?
     private(set) var idSesion = UUID()
+    /// Sesión en la que se leyó de verdad un código de Gmail. Una sesión
+    /// guardada no prueba que Gmail responda: «Funciona» exige esta lectura.
+    @Published private(set) var lecturaComprobada: UUID?
+
+    /// Gmail entregó un código con esta sesión.
+    func registrarLecturaCorrecta(sesion: UUID) {
+        guard sesion == idSesion, lecturaComprobada != sesion else { return }
+        lecturaComprobada = sesion
+    }
+
+    /// Hay una cuenta conectada y ya leyó un código en esta sesión.
+    var lecturaVerificada: Bool { correo != nil && lecturaComprobada == idSesion }
+
+    /// Google retira el acceso de la cuenta anterior tras «Cambiar de cuenta».
+    /// Mientras tanto no se abre otro inicio: si se volviera a elegir esa
+    /// cuenta, la revocación tardía anularía también la sesión nueva.
+    @Published private(set) var revocandoAnterior = false
+
+    /// Desde cuándo está guardada la cuenta actual, si se sabe.
+    var sesionDesde: Date? { guardado?.desde }
 
     private struct Guardado: Codable, Equatable {
         var clienteID: String
@@ -110,6 +130,9 @@ final class CuentaGoogle: ObservableObject {
         /// La sesión se abrió con el cliente de Nuvex. Ausente: cliente propio,
         /// que nunca se sustituye en silencio.
         var integrado: Bool?
+        /// Desde cuándo está guardada esta cuenta: las lecturas anteriores
+        /// pertenecen a otra. Ausente en sesiones antiguas.
+        var desde: Date?
     }
 
     private var guardado: Guardado?
@@ -234,6 +257,15 @@ final class CuentaGoogle: ObservableObject {
         return nil
     }
 
+    /// La cuenta guardada, también si su sesión caducó: se puede olvidar.
+    var correoGuardado: String? {
+        guard !comprobandoLlavero else { return nil }
+        switch estado {
+        case .conectada(let correo), .caducada(let correo): return correo
+        default: return nil
+        }
+    }
+
     var mensajePapeleraPendiente: String {
         if comprobandoLlavero { return "Comprobando la cuenta guardada en el Llavero…" }
         switch estado {
@@ -326,11 +358,17 @@ final class CuentaGoogle: ObservableObject {
     // MARK: Sesión
 
     /// Devuelve el intento iniciado, o nil si no se pudo empezar.
+    /// `elegirCuenta`: Google muestra el selector de cuentas aunque haya una
+    /// sesión abierta en el navegador («Cambiar de cuenta…»).
     @discardableResult
-    func iniciarSesion(modificarCorreo: Bool = false) -> UUID? {
+    func iniciarSesion(modificarCorreo: Bool = false, elegirCuenta: Bool = false) -> UUID? {
         guard !comprobandoLlavero, !escribiendoLlavero else { return nil }
         if case .llaveroNoDisponible = estado {
             error = "Recupera primero el acceso a las contraseñas guardadas para conservar la cuenta."
+            return nil
+        }
+        guard !revocandoAnterior else {
+            error = "Espera unos segundos: Google está retirando el acceso de la cuenta anterior."
             return nil
         }
         guard let cliente = clienteParaIniciar else { error = ErrorGoogle.sinCliente.localizedDescription; return nil }
@@ -360,7 +398,7 @@ final class CuentaGoogle: ObservableObject {
                     URLQueryItem(name: "code_challenge_method", value: "S256"),
                     URLQueryItem(name: "state", value: estadoOAuth),
                     URLQueryItem(name: "access_type", value: "offline"),
-                    URLQueryItem(name: "prompt", value: "consent"),
+                    URLQueryItem(name: "prompt", value: elegirCuenta ? "select_account consent" : "consent"),
                 ]
                 guard abrirNavegador(url.url!) else {
                     throw ErrorGoogle.respuesta("No se pudo abrir el navegador para iniciar sesión. Revisa el navegador predeterminado y vuelve a intentarlo.")
@@ -423,6 +461,8 @@ final class CuentaGoogle: ObservableObject {
             guardado.clienteID = cliente.id
             guardado.secreto = cliente.secreto
         }
+        let mismaCuenta = guardado.correo?.caseInsensitiveCompare(correo) == .orderedSame
+        guardado.desde = mismaCuenta ? guardado.desde : Date()
         guardado.tokenRenovacion = renovacion
         guardado.correo = correo
         // OAuth permite omitir scope si coincide con lo solicitado. Si Google
@@ -468,12 +508,28 @@ final class CuentaGoogle: ObservableObject {
             cancelarInicio()
             recalcular()
             if self.guardado == guardado {
-                error = "No se pudo deshacer el inicio de sesión: la cuenta quedó conectada. Cierra la sesión si no quieres usarla."
+                error = "No se pudo deshacer el inicio de sesión: la cuenta quedó conectada. Usa Detalles › Olvidar cuenta… si no quieres usarla."
             }
             return
         }
         _ = terminarEscritura()
         self.guardado = guardado
+        // Al cambiar a otra cuenta, la anterior deja de tener acceso. Con la
+        // misma cuenta no se revoca: Google retiraría también el token nuevo.
+        if let viejo = anterior?.tokenRenovacion, viejo != renovacion,
+           let correoAnterior = anterior?.correo, correoAnterior.caseInsensitiveCompare(correo) != .orderedSame {
+            revocandoAnterior = true
+            let revocar = revocarToken
+            Task { [weak self] in
+                let fallo = await revocar(viejo)
+                guard let self else { return }
+                self.revocandoAnterior = false
+                // La cuenta nueva sigue guardada; solo se avisa de la anterior.
+                if fallo != nil, self.idInicio == nil {
+                    self.error = "Cambiaste de cuenta, pero Google no confirmó que \(correoAnterior) perdiera el acceso. Revísalo desde esa cuenta de Google."
+                }
+            }
+        }
         if let token = tokens["access_token"] as? String {
             acceso = (token, Date().addingTimeInterval(TimeInterval(tokens["expires_in"] as? Int ?? 3000)))
         }

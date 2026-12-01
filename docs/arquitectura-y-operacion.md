@@ -488,8 +488,11 @@ Llavero. Si falla la escritura o el borrado, conserva el estado anterior y
 explica el fallo, evitando que una sesión aparentemente cerrada reaparezca al
 reiniciar. Si se cierra localmente pero Google no confirma la revocación remota,
 lo indica y remite al panel de la cuenta; no oculta el fallo de red.
-Cerrar sesión retira el token de renovación, el correo y los scopes de esa
-sesión. El cliente se conserva; olvidar la cuenta retira también el cliente.
+Olvidar cuenta (antes «Cerrar sesión») retira el token de renovación, el correo y los scopes de esa
+sesión. El cliente se conserva; «Olvidar cuenta y cliente…» (solo con un
+cliente propio y sin el de Nuvex) retira también el cliente. Cambiar de cuenta
+pide a Google elegir cuenta y revoca el token anterior solo después de guardar
+una cuenta distinta.
 Los intentos de inicio OAuth tienen identidad propia y se cancelan al cambiar
 de cliente. Sus respuestas y errores tardíos no pueden reemplazar ni cancelar
 un inicio posterior. Lo mismo se aplica a errores de renovación: un

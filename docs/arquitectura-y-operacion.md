@@ -615,6 +615,7 @@ que demoran su escritura y veinte cierres con reinicio inmediato del servicio.
 | Pantalla apagada | Igual que sesión activa mientras el sistema no duerma |
 | App cerrada | Un túnel ya creado puede continuar; al ejecutar el CLI, este abre Nuvex en segundo plano y espera hasta 15 s por el socket |
 | Pérdida de red | Gmail aplica backoff; al recuperarse se adelantan reconciliación y lectura pendiente |
+| Aviso de ruta sin cambios | `MonitorRed` compara disponibilidad, interfaces, puertas de enlace, capacidades y la descripción de macOS sin la calidad del enlace Wi‑Fi (`FirmaRed`); si no cambian, no se reconcilia ni se descarta la consulta en curso |
 | Suspensión real | CPU y red locales no ejecutan trabajo; no se consulta Gmail ni se atienden agentes |
 | Reactivación | Se reinicia el socket si falló, se consulta el túnel y se reanuda una lectura transitoria |
 | Reinicio | El inicio automático puede abrir Nuvex al iniciar sesión; no se supone que un intento incompleto sobreviva |
@@ -642,10 +643,17 @@ de vida y control remoto. Incluyen operación, clase de fallo, intento y demora,
 pero nunca OTP, contraseña, token OAuth, cuerpo, asunto o dirección de correo.
 
 `nuvex diagnostico` revisa control, ayudante, política, Touch ID, firma,
-Llavero y cada perfil sin conectar. `--profundo` prueba la lectura real del
+Llavero y cada perfil sin conectar. Antes de responder comprueba, sin mostrar
+diálogos, si macOS pide permiso para la clave de las contraseñas
+(«Contraseñas · Permiso para usar las contraseñas», con **Permitir…** en la
+app) y si alguna conexión no podría leer la suya, con la misma comprobación que
+`conectar` usa para responder «El Llavero requiere tu intervención». `--profundo` prueba la lectura real del
 Llavero y puede requerir presencia. Ajustes también comprueba el enlace del CLI
 y las habilidades instaladas. El servidor del socket reinicia la escucha si
-`accept` termina inesperadamente. Al despertar o recuperar la red también
+`accept` termina inesperadamente. Un cliente que conecta y cierra sin pedir
+nada (el sondeo de `ClienteControl.disponibilidad` que hace `nuvex` antes de
+cada orden) se cierra sin anotarlo como rechazo; un cliente vivo sin
+identidad comprobable sigue rechazado. Al despertar o recuperar la red también
 detecta una ruta de socket perdida y la recrea, sin abrir dos escuchas.
 
 ## Pruebas y límites

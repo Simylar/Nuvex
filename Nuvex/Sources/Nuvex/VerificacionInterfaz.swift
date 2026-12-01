@@ -27,6 +27,8 @@ enum VerificacionInterfaz {
         comprobarComandoNuvex()
         comprobarUsoCorreoEnModelo()
         comprobarAprendizajeCodigo()
+        comprobarPermisoEnDiagnostico()
+        comprobarMonitorRed()
         comprobarCaidasYReintentos()
         comprobarReconciliacionLlavero()
         comprobarConsultaFallidaConDatosPrevios()
@@ -834,6 +836,75 @@ enum VerificacionInterfaz {
                      "un permiso retirado no se reintenta: \(retirado)")
         let pedidasSinPermiso = await sinPermisoCabeceras.cabeceras
         precondition(pedidasSinPermiso == nuevosAjenos.count, "sin repetir cabeceras: \(pedidasSinPermiso)")
+    }
+
+    /// macOS avisa de cambios internos de la ruta sin que cambie la red
+    /// (observado: parejas cada 25–35 s con la misma Wi‑Fi). Solo un cambio
+    /// real invalida la consulta de estado en curso.
+    private static func comprobarMonitorRed() {
+        final class Avisos: @unchecked Sendable {
+            private let cerrojo = NSLock()
+            private var lista: [(Bool, Bool)] = []
+            func agregar(_ aviso: (Bool, Bool)) { cerrojo.lock(); lista.append(aviso); cerrojo.unlock() }
+            var todos: [(Bool, Bool)] { cerrojo.lock(); defer { cerrojo.unlock() }; return lista }
+        }
+        let avisos = Avisos()
+        let monitor = MonitorRed { avisos.agregar(($0, $1)) }
+        var wifi = FirmaRed(disponible: true, interfaces: ["en0/wifi"], puertas: ["puerta-a"],
+                            ipv4: true, ipv6: true, dns: true, cara: false, limitada: false)
+        monitor.recibir(wifi)
+        monitor.recibir(wifi)
+        monitor.recibir(wifi)
+        precondition(avisos.todos.count == 1, "los avisos sin cambios no son un cambio de red")
+        var otraRed = wifi
+        otraRed.puertas = ["puerta-b"]
+        monitor.recibir(otraRed)
+        var conTunel = otraRed
+        conTunel.interfaces.append("ppp0/other")
+        monitor.recibir(conTunel)
+        precondition(avisos.todos.count == 3, "otra red o un túnel nuevo sí lo son")
+        // Lo observado en la Mac: solo cambia la calidad del enlace Wi‑Fi.
+        let base = "satisfied (Path is satisfied), interface: en0[802.11], ipv4, ipv6, dns, uses wifi"
+        precondition(FirmaRed.sinCalidadEnlace(base + ", LQM: good") == FirmaRed.sinCalidadEnlace(base + ", LQM: moderate"),
+                     "la calidad del enlace no distingue una red de otra")
+        precondition(FirmaRed.sinCalidadEnlace(base + ", LQM: good")
+                     != FirmaRed.sinCalidadEnlace(base.replacingOccurrences(of: "en0[802.11]", with: "en7[ethernet]") + ", LQM: good"),
+                     "otro cambio descrito por macOS sí cuenta")
+        var descrita = conTunel
+        descrita.descripcion = FirmaRed.sinCalidadEnlace(base + ", LQM: good")
+        monitor.recibir(descrita)
+        descrita.descripcion = FirmaRed.sinCalidadEnlace(base + ", LQM: moderate")
+        monitor.recibir(descrita)
+        precondition(avisos.todos.count == 4, "un cambio de calidad del enlace no es un cambio de red")
+        wifi.disponible = false
+        monitor.recibir(wifi)
+        wifi.disponible = true
+        monitor.recibir(wifi)
+        precondition(avisos.todos.count == 6)
+        let ultimos = avisos.todos.suffix(2)
+        precondition(ultimos.first! == (false, false) && ultimos.last! == (true, true),
+                     "perder la red y recuperarla se avisa, y la vuelta cuenta como recuperada")
+    }
+
+    /// Tras actualizar, el diagnóstico avisa del permiso pendiente de las
+    /// contraseñas y ofrece Permitir…, en lugar de decir que todo está listo
+    /// mientras conectar desde Terminal se detiene por el Llavero.
+    private static func comprobarPermisoEnDiagnostico() {
+        let pendiente = ControlRemoto.permisoContrasenas(requierePermiso: true, ilegible: false)
+        precondition(pendiente.0 == .contrasenas && !pendiente.1.ok && pendiente.2 == .permitirContrasenas,
+                     "un permiso pendiente es un fallo con Permitir…")
+        precondition(pendiente.1.detalle.contains("Permitir…"), "explica cómo resolverlo")
+        let concedido = ControlRemoto.permisoContrasenas(requierePermiso: false, ilegible: false)
+        precondition(concedido.1.ok && concedido.2 == nil, "sin permiso pendiente no hay nada que hacer")
+        let ilegible = ControlRemoto.permisoContrasenas(requierePermiso: false, ilegible: true)
+        precondition(!ilegible.1.ok && ilegible.2 == nil,
+                     "un archivo ilegible no se arregla con Permitir…; General ofrece empezar de nuevo")
+        precondition(ReparacionDiagnostico.permitirContrasenas.titulo == "Permitir…")
+        // Una contraseña que aún pide permiso por su cuenta (Llavero de 3.x)
+        // se detecta igual que al conectar desde Terminal.
+        precondition(ControlRemoto.pidePermisoContrasena(.requiereInteraccion)
+                     && ControlRemoto.pidePermisoContrasena(.cancelado))
+        precondition(!ControlRemoto.pidePermisoContrasena(.disponible) && !ControlRemoto.pidePermisoContrasena(nil))
     }
 
     private static func comprobarAprendizajeCodigo() {

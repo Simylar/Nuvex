@@ -21,6 +21,10 @@ final class SaludNuvex: ObservableObject {
     var ocupado: Bool { permitiendo || resolviendo }
     @Published private(set) var errorPermiso: String?
     private var revision = UUID()
+    /// Compartida por todo lo que publica `accesos`: una comprobación que
+    /// termina después de otra más reciente (o de un permiso concedido) no
+    /// pisa su resultado.
+    private var generacionAccesos = 0
     /// Solo publica la consulta del almacén más reciente: una anterior que
     /// termine tarde no puede restaurar un permiso ya concedido.
     private var generacionAlmacen = 0
@@ -57,6 +61,25 @@ final class SaludNuvex: ObservableObject {
         almacenIlegible = ilegible
     }
 
+    /// Acceso sin interacción a la contraseña de cada conexión, también las
+    /// que siguen en el Llavero de 3.x. No repara nada ni muestra diálogos:
+    /// lo usa el diagnóstico.
+    func refrescarAccesos(_ modelo: VPNModel) async {
+        #if DEBUG
+        if simulado || modelo.esMuestra { return }
+        #endif
+        generacionAccesos += 1
+        let generacion = generacionAccesos
+        let perfiles = modelo.profiles
+        let comprobados = await Task.detached(priority: .utility) {
+            Dictionary(uniqueKeysWithValues: perfiles.map { perfil in
+                (perfil.id, AccesoLlavero.comprobar(servicio: "nuvex.\(perfil.id)", cuenta: perfil.username))
+            })
+        }.value
+        guard generacion == generacionAccesos, perfiles == modelo.profiles else { return }
+        accesos = comprobados
+    }
+
     func refrescar(_ modelo: VPNModel) async {
         #if DEBUG
         if modelo.esMuestra {
@@ -68,6 +91,8 @@ final class SaludNuvex: ObservableObject {
         #endif
         let actual = UUID()
         revision = actual
+        generacionAccesos += 1
+        let generacion = generacionAccesos
         await refrescarAlmacen()
         let perfiles = modelo.profiles
         let reparar = Preferencias.shared.ajustes.politicaAsistentes != .noPermitir
@@ -84,6 +109,9 @@ final class SaludNuvex: ObservableObject {
         self.comando = comando
         agentes = integraciones.listos
         agentesAjenos = integraciones.ajenos
+        // Una lectura que otra más reciente o un permiso concedido dejaron
+        // atrás no publica accesos ni retira el aviso del Llavero.
+        guard generacion == generacionAccesos else { return }
         accesos = comprobados
         modelo.chequeo?.confirmarAccesosLlavero(perfiles: perfiles, accesos: comprobados,
                                                configuracionCargada: modelo.configuracionCargada)
@@ -127,6 +155,7 @@ final class SaludNuvex: ObservableObject {
         permitiendo = true
         errorPermiso = nil
         generacionAlmacen += 1
+        generacionAccesos += 1
         let estado = await Task.detached(priority: .userInitiated) {
             AlmacenSecretos.compartido.desbloquear()
         }.value

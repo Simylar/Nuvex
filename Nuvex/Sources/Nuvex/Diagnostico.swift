@@ -15,6 +15,8 @@ enum ReparacionDiagnostico: Equatable {
     /// Prepara la habilidad y el acceso de un asistente detectado.
     case prepararIntegracion(String)
     case confirmacionInicial
+    /// El único diálogo de macOS que autoriza la clave de las contraseñas.
+    case permitirContrasenas
     case abrirConexion(String)
     case abrirItemsInicio
 
@@ -27,6 +29,7 @@ enum ReparacionDiagnostico: Equatable {
         case .comprobarEstado: return "Comprobar"
         case .prepararIntegracion: return "Preparar"
         case .confirmacionInicial: return "Confirmar uso…"
+        case .permitirContrasenas: return "Permitir…"
         case .abrirConexion: return "Abrir conexión"
         case .abrirItemsInicio: return "Abrir Ajustes del Sistema…"
         }
@@ -61,6 +64,10 @@ struct EntradaDiagnostico: Identifiable, Equatable {
 enum DiagnosticoLocal {
     static func comprobar(_ modelo: VPNModel) async -> [EntradaDiagnostico] {
         if ModoDemostracion.activo { return muestra() }
+        // El permiso de las contraseñas cambia tras cada actualización: se
+        // comprueba al momento, sin mostrar ningún diálogo.
+        await SaludNuvex.shared.refrescarAlmacen()
+        await SaludNuvex.shared.refrescarAccesos(modelo)
         let base = modelo.control?.entradasDiagnostico() ?? [EntradaDiagnostico(
             comprobacion: Comprobacion(nombre: "Automatización · Control remoto", ok: false,
                                        detalle: "El servicio de automatización todavía no está disponible"),
@@ -156,6 +163,9 @@ enum DiagnosticoLocal {
                 try await VPNModel.confirmarUsoInicial(razon: "Confirmar el uso de las contraseñas guardadas en Nuvex")
                 return nil
             } catch { return error.localizedDescription }
+        case .permitirContrasenas:
+            await SaludNuvex.shared.permitir(modelo)
+            return SaludNuvex.shared.errorPermiso
         case .abrirConexion(let id):
             AperturaAjustes.abrir(modelo, conexion: id)
             return nil

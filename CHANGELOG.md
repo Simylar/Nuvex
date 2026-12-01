@@ -21,6 +21,8 @@ Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pa
 
 ### Mejoras
 - **Textos sin jerga**: los avisos dejan de mostrar códigos de error, «cliente OAuth», «realm» o «autorización conjunta». Dicen qué pasa y qué hacer; los detalles técnicos quedan en «Detalles del problema» y en el registro. En General, la sección se llama **Permisos**, con **Autorizar todo…** y **Retirar autorización…**.
+- **Diagnóstico al día tras actualizar**: `nuvex diagnostico` y General › Diagnóstico avisan si macOS aún espera tu permiso para usar las contraseñas, con **Permitir…**, en lugar de decir que todo está listo mientras conectar desde Terminal se detiene.
+- **Menos falsos cambios de red**: Nuvex ya no trata como cambio de red los avisos internos de macOS en los que no cambia nada, y el registro deja de anotar como «cliente no autorizado» la comprobación que hace `nuvex` antes de cada orden.
 - **Sin parpadeos al desconectar**: al desconectar una VPN, las demás conservan su estado y sus botones mientras Nuvex vuelve a comprobar la red; «Comprobando el estado…» solo aparece si tarda más de 3 segundos.
 - Las contraseñas y la sesión de Google se guardan cifradas con una sola clave en el Llavero. Tras cada actualización, macOS pide permiso una vez para todas, en lugar de una vez por contraseña.
 - Cuenta de Google pasa a llamarse «Códigos por correo» y muestra qué conexiones la usan.

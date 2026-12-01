@@ -512,6 +512,35 @@ todo estaba listo), el registro anota consultas descartadas «por cambio de
 red» repetidas con la VPN desconectada, y una consulta de la Terminal fue
 rechazada una vez como «cliente no autorizado (pid 0)» antes de funcionar.
 
+### Pendientes de las pruebas reales — 1 de diciembre de 2026
+
+- **Diagnóstico y Llavero.** `nuvex diagnostico` no consultaba
+  `SaludNuvex.requierePermiso`, el mismo indicador con el que General ofrece
+  **Permitir…**. Ahora añade «Contraseñas · Permiso para usar las
+  contraseñas» (con **Permitir…** como reparación) y, por conexión, la misma
+  comprobación sin interacción que usa `conectar` (Codex señaló las
+  contraseñas que siguen en el Llavero de 3.x). Ambos se refrescan sin
+  diálogos antes de responder. Las comprobaciones de acceso comparten una
+  generación: una lectura anterior no pisa un permiso recién concedido.
+- **«Cliente no autorizado (pid 0)».** Era el sondeo de
+  `ClienteControl.disponibilidad`: `nuvex` conecta y cierra antes de cada
+  orden, y la app ya no podía identificarlo. Ahora se cierra sin anotarlo; un
+  cliente vivo sin identidad sigue rechazado. `ControlChecks` lo reproduce.
+- **«Cambio de red».** Un observador de solo lectura con `NWPathMonitor`
+  mostró avisos en parejas cada 25–35 s con estado, interfaces, puertas de
+  enlace y capacidades idénticos: solo cambiaba la calidad del enlace Wi‑Fi
+  («LQM: good» ↔ «moderate»). `MonitorRed` compara ahora esa firma
+  (`FirmaRed`), junto con la descripción de macOS sin la calidad del enlace,
+  y solo avisa de cambios reales; `comprobarMonitorRed` lo cubre.
+  Las líneas de pruebas que aparecían en el registro real son de días
+  anteriores: hoy las pruebas escriben en su `EntornoNuvex`.
+- **Pendiente de decidir**: `nuvex diagnostico --profundo` lee cada contraseña
+  y puede mostrar el diálogo de macOS (Codex lo señaló; es el comportamiento
+  documentado: «puede requerir presencia»).
+- `test_interaccion.sh` con teclado no pudo ejecutarse: macOS no dio el foco a
+  la ventana de prueba mientras la Mac estaba en uso (también falla sin estos
+  cambios). Se validó en modo sin foco (`GITHUB_ACTIONS=true`).
+
 ### Diferencias con el prototipo
 
 - Se conservan el campo Nombre, «Mostrar en la barra de menús»,

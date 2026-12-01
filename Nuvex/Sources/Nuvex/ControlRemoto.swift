@@ -629,6 +629,30 @@ final class ControlRemoto {
 
     func diagnostico() -> [Comprobacion] { entradasDiagnostico().map(\.comprobacion) }
 
+    /// Lo que `impedimento` trata como «El Llavero requiere tu intervención».
+    static func pidePermisoContrasena(_ acceso: AccesoLlavero?) -> Bool {
+        acceso == .requiereInteraccion || acceso == .cancelado
+    }
+
+    /// Si Nuvex puede usar las contraseñas sin pedir nada. Tras actualizar,
+    /// macOS pide permiso una vez para su clave; hasta entonces, conectar
+    /// desde Terminal o un asistente se detiene con «El Llavero requiere tu
+    /// intervención».
+    static func permisoContrasenas(requierePermiso: Bool, ilegible: Bool)
+        -> (AreaDiagnostico, Comprobacion, ReparacionDiagnostico?) {
+        if ilegible {
+            return (.contrasenas, Comprobacion(nombre: "Permiso para usar las contraseñas", ok: false,
+                                               detalle: "No se puede abrir el archivo de contraseñas; en la Mac, revisa General"), nil)
+        }
+        if requierePermiso {
+            return (.contrasenas, Comprobacion(nombre: "Permiso para usar las contraseñas", ok: false,
+                                               detalle: "Pendiente tras actualizar: en la Mac, pulsa Permitir… en General o conecta desde el menú"),
+                    .permitirContrasenas)
+        }
+        return (.contrasenas, Comprobacion(nombre: "Permiso para usar las contraseñas", ok: true,
+                                           detalle: "Sin permiso pendiente"), nil)
+    }
+
     /// Comprobaciones locales con la reparación que ofrece la app para cada
     /// fallo. Terminal recibe solo las comprobaciones: el protocolo no cambia.
     func entradasDiagnostico() -> [EntradaDiagnostico] {
@@ -654,6 +678,8 @@ final class ControlRemoto {
             (.contrasenas, Comprobacion(nombre: "Confirmación inicial con Touch ID", ok: !SecurityPreferences.needsInitialConfirmation(),
                          detalle: SecurityPreferences.needsInitialConfirmation() ? "Pendiente: autoriza desde General en la Mac" : "Sin confirmación pendiente"),
              SecurityPreferences.needsInitialConfirmation() ? .confirmacionInicial : nil),
+            Self.permisoContrasenas(requierePermiso: SaludNuvex.shared.requierePermiso,
+                                    ilegible: SaludNuvex.shared.almacenIlegible),
             (.app, Comprobacion(nombre: "Firma de la app", ok: modelo.chequeo?.firmaEstable ?? false,
                          detalle: modelo.chequeo?.firmaEstable == true ? "Estable" : "Identidad estable no comprobada; el Llavero puede preguntar tras actualizar"), nil),
             (.app, Comprobacion(nombre: "Cambio de identidad de la app", ok: modelo.chequeo != nil && modelo.chequeo?.llaveroPendiente == false,
@@ -669,6 +695,13 @@ final class ControlRemoto {
             case .error: problemas.append("no se pudo comprobar la entrada del Llavero")
             case .saved: break
             case nil: problemas.append("estado de contraseña desconocido")
+            }
+            // La misma comprobación sin interacción que hace conectar desde
+            // Terminal: una contraseña que aún sigue en el Llavero de 3.x
+            // puede pedir permiso aunque el almacén no lo pida.
+            if modelo.passwordStatuses[vpn.id] == .saved,
+               Self.pidePermisoContrasena(SaludNuvex.shared.accesos[vpn.id]) {
+                problemas.append("macOS pide tu permiso para usar su contraseña; conecta una vez desde el menú de Nuvex")
             }
             if modelo.passwordStatuses[vpn.id] == .saved && !modelo.credencialVigente(vpn.id) {
                 problemas.append("vuelve a escribir la contraseña en Ajustes: no se confirmó que sea de este servidor")
@@ -691,6 +724,10 @@ final class ControlRemoto {
     }
 
     private func diagnostico(profundo: Bool) async -> [Comprobacion] {
+        // Tras actualizar, macOS pide permiso para la clave de las contraseñas
+        // y Terminal no puede mostrar ese diálogo: se comprueba al momento.
+        await SaludNuvex.shared.refrescarAlmacen()
+        await SaludNuvex.shared.refrescarAccesos(modelo)
         var lista = diagnostico()
         guard profundo else { return lista }
         for vpn in modelo.vpns where vpn.enabled && vpn.configured {

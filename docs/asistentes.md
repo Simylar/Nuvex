@@ -72,7 +72,7 @@ Ejecuta `nuvex diagnostico`. Para conectar a distancia hace falta:
 - La Mac encendida y con tu sesión iniciada. El menú puede estar cerrado y la sesión puede estar bloqueada; el equipo no puede estar en suspensión real.
 - El ayudante de red al día. Si una actualización lo cambió, Nuvex lo avisa para autorizarlo con la contraseña de administrador.
 - La confirmación inicial con Touch ID ya hecha: conecta una vez desde el menú.
-- Acceso al Llavero permitido. Tras cambiar la firma de la app, pulsa **Probar** en el menú y elige «Permitir siempre».
+- Acceso al Llavero permitido. Tras cada actualización, macOS pide permiso una vez para usar las contraseñas; `nuvex diagnostico` lo indica en «Permiso para usar las contraseñas». Pulsa **Permitir…** en General o conecta una vez desde el menú.
 - Si la VPN pide un código, que Nuvex lo lea del correo o que se lo des al asistente en el chat.
 
 Con la pantalla apagada o la sesión bloqueada, la app de barra de menús y el ayudante pueden continuar, pero no se pueden aceptar diálogos. Si el proceso de Nuvex fue cerrado, el CLI lo vuelve a abrir en segundo plano; **Abrir al iniciar sesión** usa `SMAppService.mainApp` para recuperarlo después de reiniciar e iniciar sesión. Durante la suspensión real no se ejecutan Nuvex, Gmail, el CLI ni los agentes. Al despertar se reconcilian socket, VPN y lecturas pendientes. Para operar mientras la Mac duerme sería necesario un servicio remoto siempre activo; Nuvex no simula esa capacidad ni evita el reposo indefinidamente.

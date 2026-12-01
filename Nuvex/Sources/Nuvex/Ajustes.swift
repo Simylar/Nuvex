@@ -710,12 +710,7 @@ private struct EstiloAvisos: View {
     var soloSiRequiereAccion = false
     @State private var estilo: VPNNotifications.Estilo?
 
-    private var requiereAccion: Bool {
-        switch estilo {
-        case .sinAutorizar?, .desactivados?, .banners?, .sinPresentacion?: return true
-        default: return false
-        }
-    }
+    private var requiereAccion: Bool { estilo?.requiereAccion ?? false }
 
     var body: some View {
         Group {
@@ -760,8 +755,9 @@ private struct EstiloAvisos: View {
                     Label("Alertas: se quedan hasta que los cierras", systemImage: "checkmark.circle.fill")
                         .font(Tipo.nota).foregroundStyle(Paleta.exitoTexto)
                 case .banners?:
-                    Label("Banners: desaparecen a los pocos segundos", systemImage: "exclamationmark.triangle.fill")
-                        .font(Tipo.nota).foregroundStyle(Paleta.avisoTexto)
+                    // Una preferencia válida, no un problema: sin color de aviso.
+                    Label("Banners: desaparecen a los pocos segundos", systemImage: "bell.fill")
+                        .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
                 case .sinPresentacion?:
                     Label("Solo en el Centro de notificaciones", systemImage: "exclamationmark.triangle.fill")
                         .font(Tipo.nota).foregroundStyle(Paleta.avisoTexto)

@@ -328,7 +328,10 @@ Tras probar la versión instalada:
 - Se conservan el campo Nombre, «Mostrar en la barra de menús»,
   «Personalizar remitente y formato…» y «Probar».
 - Avanzado añade los botones Restaurar… y Detalles…, que abren las subpáginas.
-- El estilo de los avisos solo aparece en General cuando requiere una acción.
+- El estilo de los avisos solo aparece en General cuando requiere una acción:
+  sin autorizar, desactivados o solo en el Centro de notificaciones. Banners,
+  el estilo por defecto de macOS, no cuenta (30 de noviembre de 2026); en
+  Diagnóstico se muestra sin color de aviso, con «Cambiar a Alertas…».
   La frecuencia y la sección de permisos completa pasan a Diagnóstico.
 - Se retiran los botones −/⋯ de la barra lateral. Importar pasa a Copias.
 - «Códigos por correo» sigue pidiendo el archivo del cliente OAuth, porque el

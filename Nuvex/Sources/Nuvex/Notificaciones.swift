@@ -158,6 +158,16 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
         case alertas
         case banners
         case sinPresentacion
+
+        /// General solo muestra el estilo cuando el aviso de desconexión no se
+        /// vería. Banners es el estilo que macOS da por defecto a cada app y el
+        /// aviso se ve: cambiar a Alertas es una sugerencia de Diagnóstico.
+        var requiereAccion: Bool {
+            switch self {
+            case .sinAutorizar, .desactivados, .sinPresentacion: return true
+            case .noDisponible, .alertas, .banners: return false
+            }
+        }
     }
 
     func estilo() async -> Estilo {

@@ -10,6 +10,10 @@ enum VerificacionInterfaz {
     static func ejecutar() {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
+        let estilosEnGeneral: [VPNNotifications.Estilo] = [.noDisponible, .sinAutorizar, .desactivados,
+                                                           .alertas, .banners, .sinPresentacion].filter(\.requiereAccion)
+        precondition(estilosEnGeneral == [.sinAutorizar, .desactivados, .sinPresentacion],
+                     "General solo muestra el estilo de los avisos cuando el aviso no se vería")
         let modelo = VPNModel(muestra: ())
         precondition(modelo.conexionParaReabrir == "norte", "la reapertura debe priorizar el error visible")
         modelo.estados["pendiente"] = .conectando

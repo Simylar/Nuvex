@@ -487,20 +487,64 @@ enum VerificacionInterfaz {
         let filtrados: [String], recientes: [String]
         let mensajes: [String: (remitente: String, asunto: String)]
         let borrados: Set<String>
+        /// Recibidos hace una hora, antes de cualquier intento de la prueba.
+        let antiguos: Set<String>
+        /// Como Gmail: más peticiones simultáneas que estas reciben un 429.
+        let limiteSimultaneas: Int?
+        /// Búsquedas con filtro que aún no ven el correo: llega en un sondeo posterior.
+        var busquedasSinCorreo: Int
+        /// `Retry-After` que acompaña al 429 por saturación.
+        let retryAfter: String?
+        /// Respuesta fija a toda petición de cabeceras (p. ej. un permiso retirado).
+        let falloCabeceras: (estado: Int, cuerpo: Data)?
+        /// Respuesta fija a las cabeceras de mensajes concretos, con su plazo.
+        let cabecerasFijas: [String: (estado: Int, retryAfter: String?)]
+        var enCurso = 0
+        var maximoSimultaneas = 0
 
         init(filtrados: [String], recientes: [String], mensajes: [String: (remitente: String, asunto: String)],
-             borrados: Set<String> = [], fallos: Int = 0, fallo: (Int, Data) = (503, Data())) {
+             borrados: Set<String> = [], antiguos: Set<String> = [], limiteSimultaneas: Int? = nil,
+             busquedasSinCorreo: Int = 0, retryAfter: String? = nil, falloCabeceras: (Int, Data)? = nil,
+             cabecerasFijas: [String: (estado: Int, retryAfter: String?)] = [:],
+             fallos: Int = 0, fallo: (Int, Data) = (503, Data())) {
+            self.busquedasSinCorreo = busquedasSinCorreo
+            self.retryAfter = retryAfter
+            self.falloCabeceras = falloCabeceras
+            self.cabecerasFijas = cabecerasFijas
             self.filtrados = filtrados
             self.recientes = recientes
             self.mensajes = mensajes
             self.borrados = borrados
+            self.antiguos = antiguos
+            self.limiteSimultaneas = limiteSimultaneas
             self.fallosPendientes = fallos
             self.fallo = fallo
         }
 
-        func responder(_ url: URL) -> (estado: Int, cuerpo: Data) {
+        func responderConEspera(_ url: URL) async -> (estado: Int, cuerpo: Data, retryAfter: String?) {
+            if url.query?.contains("format=metadata") == true, let fija = cabecerasFijas[url.lastPathComponent] {
+                peticiones.append(url)
+                return (fija.estado, Data(), fija.retryAfter)
+            }
+            let (estado, cuerpo) = await responder(url)
+            return (estado, cuerpo, estado == 429 ? retryAfter : nil)
+        }
+
+        func responder(_ url: URL) async -> (estado: Int, cuerpo: Data) {
             peticiones.append(url)
+            if let falloCabeceras, url.query?.contains("format=metadata") == true { return falloCabeceras }
             if fallosPendientes > 0 { fallosPendientes -= 1; return fallo }
+            // Solo cuentan las cabeceras: las dos listas iniciales van juntas.
+            let deCabeceras = url.query?.contains("format=metadata") == true
+            if deCabeceras { enCurso += 1 }
+            maximoSimultaneas = max(maximoSimultaneas, enCurso)
+            let saturado = deCabeceras && (limiteSimultaneas.map { enCurso > $0 } ?? false)
+            try? await Task.sleep(for: .milliseconds(20))
+            if deCabeceras { enCurso -= 1 }
+            if saturado {
+                let error: [String: Any] = ["code": 429, "errors": [["reason": "rateLimitExceeded"]]]
+                return (429, try! JSONSerialization.data(withJSONObject: ["error": error]))
+            }
             func json(_ objeto: Any) -> (estado: Int, cuerpo: Data) {
                 (200, try! JSONSerialization.data(withJSONObject: objeto))
             }
@@ -508,10 +552,12 @@ enum VerificacionInterfaz {
             let id = url.lastPathComponent
             if id == "messages" {
                 let filtrada = partes?.queryItems?.contains { $0.name == "q" } == true
+                if filtrada, busquedasSinCorreo > 0 { busquedasSinCorreo -= 1; return json(["messages": []]) }
                 return json(["messages": (filtrada ? filtrados : recientes).map { ["id": $0] }])
             }
             guard !borrados.contains(id), let mensaje = mensajes[id] else { return (404, Data()) }
-            return json(["internalDate": String(Int(Date().timeIntervalSince1970 * 1000)),
+            let recibido = Date().addingTimeInterval(antiguos.contains(id) ? -3_600 : 0)
+            return json(["internalDate": String(Int(recibido.timeIntervalSince1970 * 1000)),
                          "payload": ["headers": [["name": "From", "value": mensaje.remitente],
                                                  ["name": "Subject", "value": mensaje.asunto]]]])
         }
@@ -519,6 +565,13 @@ enum VerificacionInterfaz {
         /// Mensajes cuyo contenido completo se descargó.
         var completos: Set<String> {
             Set(peticiones.filter { $0.query?.contains("format=full") == true }.map(\.lastPathComponent))
+        }
+
+        /// Peticiones de cabeceras recibidas.
+        var cabeceras: Int { peticiones.filter { $0.query?.contains("format=metadata") == true }.count }
+        /// Mensajes cuyas cabeceras se pidieron, en orden.
+        var consultadas: [String] {
+            peticiones.filter { $0.query?.contains("format=metadata") == true }.map(\.lastPathComponent)
         }
     }
 
@@ -532,8 +585,8 @@ enum VerificacionInterfaz {
             LectorGmail.solicitudesAbiertas = abiertas
         }
         LectorGmail.solicitudesAbiertas = { [] }
-        func usar(_ gmail: GmailSimulado) {
-            LectorGmail.simulacion = .init(sesion: UUID()) { url in await gmail.responder(url) }
+        func usar(_ gmail: GmailSimulado, sesion: UUID = UUID()) {
+            LectorGmail.simulacion = .init(sesion: sesion) { url in await gmail.responderConEspera(url) }
         }
         func unico(_ nombre: String) -> String { "\(nombre)-\(UUID().uuidString.prefix(8))" }
 
@@ -578,6 +631,204 @@ enum VerificacionInterfaz {
         let antes = Date()
         let sinPermiso = await LectorGmail.esperar(ConfigCorreo(remitente: "otro-\(remitente)", espera: 15), desde: Date())
         precondition(sinPermiso == .problema(.sinPermiso) && Date().timeIntervalSince(antes) < 2)
+
+        // Como en un buzón real: dos correos ajenos recién llegados y el resto
+        // antiguo. Las cabeceras se piden en lotes que Gmail no frena; antes
+        // de entregar el código se revisan todas, cada una una sola vez.
+        let nuevosAjenos = (0..<2).map { _ in unico("nuevo") }
+        let antiguos = (0..<23).map { _ in unico("antiguo") }
+        var buzon: [String: (remitente: String, asunto: String)] = [:]
+        for id in nuevosAjenos + antiguos { buzon[id] = ("Boletín <boletin@example.invalid>", "Novedades") }
+        func conCodigo(_ id: String, _ codigo: String) -> [String: (remitente: String, asunto: String)] {
+            buzon.merging([id: ("Fortinet <\(remitente)>", "AuthCode: \(codigo)")]) { _, nuevo in nuevo }
+        }
+        func unaVez(_ ids: [String]) -> Bool { Set(ids).count == ids.count }
+        let cuenta = UUID()
+        let propio3 = unico("propio")
+        let ordenado = GmailSimulado(filtrados: [propio3], recientes: nuevosAjenos + antiguos,
+                                     mensajes: conCodigo(propio3, "314159"), antiguos: Set(antiguos),
+                                     limiteSimultaneas: LectorGmail.cabecerasPorLote)
+        usar(ordenado, sesion: cuenta)
+        var avisosLote: [ProblemaGmail?] = []
+        let rapido = Date()
+        let enLote = await LectorGmail.esperar(config, desde: Date()) { avisosLote.append($0) }
+        guard case .codigo(let deLote) = enLote, deLote.codigo == "314159" else {
+            preconditionFailure("el código se lee en el primer sondeo: \(enLote)")
+        }
+        precondition(avisosLote.isEmpty && Date().timeIntervalSince(rapido) < 2, "Gmail no frena a Nuvex")
+        let (simultaneas, pedidas) = (await ordenado.maximoSimultaneas, await ordenado.consultadas)
+        precondition(simultaneas <= LectorGmail.cabecerasPorLote, "nunca más peticiones a la vez que un lote")
+        precondition(pedidas.count == 25 && unaVez(pedidas), "todas revisadas una vez: \(pedidas.count)")
+
+        // La conexión siguiente con la misma cuenta no vuelve a pedir las
+        // cabeceras que ya conoce.
+        let propio4 = unico("propio")
+        let siguiente = GmailSimulado(filtrados: [propio4], recientes: nuevosAjenos + antiguos,
+                                      mensajes: conCodigo(propio4, "271828"), antiguos: Set(antiguos))
+        usar(siguiente, sesion: cuenta)
+        let segunda = await LectorGmail.esperar(config, desde: Date())
+        if case .codigo(let otra) = segunda { precondition(otra.codigo == "271828") }
+        else { preconditionFailure("la segunda conexión también lee su código: \(segunda)") }
+        let repetidas = await siguiente.cabeceras
+        precondition(repetidas == 0, "las cabeceras conocidas no se piden otra vez: \(repetidas)")
+
+        // Un código aún sin indexar detrás de un correo antiguo ya conocido
+        // (Gmail no lo listó en orden): solo se pide la suya y se lee.
+        let propio6 = unico("propio")
+        let parcial = GmailSimulado(filtrados: [], recientes: [antiguos[0], propio6],
+                                    mensajes: conCodigo(propio6, "112358"), antiguos: Set(antiguos))
+        usar(parcial, sesion: cuenta)
+        let sinIndexar = await LectorGmail.esperar(config, desde: Date())
+        if case .codigo(let leido) = sinIndexar { precondition(leido.codigo == "112358") }
+        else { preconditionFailure("el código sin indexar se lee con la caché parcial: \(sinIndexar)") }
+        let soloSuya = await parcial.consultadas
+        precondition(soloSuya == [propio6], "solo se pide la cabecera nueva: \(soloSuya)")
+
+        // Mientras no hay código, cada sondeo pide un lote y se detiene en el
+        // primer correo antiguo.
+        let vacio = GmailSimulado(filtrados: [], recientes: nuevosAjenos + antiguos, mensajes: buzon,
+                                  antiguos: Set(antiguos))
+        usar(vacio)
+        // Remitente propio: una espera cancelada cuenta como intento anterior.
+        let configVacia = ConfigCorreo(remitente: "vacio-\(remitente)", asunto: "AuthCode", espera: 15)
+        let esperaVacia = Task { await LectorGmail.esperar(configVacia, desde: Date()) }
+        try? await Task.sleep(for: .milliseconds(1_200))
+        let unLote = await vacio.consultadas
+        esperaVacia.cancel()
+        _ = await esperaVacia.value
+        precondition(unLote.count == LectorGmail.cabecerasPorLote,
+                     "sin código, un lote por sondeo: \(unLote.count)")
+
+        // El código llega en un sondeo posterior: ninguna cabecera se pide
+        // dos veces y solo se descarga el correo del código.
+        let propio7 = unico("propio")
+        let tardio = GmailSimulado(filtrados: [propio7], recientes: nuevosAjenos + antiguos,
+                                   mensajes: conCodigo(propio7, "132134"), antiguos: Set(antiguos),
+                                   busquedasSinCorreo: 1)
+        usar(tardio)
+        let enSegundo = await LectorGmail.esperar(config, desde: Date())
+        if case .codigo(let leido) = enSegundo { precondition(leido.codigo == "132134") }
+        else { preconditionFailure("el código del segundo sondeo se lee: \(enSegundo)") }
+        let entreSondeos = await tardio.consultadas
+        precondition(unaVez(entreSondeos), "ninguna cabecera se pide dos veces: \(entreSondeos.count)")
+        let descargadosTardio = await tardio.completos
+        precondition(descargadosTardio == [propio7], "solo se descarga el correo del código")
+
+        // Otro código detrás del primer correo antiguo (Gmail no listó en
+        // orden): se revisa antes de entregar, y con dos códigos no se elige.
+        // Remitente propio: un resultado ambiguo cuenta como intento anterior.
+        let (propioA, propioB) = (unico("propio"), unico("propio"))
+        let remitenteOrden = "orden-\(remitente)"
+        let desordenado = GmailSimulado(
+            filtrados: [propioA], recientes: Array(antiguos.prefix(5)) + [propioB],
+            mensajes: buzon.merging([propioA: ("Fortinet <\(remitenteOrden)>", "AuthCode: 100001"),
+                                     propioB: ("Fortinet <\(remitenteOrden)>", "AuthCode: 200002")]) { _, nuevo in nuevo },
+            antiguos: Set(antiguos))
+        usar(desordenado)
+        let dosCodigos = await LectorGmail.esperar(
+            ConfigCorreo(remitente: remitenteOrden, asunto: "AuthCode", espera: 15), desde: Date())
+        guard case .ambiguo(.variosCodigos) = dosCodigos else {
+            preconditionFailure("con otro código sin revisar no se entrega ninguno: \(dosCodigos)")
+        }
+
+        // Si esa revisión final no se completa, tampoco se entrega el código:
+        // se avisa y se reintenta.
+        let (propioC, inaccesible) = (unico("propio"), unico("caido"))
+        let remitenteFinal = "final-\(remitente)"
+        let sinCompletar = GmailSimulado(
+            filtrados: [propioC], recientes: Array(antiguos.prefix(5)) + [inaccesible],
+            mensajes: buzon.merging([propioC: ("Fortinet <\(remitenteFinal)>", "AuthCode: 300003")]) { _, nuevo in nuevo },
+            antiguos: Set(antiguos), cabecerasFijas: [inaccesible: (503, nil)])
+        usar(sinCompletar)
+        var avisosFinal: [ProblemaGmail?] = []
+        let esperaFinal = Task {
+            await LectorGmail.esperar(ConfigCorreo(remitente: remitenteFinal, asunto: "AuthCode", espera: 15),
+                                      desde: Date()) { avisosFinal.append($0) }
+        }
+        let topeFinal = Date().addingTimeInterval(3)
+        while avisosFinal.isEmpty, Date() < topeFinal { try? await Task.sleep(for: .milliseconds(20)) }
+        esperaFinal.cancel()
+        let incompleta = await esperaFinal.value
+        if case .codigo = incompleta { preconditionFailure("sin completar la revisión no se entrega el código") }
+        precondition(avisosFinal.first == .some(.servidor(503)), "se avisa del fallo: \(avisosFinal)")
+
+        // Gmail frena parte de un lote: se repiten esas cabeceras una a una y
+        // el código se lee en el mismo sondeo, sin avisar.
+        let propio8 = unico("propio")
+        let frenado = GmailSimulado(filtrados: [propio8], recientes: nuevosAjenos + antiguos.prefix(3),
+                                    mensajes: conCodigo(propio8, "161803"), antiguos: Set(antiguos),
+                                    limiteSimultaneas: 1)
+        usar(frenado)
+        var avisosFreno: [ProblemaGmail?] = []
+        let antesFreno = Date()
+        let sinEsperar = await LectorGmail.esperar(config, desde: Date()) { avisosFreno.append($0) }
+        guard case .codigo(let trasFreno) = sinEsperar, trasFreno.codigo == "161803" else {
+            preconditionFailure("un freno pasajero no detiene la lectura: \(sinEsperar)")
+        }
+        precondition(avisosFreno.isEmpty && Date().timeIntervalSince(antesFreno) < 2, "sin esperar al reintento")
+
+        // Si el freno persiste, un reciente sin revisar podría llevar otro
+        // código: no se entrega el de la búsqueda; se avisa y se reintenta.
+        let (propio9, otroPropio) = (unico("propio"), unico("propio"))
+        let soloFreno = GmailSimulado(
+            filtrados: [propio9], recientes: [otroPropio] + nuevosAjenos + antiguos,
+            mensajes: conCodigo(propio9, "577215").merging([otroPropio: ("Fortinet <\(remitente)>", "AuthCode: 141421")]) { a, _ in a },
+            antiguos: Set(antiguos), limiteSimultaneas: 0)
+        usar(soloFreno)
+        var avisosSolo: [ProblemaGmail?] = []
+        let espera = Task { await LectorGmail.esperar(config, desde: Date()) { avisosSolo.append($0) } }
+        let tope = Date().addingTimeInterval(3)
+        while avisosSolo.isEmpty, Date() < tope { try? await Task.sleep(for: .milliseconds(20)) }
+        espera.cancel()
+        let conFreno = await espera.value
+        if case .codigo = conFreno { preconditionFailure("con recientes sin revisar no se entrega un código") }
+        precondition(avisosSolo.first == .some(.limite), "el freno de Gmail se avisa: \(avisosSolo)")
+        let descargadosFreno = await soloFreno.completos
+        precondition(descargadosFreno.isEmpty, "nada se descarga mientras falte revisar")
+
+        // Si Gmail pide esperar, no se repite al momento: lo decide la espera
+        // general del sondeo.
+        let propio10 = unico("propio")
+        let conPlazo = GmailSimulado(filtrados: [propio10], recientes: nuevosAjenos + antiguos,
+                                     mensajes: conCodigo(propio10, "236067"), antiguos: Set(antiguos),
+                                     limiteSimultaneas: 1, retryAfter: "1")
+        usar(conPlazo)
+        var avisosPlazo: [ProblemaGmail?] = []
+        let esperaPlazo = Task { await LectorGmail.esperar(config, desde: Date()) { avisosPlazo.append($0) } }
+        let topePlazo = Date().addingTimeInterval(3)
+        while avisosPlazo.isEmpty, Date() < topePlazo { try? await Task.sleep(for: .milliseconds(20)) }
+        let pedidasConPlazo = await conPlazo.cabeceras
+        esperaPlazo.cancel()
+        _ = await esperaPlazo.value
+        precondition(avisosPlazo.first == .some(.limite) && pedidasConPlazo == LectorGmail.cabecerasPorLote,
+                     "con Retry-After no se repite al momento: \(pedidasConPlazo)")
+
+        // Un error de servidor y un freno con plazo en el mismo lote: manda
+        // el plazo de Gmail, no el primer error.
+        let (caido, conEspera) = (unico("caido"), unico("frenado"))
+        let mixto = GmailSimulado(filtrados: [], recientes: [caido, conEspera], mensajes: [:],
+                                  cabecerasFijas: [caido: (503, nil), conEspera: (429, "2")])
+        usar(mixto)
+        var avisosMixtos: [ProblemaGmail?] = []
+        let esperaMixta = Task { await LectorGmail.esperar(config, desde: Date()) { avisosMixtos.append($0) } }
+        let topeMixto = Date().addingTimeInterval(3)
+        while avisosMixtos.isEmpty, Date() < topeMixto { try? await Task.sleep(for: .milliseconds(20)) }
+        esperaMixta.cancel()
+        _ = await esperaMixta.value
+        precondition(avisosMixtos.first == .some(.limite), "manda el plazo más largo: \(avisosMixtos)")
+
+        // Un permiso retirado al leer cabeceras termina en seguida, sin
+        // reintentar ni entregar el código de la búsqueda.
+        let propio11 = unico("propio")
+        let sinPermisoCabeceras = GmailSimulado(filtrados: [propio11], recientes: nuevosAjenos,
+                                                mensajes: conCodigo(propio11, "662607"), falloCabeceras: (403, permiso))
+        usar(sinPermisoCabeceras)
+        let antesPermiso = Date()
+        let retirado = await LectorGmail.esperar(config, desde: Date())
+        precondition(retirado == .problema(.sinPermiso) && Date().timeIntervalSince(antesPermiso) < 1,
+                     "un permiso retirado no se reintenta: \(retirado)")
+        let pedidasSinPermiso = await sinPermisoCabeceras.cabeceras
+        precondition(pedidasSinPermiso == nuevosAjenos.count, "sin repetir cabeceras: \(pedidasSinPermiso)")
     }
 
     private static func comprobarAprendizajeCodigo() {

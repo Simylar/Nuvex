@@ -451,6 +451,55 @@ Cierre de lo que quedó abierto tras las fases 1 y 2.
 - **Accesibilidad**: los dos enlaces llevan una pista con el nombre de la
   conexión. VoiceOver real sigue pendiente de validación manual.
 
+### Prueba real con «Prepa en Línea» — 1 de diciembre de 2026
+
+Versión instalada en la Mac con la conexión real que recibe el código por
+Gmail. El código llegó solo, sin escribirlo, 8 s después de **Conectar**, y el
+correo pasó a la papelera. De esos 8 s, 6 fueron espera: Nuvex pidió a la vez
+las cabeceras de los 25 correos recientes, Gmail respondió 429 («límite») y el
+sondeo entero se reintentó, aunque la búsqueda con filtro ya tenía el código.
+Además repetía las mismas cabeceras en cada sondeo (unas 50 peticiones para un
+código).
+
+Corrección:
+
+- Las cabeceras se piden en lotes de cinco, del correo más nuevo al más
+  antiguo. Tras un lote con un correo anterior al intento, el resto espera al
+  sondeo siguiente: cada sondeo avanza un lote y ninguno queda sin revisar,
+  aunque Gmail no listara en orden. Antes de entregar un código se revisan
+  todos, por si alguno trajera otro; con las cabeceras ya conocidas, la
+  siguiente conexión no hace ninguna petición de más.
+- Las cabeceras vistas se recuerdan mientras la app sigue abierta con la misma
+  cuenta: ni el sondeo siguiente ni la próxima conexión las vuelven a pedir.
+- Si Gmail frena alguna, se repite una a una en seguida, salvo que Gmail pida
+  esperar; entonces manda el plazo más largo. Si el freno sigue, no se entrega ningún código, porque el correo
+  sin revisar podría traer otro, y se avisa y reintenta como antes. Un permiso
+  retirado termina en seguida, sin reintentos.
+- Codex revisó el cambio tres veces antes del commit. Señaló que versiones
+  anteriores entregaban el código de la búsqueda con recientes sin revisar,
+  daban por antiguos correos cuya fecha no habían visto, podían no avanzar
+  nunca si Gmail listaba fuera de orden, reintentaban errores de permiso,
+  ignoraban `Retry-After` o perdían el plazo más largo. Todo quedó corregido
+  y probado.
+- `comprobarLectorGmail` usa un Gmail simulado que responde 429 si recibe más
+  peticiones simultáneas que las permitidas. Comprueba el código en el primer
+  sondeo sin avisos, cinco peticiones simultáneas como máximo, un lote por
+  sondeo mientras no hay código, ninguna cabecera repetida entre sondeos ni
+  conexiones, un código sin indexar detrás de un correo antiguo conocido, que
+  un segundo código fuera de orden vuelve ambiguo el intento, que sin
+  completar esa revisión no se entrega el código, la repetición
+  tras un freno pasajero, que un freno persistente no entrega código ni
+  descarga correos, que `Retry-After` no se salta y manda el plazo más largo,
+  y que un permiso retirado en las cabeceras termina sin reintentos.
+  Cada punto se comprobó rompiendo a propósito el código que lo protege.
+
+Quedan pendientes, vistos en la misma prueba: el diagnóstico normal no detecta
+que falta el permiso del Llavero tras actualizar (conectar desde la Terminal
+fallaba con «El Llavero requiere tu intervención» y el diagnóstico decía que
+todo estaba listo), el registro anota consultas descartadas «por cambio de
+red» repetidas con la VPN desconectada, y una consulta de la Terminal fue
+rechazada una vez como «cliente no autorizado (pid 0)» antes de funcionar.
+
 ### Diferencias con el prototipo
 
 - Se conservan el campo Nombre, «Mostrar en la barra de menús»,

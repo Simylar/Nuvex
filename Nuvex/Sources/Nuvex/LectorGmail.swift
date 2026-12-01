@@ -31,7 +31,7 @@ enum LectorGmail {
     /// ejercita sin Llavero, sin Google y sin tocar la cuenta compartida.
     struct Simulacion: Sendable {
         let sesion: UUID
-        let responder: @Sendable (URL) async -> (estado: Int, cuerpo: Data)
+        let responder: @Sendable (URL) async -> (estado: Int, cuerpo: Data, retryAfter: String?)
     }
     @MainActor static var simulacion: Simulacion?
     #endif
@@ -140,7 +140,8 @@ enum LectorGmail {
                 // llegados: el índice de búsqueda de Gmail tarda unos segundos
                 // en incluirlos y la consulta con filtro aún no los ve.
                 let busqueda = try await buscar(config, desde: desde,
-                                                excluir: inspeccion.excluidos(usados: excluir), token: token)
+                                                excluir: inspeccion.excluidos(usados: excluir),
+                                                sesion: sesion, token: token)
                 inspeccion.registrarSinCodigo(busqueda.sinCodigo)
                 inspeccion.descartar(busqueda.descartados)
                 if !busqueda.descartados.isEmpty {
@@ -270,8 +271,29 @@ enum LectorGmail {
         return hallazgos.max { $0.fecha < $1.fecha }
     }
 
+    /// Peticiones de cabeceras simultáneas. Gmail limita las peticiones
+    /// concurrentes por cuenta y responde 429 si se pasan; el lote pequeño
+    /// mantiene la consulta rápida sin provocar ese freno.
+    static let cabecerasPorLote = 5
+
+    /// Cabeceras ya consultadas en la sesión de Google vigente. Un mensaje de
+    /// Gmail no cambia de remitente, asunto ni fecha: no se vuelven a pedir en
+    /// cada sondeo ni en cada conexión. Se olvidan al cambiar de cuenta.
+    @MainActor private static var cabecerasConocidas: (sesion: UUID?, valores: [String: CabecerasGmail]) = (nil, [:])
+
+    @MainActor private static func cabecerasGuardadas(sesion: UUID) -> [String: CabecerasGmail] {
+        cabecerasConocidas.sesion == sesion ? cabecerasConocidas.valores : [:]
+    }
+
+    @MainActor private static func guardarCabeceras(_ nuevas: [String: CabecerasGmail], sesion: UUID) {
+        if cabecerasConocidas.sesion != sesion || cabecerasConocidas.valores.count > 500 {
+            cabecerasConocidas = (sesion, [:])
+        }
+        cabecerasConocidas.valores.merge(nuevas) { _, nueva in nueva }
+    }
+
     private static func buscar(_ config: ConfigCorreo, desde: Date, excluir: Set<String>,
-                               token: String) async throws -> Busqueda {
+                               sesion: UUID, token: String) async throws -> Busqueda {
         let consulta = ExtractorCodigo.consultaGmail(remitente: config.remitente, asunto: config.asunto, desde: desde)
         var hallazgos: [Hallazgo] = []
         var sinCodigo: Set<String> = []
@@ -285,56 +307,158 @@ enum LectorGmail {
             desdeMinimaRecientes: desde.addingTimeInterval(-30)
         )
         let adicionales = candidatos.filter { $0.desdeMinima != nil }
-        if !adicionales.isEmpty {
-            Log.escribir("gmail estado=fallback_recientes candidatos=\(adicionales.count)")
-        }
-        // Los recientes ajenos se descartan solo por sus cabeceras, en
-        // paralelo: nunca se descarga el cuerpo de un correo que no es del
-        // remitente configurado.
-        // Un correo borrado entre la lista y la lectura (404) se omite: no
-        // impide leer los demás. Sesión, permiso, cuota o red sí detienen el
-        // sondeo, como al listar.
-        let cabeceras = try await withThrowingTaskGroup(of: (String, CabecerasGmail?).self) { grupo in
-            for candidato in adicionales {
-                grupo.addTask {
-                    do { return (candidato.id, try await leerCabeceras(candidato.id, token: token)) }
-                    catch where desaparecido(error) { return (candidato.id, nil) }
+        func procesar(_ lista: [CandidatoMensajeGmail], _ cabeceras: [String: CabecerasGmail?]) async throws {
+            for candidato in lista {
+                if candidato.desdeMinima != nil, cabeceras[candidato.id] == nil {
+                    // Detrás de un correo anterior al intento: no se revisa
+                    // ahora, pero tampoco se excluye; si la búsqueda lo
+                    // indexa, se lee.
+                    continue
                 }
-            }
-            var todas: [String: CabecerasGmail?] = [:]
-            for try await (id, cabecera) in grupo { todas[id] = cabecera }
-            return todas
-        }
-        for candidato in candidatos {
-            if case .some(.none) = cabeceras[candidato.id] { descartadosCabecera.insert(candidato.id); continue }
-            if let desdeMinima = candidato.desdeMinima, let cabecera = cabeceras[candidato.id] ?? nil {
-                guard SoporteGmail.coincide(remitenteCabecera: cabecera.remitente, asuntoCabecera: cabecera.asunto,
-                                            config: config) else {
+                if case .some(.none) = cabeceras[candidato.id] { descartadosCabecera.insert(candidato.id); continue }
+                if let desdeMinima = candidato.desdeMinima, let cabecera = cabeceras[candidato.id] ?? nil {
+                    guard SoporteGmail.coincide(remitenteCabecera: cabecera.remitente, asuntoCabecera: cabecera.asunto,
+                                                config: config) else {
+                        descartadosCabecera.insert(candidato.id); continue
+                    }
+                    guard cabecera.fecha >= desdeMinima else { descartadosFecha.insert(candidato.id); continue }
+                }
+                let lectura: Lectura
+                do {
+                    lectura = try await leer(candidato.id, config: config, desdeMinima: candidato.desdeMinima, token: token)
+                } catch where desaparecido(error) {
                     descartadosCabecera.insert(candidato.id); continue
                 }
-                guard cabecera.fecha >= desdeMinima else { descartadosFecha.insert(candidato.id); continue }
+                switch lectura {
+                case .hallazgo(let hallazgo):
+                    hallazgos.append(hallazgo)
+                case .sinCodigo:
+                    sinCodigo.insert(candidato.id)
+                case .descartada(.cabecera):
+                    descartadosCabecera.insert(candidato.id)
+                case .descartada(.fecha):
+                    descartadosFecha.insert(candidato.id)
+                }
             }
-            let lectura: Lectura
-            do {
-                lectura = try await leer(candidato.id, config: config, desdeMinima: candidato.desdeMinima, token: token)
-            } catch where desaparecido(error) {
-                descartadosCabecera.insert(candidato.id); continue
+        }
+        let recorrido = try await cabecerasRecientes(orden: recientes, candidatos: adicionales, hastaElFinal: false,
+                                                     sesion: sesion, token: token)
+        var consultados = recorrido.consultados
+        defer {
+            if !adicionales.isEmpty {
+                Log.escribir("gmail estado=fallback_recientes candidatos=\(adicionales.count) consultados=\(consultados)")
             }
-            switch lectura {
-            case .hallazgo(let hallazgo):
-                hallazgos.append(hallazgo)
-            case .sinCodigo:
-                sinCodigo.insert(candidato.id)
-            case .descartada(.cabecera):
-                descartadosCabecera.insert(candidato.id)
-            case .descartada(.fecha):
-                descartadosFecha.insert(candidato.id)
-            }
+        }
+        // Un reciente sin revisar podría llevar otro código: elegir uno sin
+        // verlo podría entregar el equivocado. El sondeo se reintenta entero.
+        if let fallo = recorrido.fallo { throw fallo }
+        try await procesar(candidatos, recorrido.cabeceras)
+        // Antes de entregar un código se revisan también los recientes que
+        // quedaron para el sondeo siguiente: si Gmail no listara en orden,
+        // uno podría traer otro código y la atribución sería ambigua. Con las
+        // cabeceras ya conocidas, casi nunca hace falta pedir ninguna.
+        let faltan = adicionales.filter { recorrido.cabeceras[$0.id] == nil }
+        if !hallazgos.isEmpty, !faltan.isEmpty {
+            let resto = try await cabecerasRecientes(orden: recientes, candidatos: faltan, hastaElFinal: true,
+                                                     sesion: sesion, token: token)
+            consultados += resto.consultados
+            if let fallo = resto.fallo { throw fallo }
+            try await procesar(faltan, resto.cabeceras)
         }
         return Busqueda(hallazgos: hallazgos.sorted { $0.fecha > $1.fecha },
                         sinCodigo: sinCodigo,
                         descartadosCabecera: descartadosCabecera,
                         descartadosFecha: descartadosFecha)
+    }
+
+    private struct RecorridoRecientes {
+        /// nil como valor: el mensaje desapareció (404).
+        var cabeceras: [String: CabecerasGmail?] = [:]
+        var consultados = 0
+        /// Fallo pasajero que dejó recientes sin revisar.
+        var fallo: Error?
+    }
+
+    /// Cabeceras de los recientes que la búsqueda aún no indexa. Usa las ya
+    /// conocidas y pide el resto en lotes pequeños. Gmail los lista del más
+    /// nuevo al más antiguo: tras un lote con uno anterior al intento, el
+    /// resto espera al sondeo siguiente, salvo `hastaElFinal`, que los revisa
+    /// todos antes de entregar un código. El orden solo decide qué se pide
+    /// antes; nunca descarta un correo sin ver su fecha. Un 404 descarta ese
+    /// mensaje; sesión, permiso o cuenta detienen el sondeo; un freno
+    /// persistente, la red o el servidor quedan en `fallo`.
+    private static func cabecerasRecientes(orden: [String], candidatos: [CandidatoMensajeGmail], hastaElFinal: Bool,
+                                           sesion: UUID, token: String) async throws -> RecorridoRecientes {
+        var recorrido = RecorridoRecientes()
+        guard let desdeMinima = candidatos.compactMap(\.desdeMinima).min() else { return recorrido }
+        let pendientes = Set(candidatos.map(\.id))
+        let conocidas = await MainActor.run { cabecerasGuardadas(sesion: sesion) }
+        // Las conocidas se usan sin pedirlas; las demás se piden en el orden
+        // de la lista. Cada sondeo pide al menos un lote: aunque Gmail no
+        // listara en orden, ningún reciente queda sin revisar para siempre.
+        var porConsultar: [String] = []
+        for id in orden where pendientes.contains(id) {
+            if let cabecera = conocidas[id] { recorrido.cabeceras[id] = cabecera } else { porConsultar.append(id) }
+        }
+        func consultar(_ id: String) async -> Result<CabecerasGmail?, Error> {
+            do { return .success(try await leerCabeceras(id, token: token)) }
+            catch where desaparecido(error) { return .success(nil) }
+            catch { return .failure(error) }
+        }
+        var nuevas: [String: CabecerasGmail] = [:]
+        var lotes = porConsultar[...]
+        while !lotes.isEmpty {
+            let lote = Array(lotes.prefix(cabecerasPorLote))
+            lotes = lotes.dropFirst(lote.count)
+            recorrido.consultados += lote.count
+            var respuestas = await withTaskGroup(of: (String, Result<CabecerasGmail?, Error>).self) { grupo in
+                for id in lote { grupo.addTask { (id, await consultar(id)) } }
+                var todas: [String: Result<CabecerasGmail?, Error>] = [:]
+                for await (id, respuesta) in grupo { todas[id] = respuesta }
+                return todas
+            }
+            // Sesión, permiso o cuenta: se detiene sin reintentar. Un freno
+            // por peticiones simultáneas cede en cuanto bajan: se repiten las
+            // fallidas una a una, salvo que Gmail pida esperar (Retry-After),
+            // que queda para la espera general del sondeo.
+            var fallidas: [String] = []
+            var pideEsperar = false
+            for id in lote {
+                guard case .failure(let error) = respuestas[id] else { continue }
+                if problema(de: error).definitivo { throw error }
+                if (error as? FalloPeticion)?.retryAfter != nil { pideEsperar = true }
+                fallidas.append(id)
+            }
+            if !fallidas.isEmpty, !pideEsperar {
+                try await Task.sleep(for: .milliseconds(500))
+                for id in fallidas { respuestas[id] = await consultar(id) }
+            }
+            var hayAnterior = false
+            for id in lote {
+                switch respuestas[id] {
+                case .success(let cabecera):
+                    recorrido.cabeceras[id] = cabecera
+                    if let cabecera {
+                        nuevas[id] = cabecera
+                        if cabecera.fecha < desdeMinima { hayAnterior = true }
+                    }
+                case .failure(let error):
+                    if problema(de: error).definitivo { throw error }
+                    // Se conserva el que pide esperar más: la espera general
+                    // no debe volver antes del plazo más largo de Gmail.
+                    func plazo(_ fallo: Error?) -> TimeInterval { (fallo as? FalloPeticion)?.retryAfter ?? -1 }
+                    if recorrido.fallo == nil || plazo(error) > plazo(recorrido.fallo) { recorrido.fallo = error }
+                case nil:
+                    break
+                }
+            }
+            if recorrido.fallo != nil || (hayAnterior && !hastaElFinal) { break }
+        }
+        if !nuevas.isEmpty {
+            let guardar = nuevas
+            await MainActor.run { guardarCabeceras(guardar, sesion: sesion) }
+        }
+        return recorrido
     }
 
     /// El mensaje ya no existe: otro cliente lo borró o lo movió.
@@ -449,8 +573,8 @@ enum LectorGmail {
         #if DEBUG
         if let simulacion = await MainActor.run(body: { simulacion }) {
             try Task.checkCancellation()
-            let (estado, cuerpo) = await simulacion.responder(url)
-            return try interpretar(estado: estado, datos: cuerpo, retryAfter: nil)
+            let (estado, cuerpo, retryAfter) = await simulacion.responder(url)
+            return try interpretar(estado: estado, datos: cuerpo, retryAfter: retryAfter)
         }
         #endif
         var peticion = URLRequest(url: url, timeoutInterval: 15)

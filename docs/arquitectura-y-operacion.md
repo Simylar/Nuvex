@@ -280,6 +280,27 @@ sondeo real en local.
   30 segundos de margen por el redondeo de Gmail.
 - Se examinan hasta diez candidatos y se elige el más reciente por
   `internalDate`, no por el orden incidental de procesamiento.
+- En paralelo a la consulta se listan los 25 mensajes más recientes, por el
+  retraso del índice de búsqueda. Sus cabeceras (`format=metadata`) se piden en
+  lotes de `LectorGmail.cabecerasPorLote` (5): Gmail responde 429 si una cuenta
+  supera sus peticiones simultáneas. Las cabeceras leídas se guardan en memoria
+  por sesión de Google (`cabecerasConocidas`, hasta 500) y no se repiten entre
+  sondeos ni conexiones. Las desconocidas se piden en el orden de la lista
+  (del más nuevo al más antiguo); tras un lote con un mensaje anterior al
+  intento, el resto espera al sondeo siguiente. Cada sondeo pide al menos un
+  lote, así que ningún reciente queda sin revisar aunque Gmail no listara en
+  orden. Un mensaje cuya fecha no se vio nunca se descarta. Si el sondeo
+  encuentra un código, antes de entregarlo se piden los restantes
+  (`hastaElFinal`): uno fuera de orden podría traer otro código y
+  `AtribucionCodigo` debe verlos todos. Con la caché, normalmente no hace
+  falta ninguna petición.
+- Ante un error de sesión, permiso o cuenta en una cabecera, el sondeo se
+  detiene sin reintentar. Las frenadas sin `Retry-After` se repiten una a una
+  tras medio segundo; con `Retry-After`, el plazo lo aplica la espera general,
+  que recibe el error con el plazo más largo del lote.
+  Si alguna sigue sin leerse, el sondeo falla entero aunque la consulta
+  filtrada tenga un código: ese reciente podría traer otro y la atribución
+  dejaría de ser segura.
 - Se recorren árboles MIME `multipart/*`. Las partes `text/plain` se prueban
   primero y, si no contienen un código, se prueba HTML; si Gmail entrega el
   texto con `attachmentId`, se obtiene mediante `messages.attachments.get`. El

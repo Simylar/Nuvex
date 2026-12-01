@@ -18,7 +18,7 @@ Comandos:
   codigo <vpn>                Envía el código de verificación leído de la
                               entrada estándar: printf '%s' 123456 | nuvex codigo oficina
   diagnostico                 Comprueba si todo está listo para conectar sin la persona.
-      --profundo              Prueba la lectura del Llavero; puede pedir autorización.
+      --profundo              Además lee cada contraseña, sin mostrar diálogos.
 
 Opciones generales:
   --json                      Una línea JSON por evento y por resultado.
@@ -260,7 +260,9 @@ do {
     if opciones.comando == .conectar, opciones.esperar {
         esperaOperacion = TimeInterval(opciones.limite ?? 180) + 30
     } else if opciones.comando == .diagnostico, opciones.profundo {
-        esperaOperacion = 300
+        // Sin diálogos, pero las conexiones se leen una tras otra y leer el
+        // usuario de cada una puede tardar hasta 15 s.
+        esperaOperacion = 120
     } else if opciones.comando == .conectar || opciones.comando == .desconectar {
         // Desconectar puede esperar hasta 20 s y consultar de nuevo el motor
         // durante otros 20 s. La confirmación en la Mac tiene su propia espera.

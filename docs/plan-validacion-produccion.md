@@ -87,8 +87,8 @@ reserva remota después de cancelar o agotar el intento.
    cambio del componente protegido.
 2. Actualiza una copia firmada de la versión de origen al candidato. La
    identidad de firma y el identificador deben permanecer iguales. El
-   diagnóstico normal no debe leer secretos; `--profundo` debe hacerlo solo con
-   la intervención que macOS exija.
+   diagnóstico normal no debe leer secretos; `--profundo` los lee sin mostrar
+   diálogos y explica si falta un permiso.
 3. Con el ayudante de la versión de origen ya preparado, actualiza y conecta.
    Si el ayudante generado no cambió (misma `HELPER_VERSION` y componentes),
    no debe aparecer el diálogo de administrador y la regla de sudo anterior

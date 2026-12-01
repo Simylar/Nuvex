@@ -647,8 +647,9 @@ Llavero y cada perfil sin conectar. Antes de responder comprueba, sin mostrar
 diálogos, si macOS pide permiso para la clave de las contraseñas
 («Contraseñas · Permiso para usar las contraseñas», con **Permitir…** en la
 app) y si alguna conexión no podría leer la suya, con la misma comprobación que
-`conectar` usa para responder «El Llavero requiere tu intervención». `--profundo` prueba la lectura real del
-Llavero y puede requerir presencia. Ajustes también comprueba el enlace del CLI
+`conectar` usa para responder «El Llavero requiere tu intervención». `--profundo` además lee cada contraseña
+como lo haría `conectar` desde Terminal, sin Touch ID ni diálogos de macOS: si
+hace falta la persona, lo explica en lugar de pedirlo. Ajustes también comprueba el enlace del CLI
 y las habilidades instaladas. El servidor del socket reinicia la escucha si
 `accept` termina inesperadamente. Un cliente que conecta y cierra sin pedir
 nada (el sondeo de `ClienteControl.disponibilidad` que hace `nuvex` antes de

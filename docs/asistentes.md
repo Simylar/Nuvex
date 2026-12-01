@@ -31,7 +31,7 @@ printf '%s' 123456 | ~/.local/bin/nuvex codigo oficina
 
 `oficina` puede ser el nombre completo, una parte única del nombre o el id de la conexión. Si una conexión está arrancando o esperando un código, `desconectar` cancela ese intento. Con `--json`, cada evento y el resultado salen como una línea JSON. Los campos `estado`, `evento` y `motivo` son códigos estables; cada petición incorpora un id opaco de operación para diagnóstico y los textos son para mostrarlos a la persona. Si Nuvex no está abierta, `nuvex` la abre.
 
-El diagnóstico normal no conecta ninguna VPN ni lee el valor de las contraseñas: distingue entre configuración local y comprobaciones reales. `--profundo` intenta leer cada contraseña guardada sin mostrarla ni conservarla y puede pedir autorización de macOS.
+El diagnóstico normal no conecta ninguna VPN ni lee el valor de las contraseñas: distingue entre configuración local y comprobaciones reales. `--profundo` además lee cada contraseña guardada como lo haría `conectar`, sin mostrarla ni conservarla y sin mostrar diálogos de macOS; si hace falta tu permiso, lo indica.
 
 | Código de salida | Significado |
 | --- | --- |

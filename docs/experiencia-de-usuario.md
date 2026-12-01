@@ -534,9 +534,11 @@ rechazada una vez como «cliente no autorizado (pid 0)» antes de funcionar.
   y solo avisa de cambios reales; `comprobarMonitorRed` lo cubre.
   Las líneas de pruebas que aparecían en el registro real son de días
   anteriores: hoy las pruebas escriben en su `EntornoNuvex`.
-- **Pendiente de decidir**: `nuvex diagnostico --profundo` lee cada contraseña
-  y puede mostrar el diálogo de macOS (Codex lo señaló; es el comportamiento
-  documentado: «puede requerir presencia»).
+- **`nuvex diagnostico --profundo` sin diálogos** (decidido con el usuario):
+  leía cada contraseña tras pedir Touch ID y podía mostrar el diálogo del
+  Llavero (Codex lo señaló). Ahora usa la misma lectura sin interacción que
+  `conectar` desde Terminal y, si falta un permiso, lo explica. No hay prueba
+  automática de la lectura real: necesita el ayudante y el Llavero de la Mac.
 - `test_interaccion.sh` con teclado no pudo ejecutarse: macOS no dio el foco a
   la ventana de prueba mientras la Mac estaba en uso (también falla sin estos
   cambios). Se validó en modo sin foco (`GITHUB_ACTIONS=true`).

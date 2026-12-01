@@ -730,12 +730,12 @@ final class ControlRemoto {
         await SaludNuvex.shared.refrescarAccesos(modelo)
         var lista = diagnostico()
         guard profundo else { return lista }
+        // Lee cada contraseña igual que `conectar` desde Terminal: sin Touch ID
+        // ni diálogos de macOS. Si hace falta la persona, se explica, no se pide.
         for vpn in modelo.vpns where vpn.enabled && vpn.configured {
             guard modelo.passwordStatuses[vpn.id] == .saved else { continue }
             do {
-                _ = try await VPNModel.leerDelLlavero(
-                    id: vpn.id, name: vpn.name,
-                    reason: "Comprobar que Automatización puede usar la contraseña de \(vpn.name)")
+                _ = try await VPNModel.leerDelLlavero(id: vpn.id, name: vpn.name, sinInteraccion: true)
                 lista += Self.porAreas([(.contrasenas, Comprobacion(nombre: "Lectura del Llavero · «\(vpn.name)»", ok: true,
                                           detalle: "Nuvex pudo leerla; el valor no se mostró ni se guardó"))])
             } catch {

@@ -25,7 +25,7 @@ El CLI necesita llegar a un socket Unix privado fuera del sandbox de Bash. **Con
 ~/.local/bin/nuvex desconectar --todas --json
 printf '%s' "<código>" | ~/.local/bin/nuvex codigo "<vpn>" --json
 ~/.local/bin/nuvex diagnostico                   # Qué falta para conectar sin la persona.
-~/.local/bin/nuvex diagnostico --profundo        # Además prueba el Llavero; puede pedir autorización.
+~/.local/bin/nuvex diagnostico --profundo        # Además lee cada contraseña, sin mostrar diálogos.
 ```
 
 `<vpn>` es el nombre que muestra `~/.local/bin/nuvex estado`, una parte única de él (por ejemplo `oficina`) o su id. Con `--json`, cada línea es un evento o el resultado final; `salida` coincide con el código de salida y `motivo` es el código estable para decidir qué hacer. No tomes decisiones comparando literalmente `titulo` o `detalle`.

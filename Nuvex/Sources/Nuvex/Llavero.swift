@@ -73,7 +73,7 @@ extension VPNModel {
         }
         if sinInteraccion {
             guard !SecurityPreferences.needsInitialConfirmation() else {
-                throw ErrorVPN(mensaje: "Conecta de nuevo para confirmar el acceso con macOS.")
+                throw ErrorVPN(mensaje: "Conecta una vez desde el menú de Nuvex para confirmar el acceso con macOS.")
             }
         } else {
             try await confirmarUsoInicial(razon: reason ?? "Usar la contraseña guardada para conectar a \(name)",

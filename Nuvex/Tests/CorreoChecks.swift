@@ -245,20 +245,32 @@ struct CorreoChecks {
 
         // Un mensaje nuevo sin código se relee de forma acotada: Gmail puede
         // haber listado su ID antes de terminar de propagar las partes MIME.
+        // Con consultas cada segundo, el margen es de tiempo, no solo de
+        // lecturas.
         var inspeccion = RegistroInspeccionGmail()
+        let primera = ContinuousClock.now
+        func tras(_ segundos: Int) -> ContinuousClock.Instant { primera.advanced(by: .seconds(segundos)) }
         precondition(!inspeccion.excluidos(usados: []).contains("nuevo"))
-        inspeccion.registrarSinCodigo(["nuevo"])
-        inspeccion.registrarSinCodigo(["nuevo"])
-        precondition(!inspeccion.excluidos(usados: []).contains("nuevo"))
-        inspeccion.registrarSinCodigo(["nuevo"])
-        precondition(inspeccion.excluidos(usados: []).contains("nuevo"),
+        inspeccion.registrarSinCodigo(["nuevo"], ahora: tras(0))
+        inspeccion.registrarSinCodigo(["nuevo"], ahora: tras(1))
+        precondition(!inspeccion.excluidos(usados: [], ahora: tras(2)).contains("nuevo"))
+        inspeccion.registrarSinCodigo(["nuevo"], ahora: tras(2))
+        precondition(!inspeccion.excluidos(usados: [], ahora: tras(3)).contains("nuevo"),
+                     "tres lecturas en tres segundos no bastan para que Gmail termine de propagarlo")
+        precondition(inspeccion.excluidos(usados: [], ahora: primera.advanced(by: RegistroInspeccionGmail.margenSinCodigo)).contains("nuevo"),
                      "un mensaje sin código no debe releerse indefinidamente")
+        var lento = RegistroInspeccionGmail()
+        lento.registrarSinCodigo(["nuevo"], ahora: tras(0))
+        precondition(!lento.excluidos(usados: [], ahora: tras(60)).contains("nuevo"),
+                     "una sola lectura no basta aunque pase el tiempo")
         inspeccion.descartar(["antiguo"])
         precondition(inspeccion.excluidos(usados: []).contains("antiguo"))
         precondition(inspeccion.excluidos(usados: ["usado"]).contains("usado"))
 
         // Sondeo normal y backoff truncado, con jitter y Retry-After.
-        precondition(SoporteGmail.pausaSinCorreo(segundosTranscurridos: 0) == 3)
+        precondition(SoporteGmail.pausaSinCorreo(segundosTranscurridos: 0) == 1)
+        precondition(SoporteGmail.pausaSinCorreo(segundosTranscurridos: 19.9) == 1)
+        precondition(SoporteGmail.pausaSinCorreo(segundosTranscurridos: 20) == 3)
         precondition(SoporteGmail.pausaSinCorreo(segundosTranscurridos: 45) == 5)
         precondition(SoporteGmail.pausaSinCorreo(segundosTranscurridos: 120) == 8)
         precondition(SoporteGmail.pausaTrasError(fallosConsecutivos: 1, problema: .sinRed, jitter: 0) == 1)

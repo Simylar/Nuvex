@@ -493,6 +493,18 @@ Corrección:
   y que un permiso retirado en las cabeceras termina sin reintentos.
   Cada punto se comprobó rompiendo a propósito el código que lo protege.
 
+Segunda prueba real, con la corrección: sin ningún freno de Gmail y el
+código encontrado 4 s después de empezar la búsqueda; 24 cabeceras, ninguna
+repetida. El correo aún no había llegado en la primera consulta y la segunda
+esperó 3 s. Por eso el sondeo pasa a consultar cada segundo durante los
+primeros 20 s (`SoporteGmail.sondeoAgil`), cuando suelen llegar los códigos:
+cada consulta cuesta dos listas y, con las cabeceras recordadas, casi nada
+más. `comprobarLectorGmail` comprueba que un código que aparece en la segunda
+consulta se lee en menos de 2 s. Un correo del remitente que aún no muestra el
+código se relee al menos tres veces y durante 10 s: con consultas cada
+segundo, tres lecturas solas dejarían a Gmail solo unos 3 s para terminar de
+propagarlo (antes eran unos 9 s).
+
 Quedan pendientes, vistos en la misma prueba: el diagnóstico normal no detecta
 que falta el permiso del Llavero tras actualizar (conectar desde la Terminal
 fallaba con «El Llavero requiere tu intervención» y el diagnóstico decía que

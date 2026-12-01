@@ -309,7 +309,7 @@ sondeo real en local.
   registran contenido, dirección, asunto ni código.
 - Un ID de mensaje usado se conserva en memoria durante la sesión para no
   reutilizarlo. El filtro temporal evita correos antiguos después de reiniciar.
-- Un sondeo correcto espera 3, 5 y después 8 segundos. Red, cuota y errores 5xx
+- Un sondeo correcto espera 1 s durante los primeros 20 s (`SoporteGmail.sondeoAgil`), cuando suele llegar el código, y después 3, 5 y 8 segundos. Cada sondeo cuesta dos listas más las cabeceras aún desconocidas: normalmente un lote, varios si ninguno es anterior al intento o en la revisión final antes de entregar un código. Reanudar una búsqueda reinicia el tramo de 1 s dentro del límite total de la solicitud. Un mensaje del remitente que aún no muestra el código (Gmail puede listarlo antes de propagar sus partes MIME) se relee al menos tres veces y durante 10 s (`RegistroInspeccionGmail.margenSinCodigo`, medidos con `ContinuousClock` para que un ajuste de la hora no lo cambie) antes de excluirlo, sea cual sea el ritmo de consulta. Red, cuota y errores 5xx
   aplican backoff exponencial truncado y jitter. `Retry-After` se respeta sin
   acortarlo; el límite total de la operación evita esperas ilimitadas.
 - 401 invalida solo el token de acceso. La renovación OAuth está serializada

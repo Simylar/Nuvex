@@ -692,7 +692,7 @@ enum VerificacionInterfaz {
         // Remitente propio: una espera cancelada cuenta como intento anterior.
         let configVacia = ConfigCorreo(remitente: "vacio-\(remitente)", asunto: "AuthCode", espera: 15)
         let esperaVacia = Task { await LectorGmail.esperar(configVacia, desde: Date()) }
-        try? await Task.sleep(for: .milliseconds(1_200))
+        try? await Task.sleep(for: .milliseconds(500))
         let unLote = await vacio.consultadas
         esperaVacia.cancel()
         _ = await esperaVacia.value
@@ -706,9 +706,14 @@ enum VerificacionInterfaz {
                                    mensajes: conCodigo(propio7, "132134"), antiguos: Set(antiguos),
                                    busquedasSinCorreo: 1)
         usar(tardio)
+        let antesSegundo = Date()
         let enSegundo = await LectorGmail.esperar(config, desde: Date())
         if case .codigo(let leido) = enSegundo { precondition(leido.codigo == "132134") }
         else { preconditionFailure("el código del segundo sondeo se lee: \(enSegundo)") }
+        let trasSegundo = Date().timeIntervalSince(antesSegundo)
+        precondition(trasSegundo < 2, "mientras suele llegar, se consulta cada segundo: \(trasSegundo)")
+        let tramos = [0, 19.9, 20, 29.9, 30, 89.9, 90, 200].map { SoporteGmail.pausaSinCorreo(segundosTranscurridos: $0) }
+        precondition(tramos == [1, 1, 3, 3, 5, 5, 8, 8], "cada segundo los primeros 20 s; después, menos: \(tramos)")
         let entreSondeos = await tardio.consultadas
         precondition(unaVez(entreSondeos), "ninguna cabecera se pide dos veces: \(entreSondeos.count)")
         let descargadosTardio = await tardio.completos

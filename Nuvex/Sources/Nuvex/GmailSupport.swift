@@ -24,27 +24,39 @@ struct CandidatoMensajeGmail: Equatable {
 
 /// Estado local de una espera de OTP. Gmail puede listar un mensaje nuevo
 /// antes de que todas sus partes MIME estén disponibles. En ese caso se vuelve
-/// a leer un número pequeño y acotado de veces; los mensajes definitivamente
-/// descartados y los ya usados se excluyen desde el primer momento.
+/// a leer de forma acotada: al menos unas pocas veces y durante unos segundos,
+/// sea cual sea el ritmo de consulta. Los mensajes definitivamente descartados
+/// y los ya usados se excluyen desde el primer momento.
 struct RegistroInspeccionGmail {
     static let maximoLecturasSinCodigo = 3
+    /// Margen mínimo desde la primera lectura antes de dejar de releer: con
+    /// consultas cada segundo, tres lecturas no bastarían para que Gmail
+    /// termine de propagar el mensaje.
+    /// Se mide con un reloj monotónico: un ajuste de la hora del sistema no
+    /// acorta ni alarga el margen.
+    static let margenSinCodigo: Duration = .seconds(10)
 
     private var lecturasSinCodigo: [String: Int] = [:]
+    private var primeraLectura: [String: ContinuousClock.Instant] = [:]
     private var descartados: Set<String> = []
 
-    mutating func registrarSinCodigo(_ ids: Set<String>) {
-        for id in ids { lecturasSinCodigo[id, default: 0] += 1 }
+    mutating func registrarSinCodigo(_ ids: Set<String>, ahora: ContinuousClock.Instant = .now) {
+        for id in ids {
+            lecturasSinCodigo[id, default: 0] += 1
+            if primeraLectura[id] == nil { primeraLectura[id] = ahora }
+        }
     }
 
     mutating func descartar(_ ids: Set<String>) {
         descartados.formUnion(ids)
     }
 
-    func excluidos(usados: Set<String>) -> Set<String> {
+    func excluidos(usados: Set<String>, ahora: ContinuousClock.Instant = .now) -> Set<String> {
         usados
             .union(descartados)
             .union(lecturasSinCodigo.compactMap { id, lecturas in
-                lecturas >= Self.maximoLecturasSinCodigo ? id : nil
+                let desde = (primeraLectura[id] ?? ahora).duration(to: ahora)
+                return lecturas >= Self.maximoLecturasSinCodigo && desde >= Self.margenSinCodigo ? id : nil
             })
     }
 
@@ -139,16 +151,23 @@ enum SoporteGmail {
         ExtractorCodigo.extraer(de: asunto + "\n" + cuerpo, patron: patron)
     }
 
-    /// Sondeo normal cuando Gmail respondió correctamente pero el mensaje aún
-    /// no llega. Empieza ágil y reduce consultas conforme pasa el tiempo.
     /// A partir de cuándo el correo «tarda más de lo habitual»: el doble de lo
     /// que suele tardar, nunca antes de 15 s para no avisar por un sondeo lento.
     static func umbralTardanza(habitual: Int) -> TimeInterval {
         max(TimeInterval(habitual) * 2, 15)
     }
 
+    /// Hasta cuándo se consulta cada segundo: casi todos los códigos llegan
+    /// en ese margen.
+    static let sondeoAgil: TimeInterval = 20
+
+    /// Sondeo normal cuando Gmail respondió correctamente pero el mensaje aún
+    /// no llega. Cada segundo mientras suele llegar el código: un sondeo cuesta
+    /// dos listas y, con las cabeceras recordadas, casi nada más. Después
+    /// reduce consultas conforme pasa el tiempo.
     static func pausaSinCorreo(segundosTranscurridos: TimeInterval) -> TimeInterval {
-        segundosTranscurridos < 30 ? 3 : segundosTranscurridos < 90 ? 5 : 8
+        segundosTranscurridos < sondeoAgil ? 1 : segundosTranscurridos < 30 ? 3
+            : segundosTranscurridos < 90 ? 5 : 8
     }
 
     /// Backoff exponencial truncado con jitter para fallos transitorios. Un

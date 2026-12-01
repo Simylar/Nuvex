@@ -49,7 +49,9 @@ struct OpcionesServidor: View {
             Text("Certificado, grupo de acceso, rutas y DNS.")
                 .foregroundStyle(Paleta.textoSecundario)
         }
-        .onAppear { expandida = personalizadas || solicitud > 0 }
+        // Siempre empiezan plegadas; el título dice si están personalizadas.
+        // Solo un aviso que pide revisarlas las abre.
+        .onAppear { expandida = solicitud > 0 }
         .onChange(of: solicitud) { _, _ in expandida = true }
     }
 

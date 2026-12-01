@@ -298,6 +298,30 @@ icono nuevo para la barra de menús.
   `editor-correo-pide-codigo`, `editor-correo-correo-detectado` y
   `codigo-propuesto` en claro y oscuro. Pendiente de validación manual:
   conectar SICERT y Prepa con la cuenta de Google real, y VoiceOver.
+- **Validación manual (30 de noviembre de 2026)**: SICERT y Prepa conectaron
+  con el ayudante nuevo; Prepa leyó su código de Gmail sin intervención.
+
+### Cabecera estable y opciones plegadas — 30 de noviembre de 2026
+
+Tras probar la versión instalada:
+
+- **Opciones del servidor** siempre empieza plegada; el título dice
+  «· Personalizadas» cuando lo están. Solo un aviso que pide revisarlas
+  («Opciones…», certificado o túnel rechazado) las abre.
+- **Cabecera de Ajustes**: el botón para volver a General ya no aparece solo en
+  las páginas de Avanzado. Estaba ahí y no en General ni en las conexiones, así
+  que la barra crecía 20 puntos y el contenido saltaba al cambiar de página.
+  Ahora está en todas, como en Ajustes del Sistema, y solo se activa (también
+  con ⌘[) en Actualización, Ayudante, Copias y Diagnóstico.
+- **Pruebas** (`test_interaccion.sh`): `comprobarOpcionesPlegadas` comprueba
+  que unas opciones personalizadas empiezan plegadas y que un aviso, al
+  aparecer o después, las abre. `comprobarCabeceraAjustes` mide la altura útil
+  en General, Diagnóstico, una conexión y Ayudante en una ventana de muestra
+  con barra real, y pulsa el botón con clics locales: no hace nada en una
+  conexión y vuelve desde Ayudante; con foco, ⌘[ también. Con el código
+  anterior las dos fallan (alturas 608 y 588 puntos), igual que sin
+  `.disabled` o sin reabrir tras un aviso. Las muestras de `capturas.sh` no
+  incluyen la barra de la ventana.
 
 ### Diferencias con el prototipo
 

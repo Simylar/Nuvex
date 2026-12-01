@@ -18,7 +18,7 @@
 
 - Organiza las pantallas para añadir una conexión, conectarse y recuperarse de un problema. El primer uso entra directamente al formulario, sin tutorial obligatorio.
 - Pide servidor, usuario y contraseña. En altas desde la interfaz, el nombre vacío puede derivarse del servidor válido. No cambies nombres existentes ni normalices importaciones para ocultar errores.
-- Usa certificados del sistema por defecto. Las opciones de certificado, huella, grupo de acceso, rutas y DNS siguen accesibles en «Opciones del servidor»; despliega las opciones ya personalizadas. Nunca desactives TLS ni adivines la confianza de un servidor.
+- Usa certificados del sistema por defecto. Las opciones de certificado, huella, grupo de acceso, rutas y DNS siguen accesibles en «Opciones del servidor»; se presentan plegadas y su título indica si están personalizadas. Nunca desactives TLS ni adivines la confianza de un servidor.
 - La acción inicial **Conectar** guarda, prepara y conecta con una sola acción de la persona. macOS controla los diálogos de autorización necesarios. Espera el resultado concreto, sin segundo clic ni encadenar otra autorización después de un fallo. Reutiliza la contraseña guardada al corregir otros datos.
 - Distingue datos guardados, contraseña guardada, preparación del ayudante y túnel confirmado. La existencia de un perfil y el código cero de un proceso no bastan para declarar éxito.
 - Consume el resultado de la solicitud concreta de guardado. Conserva los datos ante errores y limpia una contraseña introducida cuando se confirme su guardado; no infieras resultados mediante mensajes globales o temporizadores de la vista.

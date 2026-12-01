@@ -55,6 +55,8 @@ enum VerificacionInterfaz {
         ventana.orderOut(nil)
         comprobarAltaEnCurso()
         comprobarDesplegable()
+        comprobarOpcionesPlegadas()
+        comprobarCabeceraAjustes(teclado: !sinFoco)
         comprobarTarjetaCertificado()
         var origenComprobado = false
         Task {
@@ -1338,6 +1340,119 @@ enum VerificacionInterfaz {
         pulsar()
         precondition(esperar { !estado.abierto }, "pulsar el título otra vez debe cerrarlo")
         print("Desplegable: el título abre y cierra con un clic local")
+    }
+
+    /// «Opciones del servidor» empieza plegada aunque esté personalizada; el
+    /// título lo indica. Solo un aviso que pide revisarlas la abre.
+    private static func comprobarOpcionesPlegadas() {
+        final class Aviso: ObservableObject { @Published var solicitud = 0 }
+        struct Prueba: View {
+            @State var perfil: VPNProfile
+            @ObservedObject var aviso: Aviso
+            var body: some View {
+                Form { OpcionesServidor(perfil: $perfil, solicitud: aviso.solicitud) }.formularioNuvex()
+            }
+        }
+        let perfil = VPNProfile(id: "plegada", name: "Plegada", server: "vpn.example.invalid", username: "muestra",
+                                trust: "sha256:" + String(repeating: "a", count: 64), realm: "grupo",
+                                manageRoutes: true, manageDNS: true, enabled: true)
+        /// Abre la vista y dice si el grupo de acceso se ve tras cada paso.
+        func abrir(solicitudInicial: Int, pasos: [(Aviso) -> Void] = []) -> [Bool] {
+            let aviso = Aviso()
+            aviso.solicitud = solicitudInicial
+            let host = NSHostingView(rootView: Prueba(perfil: perfil, aviso: aviso))
+            let ventana = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 480),
+                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            ventana.isReleasedWhenClosed = false
+            ventana.contentView = host
+            ventana.orderFront(nil)
+            defer { ventana.orderOut(nil) }
+            func visible() -> Bool {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+                return descendientes(host).contains {
+                    ($0 as? NSTextField)?.stringValue == "grupo" && !$0.isHiddenOrHasHiddenAncestor
+                }
+            }
+            var resultados = [visible()]
+            for paso in pasos {
+                paso(aviso)
+                resultados.append(visible())
+            }
+            return resultados
+        }
+        precondition(abrir(solicitudInicial: 0, pasos: [{ $0.solicitud += 1 }]) == [false, true],
+                     "las opciones personalizadas empiezan plegadas y un aviso posterior las abre")
+        precondition(abrir(solicitudInicial: 1) == [true],
+                     "un aviso que pide revisar las opciones las abre al aparecer")
+    }
+
+    /// La cabecera de Ajustes no cambia de altura ni de sitio al pasar de
+    /// General a sus páginas (Diagnóstico) o a una conexión: el botón para
+    /// volver está siempre y solo se activa en las páginas de General.
+    private static func comprobarCabeceraAjustes(teclado: Bool) {
+        let modelo = VPNModel(muestra: ())
+        let borradores = BorradoresAjustes()
+        let controlador = NSHostingController(rootView: ConfigurationView(modelo: modelo, borradores: borradores))
+        controlador.sceneBridgingOptions = [.toolbars, .title]
+        let ventana = NSWindow(contentViewController: controlador)
+        ventana.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
+        ventana.setContentSize(NSSize(width: 820, height: 640))
+        ventana.isReleasedWhenClosed = false
+        ventana.makeKeyAndOrderFront(nil)
+        defer { ventana.orderOut(nil) }
+        func esperar() { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
+        esperar()
+        precondition(ventana.toolbarStyle == .unified, "Ajustes debe usar la barra de una fila")
+        /// Altura útil bajo la barra y botones para volver que hay en ella.
+        func medir(_ pagina: PaginaAjustes) -> (alto: CGFloat, volver: Int) {
+            borradores.seleccion = pagina
+            esperar()
+            let volver = (ventana.toolbar?.items ?? []).filter { $0.toolTip == "Volver a General" }.count
+            return (ventana.contentLayoutRect.height, volver)
+        }
+        /// Pulsa el botón con eventos locales y devuelve la página resultante;
+        /// un botón desactivado no cambia de página.
+        func pulsarVolver(desde pagina: PaginaAjustes) -> PaginaAjustes? {
+            borradores.seleccion = pagina
+            esperar()
+            guard let vista = ventana.toolbar?.items.first(where: { $0.toolTip == "Volver a General" })?.view else {
+                preconditionFailure("el botón para volver debe estar en la barra")
+            }
+            let centro = vista.convert(NSPoint(x: vista.bounds.midX, y: vista.bounds.midY), to: nil)
+            for tipo in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let evento = NSEvent.mouseEvent(with: tipo, location: centro, modifierFlags: [], timestamp: 0,
+                                                windowNumber: ventana.windowNumber, context: nil,
+                                                eventNumber: 0, clickCount: 1, pressure: tipo == .leftMouseDown ? 1 : 0)!
+                ventana.sendEvent(evento)
+            }
+            esperar()
+            return borradores.seleccion
+        }
+        let conexionID = modelo.profiles[0].id
+        let paginas: [PaginaAjustes] = [.general, .diagnostico, .conexion(conexionID), .ayudante]
+        let medidas = paginas.map(medir)
+        precondition(Set(medidas.map(\.alto)).count == 1,
+                     "la barra de Ajustes debe conservar su altura al cambiar de página: \(medidas.map(\.alto))")
+        precondition(medidas.allSatisfy { $0.volver == 1 },
+                     "el botón para volver debe estar una vez en todas las páginas de Ajustes")
+        precondition(pulsarVolver(desde: .conexion(conexionID)) == .conexion(conexionID),
+                     "volver a General está desactivado en las conexiones")
+        precondition(pulsarVolver(desde: .ayudante) == .general, "el botón vuelve a General desde Ayudante")
+        guard teclado else { return }
+        // ⌘[ es el atajo del botón: solo actúa cuando el botón está activo.
+        func volverConTeclado(desde pagina: PaginaAjustes) -> PaginaAjustes? {
+            borradores.seleccion = pagina
+            esperar()
+            let evento = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: ventana.windowNumber, context: nil, characters: "[",
+                charactersIgnoringModifiers: "[", isARepeat: false, keyCode: 33)!
+            _ = ventana.performKeyEquivalent(with: evento)
+            esperar()
+            return borradores.seleccion
+        }
+        precondition(volverConTeclado(desde: .diagnostico) == .general, "⌘[ vuelve a General desde Diagnóstico")
+        precondition(volverConTeclado(desde: .conexion(conexionID)) == .conexion(conexionID),
+                     "volver a General está desactivado fuera de sus páginas")
     }
 
     private static func descendientes(_ vista: NSView) -> [NSView] {

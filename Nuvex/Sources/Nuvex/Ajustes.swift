@@ -107,7 +107,7 @@ struct ConfigurationView: View {
                 .navigationSplitViewColumnWidth(min: 210, ideal: 235, max: 300)
                 .toolbar(removing: .sidebarToggle)
         } detail: {
-            detalle
+            detalle.volverAGeneral(borradores)
         }
         .background(BarraDeUnaFila())
         .frame(minWidth: 780, minHeight: 580)
@@ -306,18 +306,16 @@ struct ConfigurationView: View {
                 }
             }
             .navigationTitle("Actualización de software")
-            .volverAGeneral(borradores)
         case .ayudante:
-            AjustesAyudante(modelo: modelo).volverAGeneral(borradores)
+            AjustesAyudante(modelo: modelo)
         case .automatizacion:
             AjustesAutomatizacion(modelo: modelo)
         case .copias:
             Form { SeccionCopias(modelo: modelo) }
                 .formularioNuvex()
                 .navigationTitle("Copias de seguridad")
-                .volverAGeneral(borradores)
         case .diagnostico:
-            AjustesDiagnostico(modelo: modelo, borradores: borradores).volverAGeneral(borradores)
+            AjustesDiagnostico(modelo: modelo, borradores: borradores)
         case .cuentaGoogle:
             AjustesCuentaGoogle(modelo: modelo)
         case .general, nil:
@@ -689,7 +687,10 @@ private struct AjustesDiagnostico: View {
 }
 
 private extension View {
-    /// Páginas de General › Avanzado: un botón para volver a General.
+    /// El botón para volver a General está en todas las páginas, como en
+    /// Ajustes del Sistema, y solo se activa en las páginas de General ›
+    /// Avanzado. Así la barra conserva su altura y el título no se desplaza
+    /// al cambiar de página.
     func volverAGeneral(_ borradores: BorradoresAjustes) -> some View {
         toolbar {
             ToolbarItem(placement: .navigation) {
@@ -697,6 +698,7 @@ private extension View {
                     .help("Volver a General")
                     .accessibilityLabel("Volver a General")
                     .keyboardShortcut("[", modifiers: .command)
+                    .disabled(borradores.seleccion?.deGeneral != true)
             }
         }
     }

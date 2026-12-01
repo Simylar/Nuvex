@@ -497,7 +497,13 @@ La ventana del código puede iniciar sesión con `login_hint` de la cuenta
 guardada. Solo la ventana que lanzó un intento consume su desenlace
 (`SolicitudCodigo.recibirDesenlace`), y solo mientras su solicitud siga
 abierta: entonces vuelve a buscar en la misma solicitud; si terminó, no busca
-ni reconecta. Desde Ajustes, `OrigenGmail` sigue su propio intento.
+ni reconecta. Un inicio lanzado desde **Leerlo de Gmail…** cuya ventana se
+cerró queda en `activacionesPendientes`: si Google lo autoriza y la conexión no
+rechazó la lectura entretanto, se activa para el próximo Conectar; otro inicio
+lo descarta. Desde Ajustes, `OrigenGmail` sigue su propio intento.
+En depuración, `LectorGmail.Simulacion` sustituye la cuenta y la red para que
+`test_interaccion.sh` ejercite el sondeo real sin Google ni Llavero; las
+compilaciones de distribución no la incluyen.
 Los intentos de inicio OAuth tienen identidad propia y se cancelan al cambiar
 de cliente. Sus respuestas y errores tardíos no pueden reemplazar ni cancelar
 un inicio posterior. Lo mismo se aplica a errores de renovación: un

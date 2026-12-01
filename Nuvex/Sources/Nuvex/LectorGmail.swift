@@ -26,6 +26,31 @@ enum LectorGmail {
     /// tardío puede ser suyo. La aporta el modelo a partir de `SolicitudCodigo`.
     @MainActor static var solicitudesAbiertas: () -> [(filtro: String, intento: Date)] = { [] }
 
+    #if DEBUG
+    /// Cuenta y red simuladas para las verificaciones: el sondeo real se
+    /// ejercita sin Llavero, sin Google y sin tocar la cuenta compartida.
+    struct Simulacion: Sendable {
+        let sesion: UUID
+        let responder: @Sendable (URL) async -> (estado: Int, cuerpo: Data)
+    }
+    @MainActor static var simulacion: Simulacion?
+    #endif
+
+    /// Sesión de Google con la que se consulta.
+    @MainActor private static var sesionVigente: UUID {
+        #if DEBUG
+        if let simulacion { return simulacion.sesion }
+        #endif
+        return CuentaGoogle.shared.idSesion
+    }
+
+    private static func tokenVigente() async throws -> String {
+        #if DEBUG
+        if await MainActor.run(body: { simulacion }) != nil { return "simulado" }
+        #endif
+        return try await CuentaGoogle.shared.tokenAcceso()
+    }
+
     private enum Decision {
         case reservado(Hallazgo)
         case ambiguo(AtribucionCodigo.Motivo)
@@ -108,8 +133,8 @@ enum LectorGmail {
         while Date() < limite, !Task.isCancelled {
             var pausa = SoporteGmail.pausaSinCorreo(segundosTranscurridos: Date().timeIntervalSince(comienzo))
             do {
-                let sesion = await CuentaGoogle.shared.idSesion
-                let token = try await CuentaGoogle.shared.tokenAcceso()
+                let sesion = await MainActor.run { sesionVigente }
+                let token = try await tokenVigente()
                 let excluir = await MainActor.run { usados }
                 // Desde el primer sondeo se miran también los correos recién
                 // llegados: el índice de búsqueda de Gmail tarda unos segundos
@@ -140,7 +165,7 @@ enum LectorGmail {
                 // consumir el mismo correo ni cambiar la decisión entre medias,
                 // y una respuesta de una sesión anterior no decide nada.
                 let decision = await MainActor.run { () -> Decision in
-                    guard !Task.isCancelled, CuentaGoogle.shared.idSesion == sesion else { return .ninguno }
+                    guard !Task.isCancelled, sesionVigente == sesion else { return .ninguno }
                     let disponibles = busqueda.hallazgos.filter { !usados.contains($0.id) }
                     let otros = AtribucionCodigo.otrosIntentos(
                         filtro: filtro, intento: desde,
@@ -165,9 +190,12 @@ enum LectorGmail {
                     return .ambiguo(motivo)
                 case .reservado(let hallazgo):
                     Log.escribir("gmail op=\(operacion) estado=codigo_encontrado segundos=\(Int(Date().timeIntervalSince(comienzo)))")
-                    await MainActor.run { CuentaGoogle.shared.registrarLecturaCorrecta(sesion: sesion) }
-                    let mensaje = await MainActor.run {
-                        Preferencias.shared.soloLectura == nil && Preferencias.shared.ajustes.enviarCorreoPapelera
+                    let mensaje = await MainActor.run { () -> MensajeCodigoGmail? in
+                        #if DEBUG
+                        if simulacion != nil { return nil }
+                        #endif
+                        CuentaGoogle.shared.registrarLecturaCorrecta(sesion: sesion)
+                        return Preferencias.shared.soloLectura == nil && Preferencias.shared.ajustes.enviarCorreoPapelera
                             && CuentaGoogle.shared.idSesion == sesion && CuentaGoogle.shared.puedeModificarCorreo
                             ? MensajeCodigoGmail(id: hallazgo.id, sesion: sesion) : nil
                     }
@@ -418,22 +446,31 @@ enum LectorGmail {
     }
 
     private static func pedir(_ url: URL, token: String) async throws -> [String: Any] {
+        #if DEBUG
+        if let simulacion = await MainActor.run(body: { simulacion }) {
+            try Task.checkCancellation()
+            let (estado, cuerpo) = await simulacion.responder(url)
+            return try interpretar(estado: estado, datos: cuerpo, retryAfter: nil)
+        }
+        #endif
         var peticion = URLRequest(url: url, timeoutInterval: 15)
         peticion.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (datos, respuesta) = try await URLSession.shared.data(for: peticion)
-        let codigo = (respuesta as? HTTPURLResponse)?.statusCode ?? 0
-        guard codigo == 200 else {
-            if codigo == 401 {
-                // Token de acceso caducado: la próxima consulta lo renueva. Si
-                // la sesión entera caducó, la renovación lo dirá.
-                await MainActor.run { CuentaGoogle.shared.invalidarAcceso() }
-                throw FalloPeticion(problema: .servidor(401), retryAfter: nil)
-            }
-            let problema = ProblemaGmail.clasificar(estado: codigo, cuerpo: datos)
-            let retryAfter = SoporteGmail.retryAfter(
-                (respuesta as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")
-            )
-            throw FalloPeticion(problema: problema, retryAfter: retryAfter)
+        let http = respuesta as? HTTPURLResponse
+        if http?.statusCode == 401 {
+            // Token de acceso caducado: la próxima consulta lo renueva. Si
+            // la sesión entera caducó, la renovación lo dirá.
+            await MainActor.run { CuentaGoogle.shared.invalidarAcceso() }
+        }
+        return try interpretar(estado: http?.statusCode ?? 0, datos: datos,
+                               retryAfter: http?.value(forHTTPHeaderField: "Retry-After"))
+    }
+
+    private static func interpretar(estado: Int, datos: Data, retryAfter: String?) throws -> [String: Any] {
+        guard estado == 200 else {
+            if estado == 401 { throw FalloPeticion(problema: .servidor(401), retryAfter: nil) }
+            throw FalloPeticion(problema: ProblemaGmail.clasificar(estado: estado, cuerpo: datos),
+                                retryAfter: SoporteGmail.retryAfter(retryAfter))
         }
         return (try JSONSerialization.jsonObject(with: datos) as? [String: Any]) ?? [:]
     }

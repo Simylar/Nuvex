@@ -411,6 +411,46 @@ ventanas); ahora es 1 clic y el paso en Google.
   código** bajo el aviso (el prototipo solo mostraba el botón de Google), para
   poder seguir escribiendo el código a mano.
 
+### Pendientes de Gmail — 1 de diciembre de 2026
+
+Cierre de lo que quedó abierto tras las fases 1 y 2.
+
+- **«No, lo escribo yo»** junto a **Leerlo de Gmail…** en la oferta sin
+  cuenta. Lo recuerda como **Prefiero escribirlo yo** (la conexión no vuelve
+  a preguntar; se cambia en Ajustes). Mientras Google está abierto no se
+  ofrece: se espera su desenlace. Si la elección no se puede guardar (por
+  ejemplo, ajustes de solo lectura), la oferta sigue y lo explica: «No se pudo
+  guardar tu elección. Escribe el código igualmente.» (hallazgo medio de
+  Codex, cubierto en `comprobarResolverAqui`).
+- **La decisión sobrevive a la ventana**: si la ventana se cierra (tiempo
+  agotado, **Cancelar**) mientras se inicia sesión desde **Leerlo de Gmail…**,
+  autorizar activa igualmente la lectura en esa conexión. No busca ni
+  reconecta; la usa el próximo **Conectar**. Cancelar en Google, otro inicio
+  posterior o un rechazo entretanto no la activan. «Resolver aquí» con la
+  sesión caducada no cambia la conexión.
+- **Lo que se decide no hacer**: la API de historial de Gmail daría lo mismo
+  que revisar los recientes desde el primer sondeo, con más estado que
+  guardar; **Volver a buscar** no amplía el límite de 280 s porque el ayudante
+  abandona el intento a los 300 s.
+- **Pruebas nuevas** (`test_interaccion.sh`):
+  - `comprobarLectorGmail` ejecuta el sondeo real contra un Gmail simulado
+    (`LectorGmail.Simulacion`, solo en depuración, sin red, Llavero ni
+    cuenta). Comprueba que un correo aún sin indexar se lee en el primer
+    sondeo, que de los ajenos solo se piden cabeceras, que un borrado (404) no
+    detiene nada, que un fallo pasajero se avisa y se recupera, y que uno
+    definitivo termina en seguida.
+  - `comprobarAprendizajeCodigo` cancela un intento mientras se confirma el
+    túnel: no cuenta como lectura aunque la consulta lo vea activo. Con la
+    detención aún en marcha (el proceso ya terminó), una consulta que ve el
+    túnel tampoco la cuenta: `aplicarEstadosConsultados` lo comprueba con
+    `cancelando`, una protección nueva.
+  - `comprobarResolverAqui` cubre «No, lo escribo yo» y la activación con la
+    ventana cerrada (autorizar, cancelar, otro inicio, rechazo entretanto y
+    sesión caducada).
+  - Cada caso se comprobó rompiendo a propósito el código que protege.
+- **Accesibilidad**: los dos enlaces llevan una pista con el nombre de la
+  conexión. VoiceOver real sigue pendiente de validación manual.
+
 ### Diferencias con el prototipo
 
 - Se conservan el campo Nombre, «Mostrar en la barra de menús»,

@@ -80,10 +80,13 @@ su cuenta: pulsa **Conectar** cuando quieras. Un permiso que falta se vuelve a
 autorizar sin cerrar la sesión.
 
 Si aún no hay cuenta de Google, la ventana pregunta «¿Te llega por correo?
-Nuvex puede leerlo de Gmail.» con **Leerlo de Gmail…**: al iniciar sesión, la
-conexión pasa a leer el correo de FortiToken y la búsqueda empieza en ese
-momento. No se pregunta en las conexiones donde elegiste **Prefiero escribirlo
-yo**.
+Nuvex puede leerlo de Gmail.» con **Leerlo de Gmail…** y **No, lo escribo yo**.
+Al iniciar sesión, la conexión pasa a leer el correo de FortiToken y la
+búsqueda empieza en ese momento. Si la ventana se cerró antes de terminar en
+Google, la conexión queda leyendo Gmail igualmente y lo usará en el próximo
+**Conectar**. **No, lo escribo yo** equivale a **Prefiero escribirlo yo** de
+Ajustes: no se vuelve a preguntar en esa conexión, y se puede cambiar desde su
+página.
 
 Nuvex revisa el árbol MIME completo, incluidas partes de texto que Gmail entrega mediante `attachmentId`. Prueba primero el texto plano y también HTML si el primero no contiene un código. Elige el candidato más reciente por la fecha interna de Gmail y no reutiliza el mismo mensaje durante la sesión. El cuerpo acumulado tiene un límite de 256 KiB. Tras perder red o reactivar la Mac, una búsqueda pendiente se reanuda automáticamente si el intento de conexión sigue vigente.
 

@@ -233,8 +233,8 @@ final class VPNModel: ObservableObject {
             return self.memoriaCodigo.ajustes.segundosHabituales(de: id, servidor: servidor)
         }
         SolicitudCodigo.alRechazarLectura = { [weak self] id in
-            guard let self, let servidor = self.profiles.first(where: { $0.id == id })?.server else { return }
-            self.memoriaCodigo.modificar { $0.rechazarLectura(de: id, servidor: servidor, olvidarCorreo: false) }
+            guard let self, let servidor = self.profiles.first(where: { $0.id == id })?.server else { return false }
+            return self.memoriaCodigo.modificar { $0.rechazarLectura(de: id, servidor: servidor, olvidarCorreo: false) }
         }
         SolicitudCodigo.alActivarLectura = { [weak self] id in
             guard let self, self.profiles.contains(where: { $0.id == id }) else { return false }
@@ -502,7 +502,8 @@ final class VPNModel: ObservableObject {
                    VigenciaIntentoConexion.corresponde(intento, al: inicioConexion[vpn.id]) {
                     registrarPeticionCodigo(vpn.id, pide: false)
                 }
-                if let lectura = lecturaPorConfirmar.removeValue(forKey: vpn.id),
+                // Con una cancelación en marcha, ver el túnel no lo confirma.
+                if let lectura = lecturaPorConfirmar.removeValue(forKey: vpn.id), !cancelando.contains(vpn.id),
                    VigenciaIntentoConexion.corresponde(lectura.intento, al: inicioConexion[vpn.id]) {
                     registrarLecturaCorreo(vpn.id, segundos: lectura.segundos)
                 }

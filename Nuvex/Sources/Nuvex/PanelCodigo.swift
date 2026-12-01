@@ -48,8 +48,9 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     static var alDetectarCorreo: (@MainActor (_ perfilID: String, _ remitente: String, _ segundos: Int?) -> Void)?
     /// La persona aceptó leer de Gmail los próximos códigos de la conexión.
     static var alActivarLectura: (@MainActor (_ perfilID: String) -> Bool)?
-    /// La persona desmarcó leerlos: no se vuelve a proponer.
-    static var alRechazarLectura: (@MainActor (_ perfilID: String) -> Void)?
+    /// La persona desmarcó leerlos: no se vuelve a proponer. Devuelve si
+    /// la decisión quedó guardada.
+    static var alRechazarLectura: (@MainActor (_ perfilID: String) -> Bool)?
     /// Segundos que suele tardar el correo de la conexión, si se conocen.
     static var segundosHabituales: (@MainActor (_ perfilID: String) -> Int?)?
     /// Abre Google para iniciar sesión desde esta ventana; `pista`: la cuenta
@@ -70,6 +71,9 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     /// Solicitudes abiertas, por conexión, para que `nuvex code` pueda responder.
     /// Cada cambio se anuncia con `.solicitudCodigoCambio`.
     private(set) static var abiertas: [String: SolicitudCodigo] = [:]
+    /// «Leerlo de Gmail…» cuya ventana se cerró antes de volver de Google:
+    /// la decisión de la persona se aplica igualmente a la conexión.
+    private static var activacionesPendientes: [UUID: String] = [:]
 
     let perfilID: String
     let nombre: String
@@ -318,6 +322,13 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         for solicitud in abiertas.values where solicitud.inicioGoogle == desenlace.intento {
             solicitud.volverDeGoogle(desenlace.resultado)
         }
+        // La ventana ya no está: no se busca ni se reconecta, pero la
+        // conexión queda leyendo Gmail para su próximo Conectar.
+        if let perfilID = activacionesPendientes.removeValue(forKey: desenlace.intento),
+           desenlace.resultado == .autorizado, lecturaPermitida?(perfilID) != false,
+           alActivarLectura?(perfilID) == true {
+            Log.escribir("lectura de Gmail activada en \(perfilID) tras cerrar la ventana del código")
+        }
     }
 
     /// La cuenta o las preferencias cambiaron: la oferta de leer Gmail se
@@ -334,6 +345,7 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     /// ventana: ese no tendrá desenlace, así que deja de esperarlo.
     static func inicioEnCurso(_ intento: UUID?) {
         guard let intento else { return }
+        activacionesPendientes = activacionesPendientes.filter { $0.key == intento }
         for solicitud in abiertas.values {
             guard let propio = solicitud.inicioGoogle, propio != intento else { continue }
             solicitud.inicioGoogle = nil
@@ -366,6 +378,20 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         case .fallido:
             avisoInicio = "No se pudo iniciar sesión con Google. Puedes volver a intentarlo o escribir el código."
         }
+    }
+
+    /// «No, lo escribo yo»: no se vuelve a proponer Gmail en esta conexión.
+    /// Se puede cambiar en Ajustes.
+    func rechazarOfertaGmail() {
+        guard continuacion != nil, ofreceGmail, inicioGoogle == nil else { return }
+        // Solo se retira la oferta si la elección quedó guardada: si no, la
+        // próxima vez volvería a preguntar sin explicar por qué.
+        guard Self.alRechazarLectura?(perfilID) == true else {
+            avisoInicio = "No se pudo guardar tu elección. Escribe el código igualmente."
+            return
+        }
+        ofreceGmail = false
+        avisoInicio = nil
     }
 
     /// Vuelve a buscar en el correo (tras iniciar sesión, activar la API…).
@@ -413,7 +439,7 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         guard ExtractorCodigo.codigoValido(limpio) else { return }
         var delCorreo = codigoDelCorreo?.codigo == limpio ? codigoDelCorreo : nil
         // Desmarcar la casilla se recuerda aunque se envíe otro código.
-        if propuestoDelCorreo, !leerSiempre { Self.alRechazarLectura?(perfilID) }
+        if propuestoDelCorreo, !leerSiempre { _ = Self.alRechazarLectura?(perfilID) }
         if propuestoDelCorreo, delCorreo != nil {
             // Solo quien acepta leer Gmail en esta conexión deja que el correo
             // usado siga las reglas de la lectura (por ejemplo, la papelera).
@@ -439,6 +465,7 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     private func resolver(_ resultado: String?, mensaje: MensajeCodigoGmail? = nil, llegada: Date? = nil) {
         guard let continuacion else { return }
         self.continuacion = nil
+        if let intento = inicioGoogle, activarAlVolver { Self.activacionesPendientes[intento] = perfilID }
         tareas.forEach { $0.cancel() }
         tareas.removeAll()
         vigilancia?.cancel()
@@ -635,7 +662,7 @@ struct PanelCodigoView: View {
                     Text("¿Te llega por correo? Nuvex puede leerlo de Gmail.")
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    inicioGoogle(boton: "Leerlo de Gmail…", principal: false)
+                    inicioGoogle(boton: "Leerlo de Gmail…", principal: false, rechazo: true)
                 }
                 .font(Tipo.apoyo)
             }
@@ -734,7 +761,7 @@ struct PanelCodigoView: View {
 
     /// El botón que abre Google o, mientras tanto, qué falta hacer allí.
     @ViewBuilder
-    private func inicioGoogle(boton: String, principal: Bool) -> some View {
+    private func inicioGoogle(boton: String, principal: Bool, rechazo: Bool = false) -> some View {
         if solicitud.inicioGoogle != nil {
             HStack(spacing: Espacio.s) {
                 ProgressView().controlSize(.small)
@@ -748,9 +775,15 @@ struct PanelCodigoView: View {
                     .estiloBoton(.principal)
                     .accessibilityHint("Abre Google en el navegador; al volver, Nuvex sigue buscando el código de «\(solicitud.nombre)»")
             } else {
-                Button(boton) { solicitud.iniciarSesionGoogle() }
-                    .buttonStyle(.link)
-                    .accessibilityHint("Abre Google en el navegador para leer el código de «\(solicitud.nombre)»")
+                HStack(spacing: Espacio.l) {
+                    Button(boton) { solicitud.iniciarSesionGoogle() }
+                        .accessibilityHint("Abre Google en el navegador para leer el código de «\(solicitud.nombre)»")
+                    if rechazo {
+                        Button("No, lo escribo yo") { solicitud.rechazarOfertaGmail() }
+                            .accessibilityHint("Nuvex no volverá a proponerlo en «\(solicitud.nombre)»; puedes cambiarlo en Ajustes")
+                    }
+                }
+                .buttonStyle(.link)
             }
             if let aviso = solicitud.avisoInicio {
                 Text(aviso)

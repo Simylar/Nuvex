@@ -82,6 +82,16 @@ enum VerificacionInterfaz {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
         precondition(resolverComprobado, "la comprobación de «Resolver aquí» debe terminar")
+        var lectorComprobado = false
+        Task {
+            await comprobarLectorGmail()
+            lectorComprobado = true
+        }
+        let limiteLector = Date().addingTimeInterval(15)
+        while !lectorComprobado && Date() < limiteLector {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        precondition(lectorComprobado, "la comprobación del lector de Gmail debe terminar")
         if sinFoco {
             print("Componentes de interfaz: modelo, alta y origen del código comprobados; foco y teclado omitidos en GitHub Actions")
             return
@@ -187,8 +197,9 @@ enum VerificacionInterfaz {
         let lector = SolicitudCodigo.lector, iniciar = SolicitudCodigo.iniciarGoogle
         let puede = SolicitudCodigo.puedeIniciarGoogle, guardada = SolicitudCodigo.cuentaGuardada
         let ofrecer = SolicitudCodigo.ofrecerGmail, activar = SolicitudCodigo.alActivarLectura
-        let permitida = SolicitudCodigo.lecturaPermitida
+        let permitida = SolicitudCodigo.lecturaPermitida, rechazar = SolicitudCodigo.alRechazarLectura
         defer {
+            SolicitudCodigo.alRechazarLectura = rechazar
             SolicitudCodigo.lecturaPermitida = permitida
             SolicitudCodigo.lector = lector
             SolicitudCodigo.iniciarGoogle = iniciar
@@ -311,6 +322,70 @@ enum VerificacionInterfaz {
             solicitud.cancelarMuestra()
         }
         precondition(rechazoDurante == nil)
+
+        // La ventana se cerró (tiempo agotado, Cancelar) mientras se iniciaba
+        // sesión: autorizar activa igualmente la lectura que la persona
+        // eligió, sin buscar ni reconectar. Cancelar, otro inicio posterior o
+        // un rechazo entretanto no la activan.
+        rechazo = false
+        var activadas: [String] = []
+        SolicitudCodigo.alActivarLectura = { id in activadas.append(id); return true }
+        func cerradaDuranteGoogle(_ id: String) async -> UUID {
+            var intento: UUID?
+            let cerrada = await SolicitudCodigo.leerDeMuestra(perfilID: id) { solicitud in
+                solicitud.iniciarSesionGoogle()
+                intento = solicitud.inicioGoogle
+                solicitud.cancelarMuestra()
+            }
+            precondition(cerrada == nil && intento != nil)
+            return intento!
+        }
+        let autorizada = await cerradaDuranteGoogle("cerrada-autoriza")
+        let lecturasAntes = lecturas
+        SolicitudCodigo.recibirDesenlace(.init(intento: autorizada, resultado: .autorizado))
+        SolicitudCodigo.recibirDesenlace(.init(intento: autorizada, resultado: .autorizado))
+        precondition(activadas == ["cerrada-autoriza"] && lecturas == lecturasAntes,
+                     "la decisión se aplica una vez, sin volver a buscar")
+        let cancelada = await cerradaDuranteGoogle("cerrada-cancela")
+        SolicitudCodigo.recibirDesenlace(.init(intento: cancelada, resultado: .cancelado))
+        let sustituida = await cerradaDuranteGoogle("cerrada-sustituida")
+        SolicitudCodigo.inicioEnCurso(UUID())
+        SolicitudCodigo.recibirDesenlace(.init(intento: sustituida, resultado: .autorizado))
+        let rechazadaDespues = await cerradaDuranteGoogle("cerrada-rechazada")
+        rechazo = true
+        SolicitudCodigo.recibirDesenlace(.init(intento: rechazadaDespues, resultado: .autorizado))
+        precondition(activadas == ["cerrada-autoriza"], "solo un inicio autorizado y vigente activa la lectura")
+        rechazo = false
+        // «Resolver aquí» con la sesión caducada no cambia la conexión.
+        sinLectura = false
+        sesionValida = false
+        let caducadaCerrada = await cerradaDuranteGoogle("cerrada-caducada")
+        SolicitudCodigo.recibirDesenlace(.init(intento: caducadaCerrada, resultado: .autorizado))
+        precondition(activadas == ["cerrada-autoriza"])
+        SolicitudCodigo.alActivarLectura = { _ in true }
+
+        // «No, lo escribo yo» lo recuerda en la conexión y retira la oferta;
+        // mientras Google está abierto no se ofrece.
+        sinLectura = true
+        SolicitudCodigo.ofrecerGmail = { _ in sinLectura }
+        var rechazadas: [String] = [], guardaRechazo = false
+        SolicitudCodigo.alRechazarLectura = { id in rechazadas.append(id); return guardaRechazo }
+        let declinada = await SolicitudCodigo.leerDeMuestra(perfilID: "ofrece-declina") { solicitud in
+            solicitud.iniciarSesionGoogle()
+            solicitud.rechazarOfertaGmail()
+            precondition(rechazadas.isEmpty && solicitud.ofreceGmail, "con Google abierto se espera su desenlace")
+            SolicitudCodigo.recibirDesenlace(.init(intento: solicitud.inicioGoogle!, resultado: .cancelado))
+            // Sin poder guardarlo (ajustes de solo lectura), la oferta sigue y se explica.
+            solicitud.rechazarOfertaGmail()
+            precondition(solicitud.ofreceGmail && solicitud.avisoInicio?.contains("No se pudo guardar") == true)
+            rechazadas.removeAll()
+            guardaRechazo = true
+            solicitud.rechazarOfertaGmail()
+            precondition(rechazadas == ["ofrece-declina"] && !solicitud.ofreceGmail && solicitud.avisoInicio == nil)
+            solicitud.codigo = "135790"
+            solicitud.enviar()
+        }
+        precondition(declinada?.codigo == "135790", "se sigue escribiendo el código a mano")
         SolicitudCodigo.lecturaPermitida = permitida
         // La oferta sigue a la cuenta: aparece cuando el Llavero termina sin
         // cuenta y desaparece al conectar una, sin buscar por su cuenta.
@@ -373,7 +448,7 @@ enum VerificacionInterfaz {
             var activaciones = 0, rechazos = 0
             SolicitudCodigo.alDetectarCorreo = { _, remitente, segundos in detectados.append((remitente, segundos)) }
             SolicitudCodigo.alActivarLectura = { _ in activaciones += 1; return true }
-            SolicitudCodigo.alRechazarLectura = { _ in rechazos += 1 }
+            SolicitudCodigo.alRechazarLectura = { _ in rechazos += 1; return true }
             let entrega = await SolicitudCodigo.proponerDeMuestra(propuesto) { solicitud in
                 precondition(solicitud.propuestoDelCorreo && solicitud.codigo == "123456" && solicitud.envioAutomatico == nil)
                 precondition(solicitud.leerSiempre, "leer los próximos códigos se ofrece marcado")
@@ -404,6 +479,107 @@ enum VerificacionInterfaz {
     }
 
     /// Lo que pidió el servidor al conectar decide si se muestra la sección del código.
+    /// Gmail simulado: peticiones que recibió y respuestas por mensaje.
+    private actor GmailSimulado {
+        var peticiones: [URL] = []
+        var fallosPendientes: Int
+        let fallo: (estado: Int, cuerpo: Data)
+        let filtrados: [String], recientes: [String]
+        let mensajes: [String: (remitente: String, asunto: String)]
+        let borrados: Set<String>
+
+        init(filtrados: [String], recientes: [String], mensajes: [String: (remitente: String, asunto: String)],
+             borrados: Set<String> = [], fallos: Int = 0, fallo: (Int, Data) = (503, Data())) {
+            self.filtrados = filtrados
+            self.recientes = recientes
+            self.mensajes = mensajes
+            self.borrados = borrados
+            self.fallosPendientes = fallos
+            self.fallo = fallo
+        }
+
+        func responder(_ url: URL) -> (estado: Int, cuerpo: Data) {
+            peticiones.append(url)
+            if fallosPendientes > 0 { fallosPendientes -= 1; return fallo }
+            func json(_ objeto: Any) -> (estado: Int, cuerpo: Data) {
+                (200, try! JSONSerialization.data(withJSONObject: objeto))
+            }
+            let partes = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let id = url.lastPathComponent
+            if id == "messages" {
+                let filtrada = partes?.queryItems?.contains { $0.name == "q" } == true
+                return json(["messages": (filtrada ? filtrados : recientes).map { ["id": $0] }])
+            }
+            guard !borrados.contains(id), let mensaje = mensajes[id] else { return (404, Data()) }
+            return json(["internalDate": String(Int(Date().timeIntervalSince1970 * 1000)),
+                         "payload": ["headers": [["name": "From", "value": mensaje.remitente],
+                                                 ["name": "Subject", "value": mensaje.asunto]]]])
+        }
+
+        /// Mensajes cuyo contenido completo se descargó.
+        var completos: Set<String> {
+            Set(peticiones.filter { $0.query?.contains("format=full") == true }.map(\.lastPathComponent))
+        }
+    }
+
+    /// El sondeo real contra un Gmail simulado: correos recién llegados que la
+    /// búsqueda aún no indexa, mensajes ajenos y borrados, fallos pasajeros y
+    /// definitivos. Sin red, Llavero ni cuenta de Google.
+    private static func comprobarLectorGmail() async {
+        let abiertas = LectorGmail.solicitudesAbiertas
+        defer {
+            LectorGmail.simulacion = nil
+            LectorGmail.solicitudesAbiertas = abiertas
+        }
+        LectorGmail.solicitudesAbiertas = { [] }
+        func usar(_ gmail: GmailSimulado) {
+            LectorGmail.simulacion = .init(sesion: UUID()) { url in await gmail.responder(url) }
+        }
+        func unico(_ nombre: String) -> String { "\(nombre)-\(UUID().uuidString.prefix(8))" }
+
+        // El correo aún no aparece en la búsqueda con filtro: se encuentra
+        // entre los recientes. Los ajenos se descartan por sus cabeceras, sin
+        // descargar su contenido, y uno borrado entre medias no detiene nada.
+        let remitente = "codigos-\(UUID().uuidString.prefix(6))@vpn.example.invalid"
+        let config = ConfigCorreo(remitente: remitente, asunto: "AuthCode", espera: 15)
+        let (ajeno, borrado, propio) = (unico("ajeno"), unico("borrado"), unico("propio"))
+        let recientes = GmailSimulado(
+            filtrados: [], recientes: [ajeno, borrado, propio],
+            mensajes: [ajeno: ("Otra <otra@example.invalid>", "AuthCode: 111111"),
+                       borrado: ("Fortinet <\(remitente)>", "AuthCode: 222222"),
+                       propio: ("Fortinet <\(remitente)>", "AuthCode: 043051")],
+            borrados: [borrado])
+        usar(recientes)
+        let inicio = Date()
+        let encontrado = await LectorGmail.esperar(config, desde: inicio)
+        guard case .codigo(let leido) = encontrado, leido.codigo == "043051", leido.remitente == remitente else {
+            preconditionFailure("el correo reciente se lee desde el primer sondeo: \(encontrado)")
+        }
+        precondition(Date().timeIntervalSince(inicio) < 2, "sin esperar a que Gmail lo indexe")
+        let completos = await recientes.completos
+        precondition(completos == [propio], "solo se descarga el contenido del correo que coincide")
+
+        // Un fallo pasajero se avisa y se recupera en el mismo intento.
+        let propio2 = unico("propio")
+        let pasajero = GmailSimulado(filtrados: [propio2], recientes: [],
+                                     mensajes: [propio2: ("Fortinet <\(remitente)>", "AuthCode: 765432")], fallos: 1)
+        usar(pasajero)
+        var avisos: [ProblemaGmail?] = []
+        let recuperado = await LectorGmail.esperar(config, desde: Date()) { avisos.append($0) }
+        if case .codigo(let recibido) = recuperado { precondition(recibido.codigo == "765432") }
+        else { preconditionFailure("un fallo pasajero no termina la búsqueda: \(recuperado)") }
+        precondition(avisos == [.servidor(503), nil], "se avisa del fallo y de la recuperación")
+
+        // Un fallo definitivo termina en seguida y explica qué falta.
+        let error: [String: Any] = ["code": 403, "errors": [["reason": "insufficientPermissions"]]]
+        let permiso = try! JSONSerialization.data(withJSONObject: ["error": error])
+        let definitivo = GmailSimulado(filtrados: [], recientes: [], mensajes: [:], fallos: 2, fallo: (403, permiso))
+        usar(definitivo)
+        let antes = Date()
+        let sinPermiso = await LectorGmail.esperar(ConfigCorreo(remitente: "otro-\(remitente)", espera: 15), desde: Date())
+        precondition(sinPermiso == .problema(.sinPermiso) && Date().timeIntervalSince(antes) < 2)
+    }
+
     private static func comprobarAprendizajeCodigo() {
         let id = "codigo-muestra"
         let servidor = "vpn.example.invalid:10443"
@@ -485,6 +661,34 @@ enum VerificacionInterfaz {
         let primera = leida()
         intento(.success(()), pidio: true)
         precondition(leida() == primera, "escribir el código a mano no cuenta como lectura de Gmail")
+        // Cancelado mientras se confirmaba el túnel: aunque la consulta lo vea
+        // activo antes de detenerlo, no cuenta como lectura correcta.
+        let (cancelado, usoCancelado) = empezar()
+        modelo.registrarPeticionCodigo(id, intento: cancelado)
+        let acumulado = Acumulador()
+        IntentosConexion.preparar(id)
+        IntentosConexion.registrar(id, proceso: nil, acumulado: acumulado)
+        modelo.finalizarIntentoConexion(estado(false), inicioIntento: cancelado, resultado: .success(()),
+                                        usoCorreo: usoCancelado, pidioCodigo: true,
+                                        lecturaCorreo: LecturaCorreoIntento(segundos: 30))
+        precondition(modelo.conexionEnCurso(id), "el túnel aún se está confirmando")
+        modelo.cancelarConexion(id)
+        IntentosConexion.retirar(id, acumulado: acumulado)
+        modelo.aplicarEstadosConsultados([estado(true)], consultasCorreo: [:])
+        precondition(leida() == primera && memoria.ajustes.segundosHabituales(de: id, servidor: servidor) == 4,
+                     "un intento cancelado no cuenta como lectura")
+        // El proceso ya terminó y la detención sigue en marcha cuando la
+        // consulta ve el túnel: tampoco cuenta.
+        let (detenido, usoDetenido) = empezar()
+        modelo.registrarPeticionCodigo(id, intento: detenido)
+        modelo.finalizarIntentoConexion(estado(false), inicioIntento: detenido, resultado: .success(()),
+                                        usoCorreo: usoDetenido, pidioCodigo: true,
+                                        lecturaCorreo: LecturaCorreoIntento(segundos: 30))
+        modelo.marcarCancelacionEnCurso(id, conDetencion: true)
+        modelo.aplicarEstadosConsultados([estado(true)], consultasCorreo: [:])
+        precondition(leida() == primera && memoria.ajustes.segundosHabituales(de: id, servidor: servidor) == 4,
+                     "una cancelación en marcha no cuenta como lectura")
+        modelo.marcarDesconectandoDeMuestra(id, false)
     }
 
     private static func comprobarCaidasYReintentos() {

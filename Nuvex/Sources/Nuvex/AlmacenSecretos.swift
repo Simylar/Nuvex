@@ -392,6 +392,14 @@ final class AlmacenSecretos: @unchecked Sendable {
         let enPrincipal = Thread.isMainThread
         if enPrincipal {
             guard cerrojoClave.try() else { return .failure(FalloLlavero(estado: errSecInteractionNotAllowed)) }
+        } else if contexto?.interactionNotAllowed == true {
+            // Una operación silenciosa no espera a otra que aguarda a la
+            // persona (un diálogo de macOS abierto): responde que falta permiso.
+            while !cerrojoClave.lock(before: Date().addingTimeInterval(0.05)) {
+                if PuertaInteraccionLlavero.compartida.hayInteractiva {
+                    return .failure(FalloLlavero(estado: errSecInteractionNotAllowed))
+                }
+            }
         } else {
             cerrojoClave.lock()
         }
@@ -426,7 +434,9 @@ final class AlmacenSecretos: @unchecked Sendable {
             case .ausente, .valido: break
             }
             guard crear else { return .failure(FalloLlavero(estado: errSecItemNotFound)) }
-            return crearClave()
+            // Con el mismo contexto: crear la clave en una operación
+            // silenciosa también es silencioso.
+            return crearClave(contexto: consulta[kSecUseAuthenticationContext as String] as? LAContext)
         }
         guard let creada else { return .failure(FalloLlavero(estado: errSecIO)) }
         if case .success(let clave) = creada { claveMaestra = clave; avisarCambio() }
@@ -448,17 +458,18 @@ final class AlmacenSecretos: @unchecked Sendable {
         return .success(clave)
     }
 
-    private func crearClave() -> Result<SymmetricKey, FalloLlavero> {
+    private func crearClave(contexto: LAContext?) -> Result<SymmetricKey, FalloLlavero> {
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
             return .failure(FalloLlavero(estado: errSecAllocate))
         }
         let datos = Data(bytes)
-        let alta: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+        var alta: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                    kSecAttrService as String: Self.servicioClaveMaestra,
                                    kSecAttrAccount as String: Self.cuentaClaveMaestra,
                                    kSecAttrLabel as String: "Nuvex: clave de las contraseñas guardadas",
                                    kSecValueData as String: datos]
+        if let contexto { alta[kSecUseAuthenticationContext as String] = contexto }
         let agregado = LlaveroBase.agregar(alta)
         guard agregado == errSecSuccess else { return .failure(FalloLlavero(estado: agregado)) }
         return .success(SymmetricKey(data: datos))

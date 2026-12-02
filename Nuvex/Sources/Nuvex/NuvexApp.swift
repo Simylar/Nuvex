@@ -67,6 +67,9 @@ struct NuvexApp: App {
     @StateObject private var borradores = BorradoresAjustes()
 
     init() {
+        PuertaInteraccionLlavero.compartida.alNoRestaurar {
+            Log.escribir("llavero interaccion=sin_restaurar")
+        }
         #if DEBUG
         let args = CommandLine.arguments
         if args.contains("--verificar-interfaz") {

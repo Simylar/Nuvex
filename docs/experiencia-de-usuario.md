@@ -539,6 +539,17 @@ rechazada una vez como «cliente no autorizado (pid 0)» antes de funcionar.
   Llavero (Codex lo señaló). Ahora usa la misma lectura sin interacción que
   `conectar` desde Terminal y, si falta un permiso, lo explica. No hay prueba
   automática de la lectura real: necesita el ayudante y el Llavero de la Mac.
+- **El diálogo del Llavero aparecía igual al arrancar.** Al probar lo anterior
+  en la Mac (compilación 205), el diagnóstico profundo agotó su espera: la
+  lectura de la cuenta de Google al arrancar, marcada sin interacción, había
+  abierto el diálogo de la clave maestra y lo esperaba con el cerrojo de la
+  clave; todo lo demás esperaba detrás. Una sonda de solo lectura, autorizada
+  por el usuario, confirmó que en el Llavero clásico ni `LAContext` ni
+  `kSecUseAuthenticationUIFail` evitan el diálogo y que
+  `SecKeychainSetUserInteractionAllowed(false)` responde al momento. Ahora
+  `PuertaInteraccionLlavero` lo aplica solo durante cada operación silenciosa,
+  y una silenciosa no espera a un diálogo abierto. Tras actualizar, Nuvex ya
+  no debería abrir el diálogo por su cuenta: General ofrece **Permitir…**.
 - `test_interaccion.sh` con teclado no pudo ejecutarse: macOS no dio el foco a
   la ventana de prueba mientras la Mac estaba en uso (también falla sin estos
   cambios). Se validó en modo sin foco (`GITHUB_ACTIONS=true`).

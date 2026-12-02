@@ -22,6 +22,9 @@ struct AlmacenChecks {
         comprobarConcurrencia()
         comprobarEnrutado()
         comprobarAvisoDisponibilidad()
+        comprobarPuertaInteraccion()
+        comprobarSilenciosaConDialogoAbierto()
+        comprobarMigracionSilenciosaCreaClaveSilenciosa()
         print("Almacén: cifrado, migración desde 3.x, retirados, archivo ilegible y concurrencia comprobados")
     }
 
@@ -443,4 +446,234 @@ final class AtomicoBandera: @unchecked Sendable {
     private var marcada = false
     func marcar() { cerrojo.lock(); marcada = true; cerrojo.unlock() }
     var valor: Bool { cerrojo.lock(); defer { cerrojo.unlock() }; return marcada }
+}
+
+extension AlmacenChecks {
+    final class Registro: @unchecked Sendable {
+        private let cerrojo = NSLock()
+        private var lista: [String] = []
+        func agregar(_ texto: String) { cerrojo.lock(); lista.append(texto); cerrojo.unlock() }
+        var todos: [String] { cerrojo.lock(); defer { cerrojo.unlock() }; return lista }
+    }
+
+    /// El modo sin diálogos de todo el proceso solo dura lo que la operación
+    /// silenciosa y nunca coincide con una que puede preguntar a la persona.
+    static func comprobarPuertaInteraccion() {
+        let registro = Registro()
+        let puerta = PuertaInteraccionLlavero { registro.agregar($0 ? "permitida" : "silencio"); return true }
+        let estado = puerta.ejecutar(silenciosa: true) { registro.agregar("silenciosa"); return errSecSuccess }
+        precondition(estado == errSecSuccess && registro.todos == ["silencio", "silenciosa", "permitida"],
+                     "la interacción se desactiva solo durante la operación silenciosa: \(registro.todos)")
+
+        // Con una operación interactiva en curso (un diálogo abierto), la
+        // silenciosa responde al momento sin tocar el ajuste ni el Llavero.
+        let abierto = DispatchSemaphore(value: 0), respondido = DispatchSemaphore(value: 0), hecho = DispatchSemaphore(value: 0)
+        Thread {
+            _ = puerta.ejecutar(silenciosa: false) { abierto.signal(); respondido.wait(); return errSecSuccess }
+            hecho.signal()
+        }.start()
+        abierto.wait()
+        precondition(puerta.hayInteractiva)
+        let antes = registro.todos
+        let mientras = puerta.ejecutar(silenciosa: true) { registro.agregar("no debe correr"); return errSecSuccess }
+        precondition(mientras == errSecInteractionNotAllowed && registro.todos == antes,
+                     "con un diálogo abierto, la silenciosa no espera ni cambia el ajuste")
+        respondido.signal()
+        hecho.wait()
+        precondition(!puerta.hayInteractiva)
+
+        // La interactiva espera a que termine la silenciosa: nunca corre con
+        // la interacción desactivada.
+        let dentro = DispatchSemaphore(value: 0), seguir = DispatchSemaphore(value: 0), fin = DispatchSemaphore(value: 0)
+        Thread {
+            _ = puerta.ejecutar(silenciosa: true) { dentro.signal(); seguir.wait(); registro.agregar("silenciosa larga"); return errSecSuccess }
+            fin.signal()
+        }.start()
+        dentro.wait()
+        Thread {
+            _ = puerta.ejecutar(silenciosa: false) { registro.agregar("interactiva"); return errSecSuccess }
+            fin.signal()
+        }.start()
+        Thread.sleep(forTimeInterval: 0.1)
+        precondition(!registro.todos.contains("interactiva"), "la interactiva espera a la silenciosa en curso")
+        seguir.signal()
+        fin.wait(); fin.wait()
+        let final = Array(registro.todos.suffix(4))
+        precondition(final == ["silencio", "silenciosa larga", "permitida", "interactiva"],
+                     "la interactiva corre con la interacción ya permitida: \(final)")
+
+        // Mientras una interactiva espera su turno, no entran silenciosas
+        // nuevas: «Permitir…» no queda esperando para siempre.
+        let dentro2 = DispatchSemaphore(value: 0), seguir2 = DispatchSemaphore(value: 0), fin2 = DispatchSemaphore(value: 0)
+        Thread {
+            _ = puerta.ejecutar(silenciosa: true) { dentro2.signal(); seguir2.wait(); return errSecSuccess }
+            fin2.signal()
+        }.start()
+        dentro2.wait()
+        Thread {
+            _ = puerta.ejecutar(silenciosa: false) { errSecSuccess }
+            fin2.signal()
+        }.start()
+        while !puerta.hayInteractiva { Thread.sleep(forTimeInterval: 0.01) }
+        let nueva = puerta.ejecutar(silenciosa: true) { registro.agregar("no debe correr"); return errSecSuccess }
+        precondition(nueva == errSecInteractionNotAllowed && !registro.todos.contains("no debe correr"),
+                     "con una interactiva esperando, no entran silenciosas nuevas")
+        seguir2.signal()
+        fin2.wait(); fin2.wait()
+
+        // Si macOS no deja desactivar la interacción, la silenciosa no corre.
+        let rebelde = PuertaInteraccionLlavero { !$0 ? false : true }
+        let sinAjuste = rebelde.ejecutar(silenciosa: true) { registro.agregar("no debe correr"); return errSecSuccess }
+        precondition(sinAjuste == errSecInteractionNotAllowed && !registro.todos.contains("no debe correr"),
+                     "sin desactivar la interacción no se toca el Llavero")
+        precondition(rebelde.ejecutar(silenciosa: false) { errSecSuccess } == errSecSuccess,
+                     "la puerta sigue disponible tras el fallo")
+
+        // Si restaurar la interacción falla, la siguiente interactiva lo
+        // reintenta antes de correr; si sigue sin poder, no corre.
+        final class Restauracion: @unchecked Sendable {
+            private let cerrojo = NSLock()
+            private var fallos: Int
+            private(set) var intentos = 0
+            init(fallos: Int) { self.fallos = fallos }
+            func fijar(_ permitida: Bool) -> Bool {
+                cerrojo.lock(); defer { cerrojo.unlock() }
+                guard permitida else { return true }
+                intentos += 1
+                if fallos > 0 { fallos -= 1; return false }
+                return true
+            }
+        }
+        let unaVez = Restauracion(fallos: 1)
+        let tozuda = PuertaInteraccionLlavero { unaVez.fijar($0) }
+        _ = tozuda.ejecutar(silenciosa: true) { errSecSuccess }
+        precondition(tozuda.ejecutar(silenciosa: false) { errSecSuccess } == errSecSuccess && unaVez.intentos == 2,
+                     "la interactiva restaura la interacción antes de correr")
+        let siempre = Restauracion(fallos: .max)
+        let rota = PuertaInteraccionLlavero { siempre.fijar($0) }
+        _ = rota.ejecutar(silenciosa: true) { errSecSuccess }
+        let bloqueada = rota.ejecutar(silenciosa: false) { registro.agregar("no debe correr"); return errSecSuccess }
+        precondition(bloqueada == errSecInteractionNotAllowed && !registro.todos.contains("no debe correr"),
+                     "sin interacción restaurada, la interactiva no corre")
+        precondition(rota.ejecutar(silenciosa: true) { errSecSuccess } == errSecSuccess,
+                     "las silenciosas siguen funcionando con la interacción desactivada")
+
+        // Aunque no llegue otra operación, la puerta reintenta restaurar la
+        // interacción por su cuenta; si nunca lo consigue, avisa una vez.
+        final class Programadas: @unchecked Sendable {
+            private let cerrojo = NSLock()
+            private var tareas: [@Sendable () -> Void] = []
+            func agregar(_ tarea: @escaping @Sendable () -> Void) { cerrojo.lock(); tareas.append(tarea); cerrojo.unlock() }
+            func siguiente() -> (@Sendable () -> Void)? {
+                cerrojo.lock(); defer { cerrojo.unlock() }
+                return tareas.isEmpty ? nil : tareas.removeFirst()
+            }
+        }
+        let programadas = Programadas()
+        let dosFallos = Restauracion(fallos: 2)
+        let sola = PuertaInteraccionLlavero(fijar: { dosFallos.fijar($0) }, programar: { programadas.agregar($0) })
+        _ = sola.ejecutar(silenciosa: true) { errSecSuccess }
+        precondition(sola.interaccionSinRestaurar, "el primer intento de restaurar falló")
+        programadas.siguiente()?()
+        precondition(sola.interaccionSinRestaurar, "el segundo también")
+        programadas.siguiente()?()
+        precondition(!sola.interaccionSinRestaurar && dosFallos.intentos == 3 && programadas.siguiente() == nil,
+                     "el reintento automático la restaura y no programa más")
+
+        let avisos = Registro()
+        let nunca = Restauracion(fallos: .max)
+        let perdida = PuertaInteraccionLlavero(fijar: { nunca.fijar($0) }, programar: { programadas.agregar($0) })
+        perdida.alNoRestaurar { avisos.agregar("sin restaurar") }
+        _ = perdida.ejecutar(silenciosa: true) { errSecSuccess }
+        _ = perdida.ejecutar(silenciosa: true) { errSecSuccess }
+        _ = perdida.ejecutar(silenciosa: true) { errSecSuccess }
+        var corridas = 0
+        while let tarea = programadas.siguiente() { tarea(); corridas += 1 }
+        precondition(corridas == PuertaInteraccionLlavero.reintentosRestauracion && avisos.todos == ["sin restaurar"],
+                     "reintentos acotados y un aviso: \(corridas) \(avisos.todos)")
+    }
+
+    /// Lo observado en la Mac tras actualizar: una lectura que puede preguntar
+    /// deja abierto el diálogo de la clave maestra. Una lectura silenciosa
+    /// (diagnóstico, Terminal, comprobaciones) responde que falta permiso en
+    /// lugar de esperar a que la persona conteste.
+    static func comprobarSilenciosaConDialogoAbierto() {
+        let almacen = almacenNuevo()
+        precondition(alta(almacen, "nuvex.oficina", "secreto-ficticio-9") == errSecSuccess)
+        let recien = AlmacenSecretos(ruta: almacen.ruta)
+        MemoriaLlavero.compartida.exigirPermiso(AlmacenSecretos.servicioClaveMaestra, true)
+        let abierto = DispatchSemaphore(value: 0), respondido = DispatchSemaphore(value: 0)
+        MemoriaLlavero.compartida.retenerDialogos((abierto, respondido))
+        defer {
+            MemoriaLlavero.compartida.retenerDialogos(nil)
+            MemoriaLlavero.compartida.exigirPermiso(AlmacenSecretos.servicioClaveMaestra, false)
+        }
+        var interactiva: (OSStatus, String?) = (0, nil)
+        let fin = DispatchSemaphore(value: 0)
+        Thread { interactiva = leer(recien, "nuvex.oficina"); fin.signal() }.start()
+        precondition(abierto.wait(timeout: .now() + 5) == .success, "la lectura interactiva abre el diálogo")
+        let dialogos = MemoriaLlavero.compartida.dialogos
+
+        let silencioso = LAContext()
+        silencioso.interactionNotAllowed = true
+        var consulta = base("nuvex.oficina")
+        consulta[kSecReturnData as String] = true
+        consulta[kSecUseAuthenticationContext as String] = silencioso
+        var silenciosa: OSStatus = 0
+        let respondio = DispatchSemaphore(value: 0)
+        Thread {
+            var dato: CFTypeRef?
+            silenciosa = recien.copiar(clave("nuvex.oficina"), consulta: consulta, &dato)
+            respondio.signal()
+        }.start()
+        precondition(respondio.wait(timeout: .now() + 2) == .success,
+                     "la lectura silenciosa no espera al diálogo abierto")
+        precondition(silenciosa == errSecInteractionNotAllowed && MemoriaLlavero.compartida.dialogos == dialogos,
+                     "responde que falta permiso, sin otro diálogo: \(silenciosa)")
+        // Lo mismo para cualquier elemento del Llavero, aunque no pida permiso:
+        // mientras el diálogo está abierto, nada desactiva la interacción.
+        var legado = base("nuvex.legado")
+        legado[kSecValueData as String] = Data("x".utf8)
+        precondition(MemoriaLlavero.compartida.agregar(legado) == errSecSuccess)
+        precondition(LlaveroBase.silenciosa(consulta) && !LlaveroBase.silenciosa(base("nuvex.legado")))
+        var directa = base("nuvex.legado")
+        directa[kSecReturnData as String] = true
+        directa[kSecUseAuthenticationContext as String] = silencioso
+        var dato: CFTypeRef?
+        precondition(LlaveroBase.copiar(directa, &dato) == errSecInteractionNotAllowed && dato == nil,
+                     "las operaciones del Llavero pasan por la puerta")
+        respondido.signal()
+        fin.wait()
+        precondition(interactiva == (errSecSuccess, "secreto-ficticio-9"), "al responder, la interactiva termina")
+        precondition(LlaveroBase.copiar(directa, &dato) == errSecSuccess, "sin diálogo abierto, la silenciosa lee")
+        _ = MemoriaLlavero.compartida.borrar(base("nuvex.legado"))
+    }
+}
+
+extension AlmacenChecks {
+    /// Copiar una contraseña de 3.x sin clave maestra la crea. En una
+    /// operación silenciosa, también el alta de la clave es silenciosa: nada
+    /// de esa operación corre con la interacción permitida.
+    static func comprobarMigracionSilenciosaCreaClaveSilenciosa() {
+        let almacen = almacenNuevo()
+        var original = base("nuvex.antigua")
+        original[kSecValueData as String] = Data("secreto-de-3x".utf8)
+        precondition(LlaveroBase.agregar(original) == errSecSuccess)
+        defer { _ = LlaveroBase.borrar(base("nuvex.antigua")) }
+        let silencioso = LAContext()
+        silencioso.interactionNotAllowed = true
+        var estado: OSStatus = 0
+        var interactivas = (antes: 0, despues: 0)
+        let hecho = DispatchSemaphore(value: 0)
+        Thread {
+            interactivas.antes = PuertaInteraccionLlavero.compartida.interactivasEjecutadas
+            estado = almacen.migrar(clave("nuvex.antigua"), contexto: silencioso)
+            interactivas.despues = PuertaInteraccionLlavero.compartida.interactivasEjecutadas
+            hecho.signal()
+        }.start()
+        hecho.wait()
+        precondition(estado == errSecSuccess, "la copia silenciosa funciona: \(estado)")
+        precondition(interactivas.antes == interactivas.despues,
+                     "crear la clave en una copia silenciosa no es una operación interactiva")
+    }
 }

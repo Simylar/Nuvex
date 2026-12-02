@@ -324,11 +324,14 @@ sondeo real en local.
   reemplaza ni borra la cuenta, no se inicia OAuth y la renovación espera su
   resultado; cancelar el consumidor no cancela la lectura compartida. Las
   muestras pueden inyectar una lectura inmediata sin usar el Llavero real.
-- Se solicita lectura inicial sin interacción con `LAContext`. En la validación
-  de macOS 27.2 el Llavero clásico mostró una petición de autorización pese a
-  esa política. La carga asíncrona evita bloquear la app, pero no acredita que
-  ese backend permita siempre un arranque de Gmail sin intervención. No se
-  modifican ACL, credenciales ni el backend para ocultar esa limitación.
+- Se solicita lectura inicial sin interacción. En macOS 27.2 el Llavero
+  clásico mostraba la petición de autorización pese a
+  `LAContext.interactionNotAllowed` y a `kSecUseAuthenticationUIFail`
+  (comprobado en la Mac el 1 de diciembre de 2026: tras actualizar, el diálogo
+  aparecía al arrancar). Solo lo evita `SecKeychainSetUserInteractionAllowed(false)`,
+  que afecta a todo el proceso; `PuertaInteraccionLlavero` (ver «Almacén») lo
+  aplica únicamente durante cada operación silenciosa. No se modifican ACL,
+  credenciales ni el backend.
 - Errores permanentes (sesión revocada, cliente inválido, scope o API) detienen
   el sondeo y muestran una acción concreta; los transitorios siguen hasta el
   límite configurado.
@@ -400,6 +403,22 @@ permiso una sola vez, para la clave.
 - El hilo principal nunca espera un diálogo: sin la clave en memoria, la pide
   sin interacción y no espera a otro hilo que la esté pidiendo; si hace falta
   permiso, responde `errSecInteractionNotAllowed` y la acción se ofrece aparte.
+  Fuera del hilo principal, una operación silenciosa tampoco espera a otra que
+  tiene un diálogo abierto: responde lo mismo al momento.
+- Todas las operaciones del Llavero pasan por `LlaveroBase` y su
+  `PuertaInteraccionLlavero`. Una operación silenciosa (contexto con
+  `interactionNotAllowed`) desactiva la interacción de todo el proceso solo
+  mientras dura y nunca a la vez que una que puede preguntar a la persona: si
+  hay una en curso, responde `errSecInteractionNotAllowed` sin tocar el
+  Llavero; la interactiva espera a que terminen las silenciosas en curso y,
+  mientras espera, no entran otras. Si macOS no acepta desactivar la
+  interacción, la silenciosa no corre. Si no acepta restaurarla, la puerta lo
+  reintenta sola cada medio segundo (hasta 20 veces; después anota
+  `llavero interaccion=sin_restaurar` en el registro) y cada interactiva lo
+  reintenta antes de correr: sin interacción restaurada, no corre. Crear la clave maestra dentro de una
+  operación silenciosa usa su mismo contexto. Sin interacción, macOS responde
+  `errSecAuthFailed`, que Nuvex trata igual.
+  `AlmacenChecks` lo cubre con un diálogo simulado que queda abierto.
 - La clave se crea al guardar el primer secreto o al copiar uno de 3.x, nunca
   si ya hay secretos cifrados. Si falta la clave o el archivo no se puede leer
   (o es de un formato posterior), lecturas y escrituras devuelven
@@ -548,7 +567,7 @@ el seguimiento; abrirla no conecta perfiles por sí solo.
 Antes de programar y ejecutar el intento se comprueban estado, perfil habilitado,
 ayudante vigente y operaciones incompatibles. La preparación exige una contraseña
 guardada y ninguna confirmación inicial pendiente. La espera de tres segundos es
-cancelable. La lectura del Llavero usa `LAContext.interactionNotAllowed`: una ACL
+cancelable. La lectura del Llavero es silenciosa (`PuertaInteraccionLlavero`): una ACL
 revocada o un Llavero bloqueado producen una acción manual, sin diálogo automático.
 No se instala el ayudante en segundo plano. El servidor todavía puede pedir un
 código, con la misma ventana y lector opcional existentes.

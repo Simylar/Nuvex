@@ -1230,6 +1230,8 @@ class NuvexConfigurationTests(unittest.TestCase):
         """3.4.0 llamaba a la regla nuvex-<cuenta>. Su ayudante (versión 3) se
         sustituye por el de la 4.0 con una autorización. La de una cuenta con punto, que sudo ignora, se
         sustituye al preparar solo el ayudante, sin tocar el motor ni otras cuentas."""
+        if not (ROOT / "Nuvex" / "Nuvex.app").exists():
+            self.skipTest("Build Nuvex before running update test")
         # El ayudante que generó 3.4.0, con las comprobaciones reales de esta
         # versión: solo se simula que root es el propietario de los archivos.
         legacy = subprocess.run(["git", "-C", str(ROOT), "show", "v3.4.0:nuvexctl.sh"],

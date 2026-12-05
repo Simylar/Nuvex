@@ -324,7 +324,8 @@ python3 "$RAIZ_APP/scripts/verificar_appcast.py" "$SALIDA/appcast.xml" "$VERSION
   --canal "$CANAL_APPCAST" \
   --url-esperada "https://github.com/$REPO/releases/download/$ETIQUETA/Nuvex-$VERSION.zip" \
   --archivo "$ZIP" \
-  --directorio-archivos "$SALIDA" || falla "el appcast nuevo no cumple el contrato de actualización"
+  --directorio-archivos "$SALIDA" \
+  --minimo-sistema "$MACOS_MINIMO" || falla "el appcast nuevo no cumple el contrato de actualización"
 verificar_candidato_congelado
 
 SUMAS="$SALIDA/SHA256SUMS"

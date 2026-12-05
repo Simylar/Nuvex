@@ -67,10 +67,20 @@ base64_der() { "$O" x509 -in "$1.pem" -outform DER | base64 | tr -d '\n'; }
 
 servidor() { # variable modo cadena clave
   local salida="$T/puerto-$1"
-  python3 -I "$ROOT/tests/servidor_tls_prueba.py" "$2" "$3" "$4" > "$salida" 2>/dev/null &
-  SERVIDORES+=($!)
-  for _ in $(seq 1 50); do [ -s "$salida" ] && break; sleep 0.1; done
-  [ -s "$salida" ] || { echo "sondeo: no arrancó el servidor de prueba $1" >&2; exit 1; }
+  python3 -I "$ROOT/tests/servidor_tls_prueba.py" "$2" "$3" "$4" > "$salida" 2> "$salida.err" &
+  local pid=$!
+  SERVIDORES+=("$pid")
+  # Hasta 30 s: en una máquina de CI recién creada, Python tarda en arrancar.
+  for _ in $(seq 1 300); do
+    [ -s "$salida" ] && break
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  if [ ! -s "$salida" ]; then
+    echo "sondeo: no arrancó el servidor de prueba $1" >&2
+    sed -n '1,40p' "$salida.err" >&2
+    exit 1
+  fi
   printf -v "$1" '%s' "$(head -1 "$salida")"
 }
 # Donde las autoridades publican sus intermedios, por HTTP sin TLS.

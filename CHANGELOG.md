@@ -2,9 +2,7 @@
 
 Este archivo sigue el formato de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y Nuvex usa [versionado semántico](https://semver.org/lang/es/). Cada sección `## [X.Y.Z]` se muestra en la app como «Novedades» y se publica como notas de la versión.
 
-## [Sin publicar]
-
-Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pasa a `## [4.0.0] - AAAA-MM-DD`.
+## [4.0.0] - 2026-12-05
 
 ### Novedades
 - **Nuevo icono Hexa**: tres nodos que se completan al conectar, con el núcleo en verde cuando hay una VPN activa y una insignia con el número cuando hay varias. El sobre indica que se espera un código y el signo de admiración, que algo necesita atención. Con «Reducir movimiento» las animaciones se sustituyen por un dibujo fijo.

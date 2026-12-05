@@ -107,6 +107,7 @@ grep -qF 'openssl-$OPENSSL_VERSION receta-$RECETA_MOTOR"' "$publicador"
 grep -qF 'source "$RAIZ_APP/scripts/plataforma.sh"' "$publicador"
 grep -qF 'verificar_minimo_de_app "$APP"' "$publicador"
 grep -qF "Print :LSMinimumSystemVersion" "$publicador"
+grep -qF -- '--minimo-sistema "$MACOS_MINIMO"' "$publicador"
 eval "$(grep -F 'campo_motor() {' "$publicador")"
 [ "$(campo_motor "abc openssl-3.5.10 receta-macos-26.0" openssl-)" = 3.5.10 ]
 [ "$(campo_motor "abc openssl-3.5.10 receta-macos-26.0" receta-)" = macos-26.0 ]

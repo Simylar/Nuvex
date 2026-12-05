@@ -167,6 +167,9 @@ final class ControlRemoto {
             return .resultado(.error, vpn: info.id, motivo: .estadoNoConfirmado,
                               titulo: "No se pudo leer el estado de «\(info.nombre)»")
         }
+        // Mientras se desconecta, el túnel aún aparece activo: no está «ya
+        // conectada», y conectar ahora chocaría con la detención.
+        if let enCurso = desconexionEnCurso(vpn) { return enCurso }
         if DecisionRemota.conectar(confirmado: estadoVigente, conectada: vpn.connected) == .yaConectada {
             return .resultado(.ok, vpn: vpn.id, estado: .conectada, motivo: .yaConectada,
                               titulo: "«\(vpn.name)» ya estaba conectada",
@@ -238,6 +241,7 @@ final class ControlRemoto {
                     enviar(.evento(.codigoCorreo, vpn: vpn.id, titulo: "Código recibido por correo de \(remitente)"))
                 }
             }
+            if let enCurso = desconexionEnCurso(vpn) { return enCurso }
             switch modelo.estado(id: vpn.id) {
             case .conectada where modelo.cancelacionesSinConfirmar.contains(vpn.id):
                 // Se pidió cancelar desde la Mac y no se pudo detener: no es un
@@ -287,6 +291,14 @@ final class ControlRemoto {
     }
 
     /// Lo que impide conectar sin la persona delante.
+    /// Una desconexión pedida (en la Mac u otra orden) que aún no termina.
+    private func desconexionEnCurso(_ vpn: VPNStatus) -> Mensaje? {
+        guard modelo.desconectando.contains(vpn.id) || modelo.desconexionesAtascadas.contains(vpn.id) else { return nil }
+        return .resultado(.error, vpn: vpn.id, estado: .conectada, motivo: .operacionEnCurso,
+                          titulo: "«\(vpn.name)» se está desconectando",
+                          detalle: "Espera a que termine y vuelve a conectar.")
+    }
+
     private func impedimento(_ vpn: VPNStatus) -> Mensaje? {
         if !vpn.enabled {
             return .resultado(.uso, vpn: vpn.id, motivo: .configuracionIncompleta, titulo: "«\(vpn.name)» está oculta",

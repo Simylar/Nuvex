@@ -22,8 +22,27 @@ arbitrarios del mismo usuario.
 
 ### Capas dentro de la app
 
-`VPNModel` publica el estado en el hilo principal y aplica efectos. Las
-decisiones viven en tipos de dominio sin AppKit ni procesos, que
+`VPNModel` publica el estado en el hilo principal y aplica efectos.
+`VPNModel.swift` contiene solo el estado publicado y el arranque; cada tarea
+vive en su extensión:
+
+| Archivo | Responsabilidad |
+| --- | --- |
+| `VPNModel+Estado.swift` | Sondeo con `list`, vigencia de cada respuesta, transiciones, reconciliación tras cambios de red y estados dudosos |
+| `VPNModel+Conexion.swift` | Requisitos para conectar, inicio del intento y resolución de su resultado |
+| `VPNModel+Detencion.swift` | Cancelar un intento y desconectar, con plazo, reintento y confirmación compartida |
+| `VPNModel+Recuperacion.swift` | Recuperación automática de una caída confirmada |
+| `VPNModel+Codigo.swift` | Enlace de la ventana del código con Gmail y la cuenta de Google; lo aprendido de cada intento |
+| `VPNModel+Ayudante.swift` | Preparación del ayudante de red |
+| `VPNModel+Configuracion.swift` | Carga, guardado y restauración de conexiones |
+| `VPNModel+Avisos.swift` | VoiceOver, aviso general, caídas, autoría de asistentes y apertura de la corrección |
+
+Swift no deja que una extensión de otro archivo use miembros `private`, así
+que el estado interno es visible en el módulo. `tests/test_modelo_encapsulado.sh`
+conserva la regla anterior: fuera de esos archivos nadie lee el estado que era
+privado, nadie escribe el que era de solo lectura ni llama a pasos internos.
+
+Las decisiones viven en tipos de dominio sin AppKit ni procesos, que
 `tests/test_dominio.sh` prueba sin la Mac:
 
 - `SeguimientoCaidas` convierte consultas sucesivas en eventos: túnel activo

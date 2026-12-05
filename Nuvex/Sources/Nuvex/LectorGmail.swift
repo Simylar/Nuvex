@@ -13,7 +13,8 @@ enum LectorGmail {
         let fecha: Date
     }
 
-    /// Correos ya usados en esta sesión: un código no se usa dos veces.
+    /// Correos ya usados en esta sesión: un código no se usa dos veces. Las
+    /// reservas guardadas en los ajustes protegen lo mismo tras reiniciar.
     @MainActor private static var usados: Set<String> = []
     /// Esperas en curso por filtro (remitente), para detectar conexiones que
     /// pueden recibir el mismo correo. `intento` es el inicio del intento.
@@ -31,6 +32,8 @@ enum LectorGmail {
     /// ejercita sin Llavero, sin Google y sin tocar la cuenta compartida.
     struct Simulacion: Sendable {
         let sesion: UUID
+        /// Cuenta de Google simulada; sin ella, cada sesión es otra cuenta.
+        var cuenta: String? = nil
         let responder: @Sendable (URL) async -> (estado: Int, cuerpo: Data, retryAfter: String?)
     }
     @MainActor static var simulacion: Simulacion?
@@ -44,6 +47,36 @@ enum LectorGmail {
         return CuentaGoogle.shared.idSesion
     }
 
+    /// Cuenta con la que se consulta. Las reservas se asocian a ella y no a la
+    /// sesión: reiniciar Nuvex abre otra sesión con la misma cuenta.
+    @MainActor private static var cuentaVigente: String {
+        #if DEBUG
+        if let simulacion { return simulacion.cuenta ?? simulacion.sesion.uuidString }
+        #endif
+        return CuentaGoogle.shared.correoGuardado ?? ""
+    }
+
+    @MainActor private static func exclusionGuardada(cuenta: String) -> ExclusionReservasGmail {
+        ExclusionReservasGmail(reservas: Preferencias.shared.ajustes.reservasGmail, cuenta: cuenta)
+    }
+
+    /// Guarda la huella del mensaje antes de entregar su código. Si no se
+    /// puede guardar, el código se entrega igual: la reserva en memoria evita
+    /// repetirlo mientras Nuvex siga abierto.
+    @MainActor private static func reservarEnAjustes(_ mensaje: String, cuenta: String) -> Preferencias.ReservaCorreo {
+        Preferencias.shared.reservarCorreoGmail(cuenta: cuenta, mensaje: mensaje)
+    }
+
+    #if DEBUG
+    /// Lo que se pierde al cerrar Nuvex. Las reservas de los ajustes quedan.
+    @MainActor static func reiniciarDeMuestra() {
+        usados = []
+        esperando = [:]
+        finSinCorreo = [:]
+        cabecerasConocidas = (nil, [:])
+    }
+    #endif
+
     private static func tokenVigente() async throws -> String {
         #if DEBUG
         if await MainActor.run(body: { simulacion }) != nil { return "simulado" }
@@ -52,7 +85,7 @@ enum LectorGmail {
     }
 
     private enum Decision {
-        case reservado(Hallazgo)
+        case reservado(Hallazgo, guardado: Bool)
         case ambiguo(AtribucionCodigo.Motivo)
         case ninguno
     }
@@ -71,6 +104,8 @@ enum LectorGmail {
         /// diagnóstico pueda explicar el filtro sin registrar sus datos.
         let descartadosCabecera: Set<String>
         let descartadosFecha: Set<String>
+        /// Mensajes cuyo código ya se entregó en una sesión anterior de Nuvex.
+        let yaReservados: Set<String>
 
         var descartados: Set<String> { descartadosCabecera.union(descartadosFecha) }
     }
@@ -133,21 +168,25 @@ enum LectorGmail {
         while Date() < limite, !Task.isCancelled {
             var pausa = SoporteGmail.pausaSinCorreo(segundosTranscurridos: Date().timeIntervalSince(comienzo))
             do {
-                let sesion = await MainActor.run { sesionVigente }
+                let (sesion, cuenta) = await MainActor.run { (sesionVigente, cuentaVigente) }
                 let token = try await tokenVigente()
-                let excluir = await MainActor.run { usados }
+                let (excluir, guardadas) = await MainActor.run { (usados, exclusionGuardada(cuenta: cuenta)) }
                 // Desde el primer sondeo se miran también los correos recién
                 // llegados: el índice de búsqueda de Gmail tarda unos segundos
                 // en incluirlos y la consulta con filtro aún no los ve.
                 let busqueda = try await buscar(config, desde: desde,
                                                 excluir: inspeccion.excluidos(usados: excluir),
-                                                sesion: sesion, token: token)
+                                                reservados: guardadas, sesion: sesion, token: token)
                 inspeccion.registrarSinCodigo(busqueda.sinCodigo)
                 inspeccion.descartar(busqueda.descartados)
                 if !busqueda.descartados.isEmpty {
                     Log.escribir("gmail op=\(operacion) estado=mensajes_descartados "
                         + "cabecera=\(busqueda.descartadosCabecera.count) "
                         + "fecha=\(busqueda.descartadosFecha.count)")
+                }
+                if !busqueda.yaReservados.isEmpty {
+                    inspeccion.descartar(busqueda.yaReservados)
+                    Log.escribir("gmail op=\(operacion) estado=mensaje_ya_reservado cantidad=\(busqueda.yaReservados.count)")
                 }
                 if !busqueda.sinCodigo.isEmpty {
                     let mayor = busqueda.sinCodigo.map { inspeccion.lecturas(de: $0) }.max() ?? 0
@@ -166,8 +205,11 @@ enum LectorGmail {
                 // consumir el mismo correo ni cambiar la decisión entre medias,
                 // y una respuesta de una sesión anterior no decide nada.
                 let decision = await MainActor.run { () -> Decision in
-                    guard !Task.isCancelled, sesionVigente == sesion else { return .ninguno }
-                    let disponibles = busqueda.hallazgos.filter { !usados.contains($0.id) }
+                    guard !Task.isCancelled, sesionVigente == sesion, cuentaVigente == cuenta else { return .ninguno }
+                    // Las reservas se releen aquí: otra instancia pudo guardar
+                    // una mientras se descargaba el mensaje.
+                    let guardadas = exclusionGuardada(cuenta: cuenta)
+                    let disponibles = busqueda.hallazgos.filter { !usados.contains($0.id) && !guardadas.contiene($0.id) }
                     let otros = AtribucionCodigo.otrosIntentos(
                         filtro: filtro, intento: desde,
                         enBusqueda: esperando.filter { $0.key != clave }.map(\.value),
@@ -179,9 +221,20 @@ enum LectorGmail {
                         finIntentoAnterior: anterior, desde: desde) {
                         return .ambiguo(motivo)
                     }
-                    guard let hallazgo = disponibles.first else { return .ninguno }
-                    usados.insert(hallazgo.id)
-                    return .reservado(hallazgo)
+                    // La reserva guardada es la que decide: otra instancia de
+                    // Nuvex pudo usar el mismo correo hace un instante.
+                    for hallazgo in disponibles {
+                        usados.insert(hallazgo.id)
+                        switch reservarEnAjustes(hallazgo.id, cuenta: cuenta) {
+                        case .yaReservada:
+                            Log.escribir("gmail op=\(operacion) estado=mensaje_ya_reservado cantidad=1")
+                        case .reservada:
+                            return .reservado(hallazgo, guardado: true)
+                        case .noGuardada:
+                            return .reservado(hallazgo, guardado: false)
+                        }
+                    }
+                    return .ninguno
                 }
                 switch decision {
                 case .ninguno:
@@ -189,7 +242,8 @@ enum LectorGmail {
                 case .ambiguo(let motivo):
                     Log.escribir("gmail op=\(operacion) estado=codigo_ambiguo motivo=\(motivo.diagnostico)")
                     return .ambiguo(motivo)
-                case .reservado(let hallazgo):
+                case .reservado(let hallazgo, let guardado):
+                    Log.escribir("gmail op=\(operacion) estado=\(guardado ? "reserva_guardada" : "reserva_no_guardada")")
                     Log.escribir("gmail op=\(operacion) estado=codigo_encontrado segundos=\(Int(Date().timeIntervalSince(comienzo)))")
                     let mensaje = await MainActor.run { () -> MensajeCodigoGmail? in
                         #if DEBUG
@@ -293,6 +347,7 @@ enum LectorGmail {
     }
 
     private static func buscar(_ config: ConfigCorreo, desde: Date, excluir: Set<String>,
+                               reservados: ExclusionReservasGmail,
                                sesion: UUID, token: String) async throws -> Busqueda {
         let consulta = ExtractorCodigo.consultaGmail(remitente: config.remitente, asunto: config.asunto, desde: desde)
         var hallazgos: [Hallazgo] = []
@@ -302,8 +357,10 @@ enum LectorGmail {
         async let filtradosPendientes = listar(consulta, token: token)
         async let recientesPendientes = listar(nil, maximo: 25, token: token)
         let (filtrados, recientes) = try await (filtradosPendientes, recientesPendientes)
+        // Lo ya usado se descarta antes de pedir cabeceras o contenido.
+        let yaReservados = Set((filtrados + recientes).filter { !excluir.contains($0) && reservados.contiene($0) })
         let candidatos = SoporteGmail.candidatos(
-            filtrados: filtrados, recientes: recientes, excluidos: excluir,
+            filtrados: filtrados, recientes: recientes, excluidos: excluir.union(yaReservados),
             desdeMinimaRecientes: desde.addingTimeInterval(-30)
         )
         let adicionales = candidatos.filter { $0.desdeMinima != nil }
@@ -368,7 +425,8 @@ enum LectorGmail {
         return Busqueda(hallazgos: hallazgos.sorted { $0.fecha > $1.fecha },
                         sinCodigo: sinCodigo,
                         descartadosCabecera: descartadosCabecera,
-                        descartadosFecha: descartadosFecha)
+                        descartadosFecha: descartadosFecha,
+                        yaReservados: yaReservados)
     }
 
     private struct RecorridoRecientes {

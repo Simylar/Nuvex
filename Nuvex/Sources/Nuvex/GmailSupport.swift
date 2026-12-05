@@ -331,3 +331,14 @@ enum TextoLectura {
         }
     }
 }
+
+/// Lo que el lector necesita para descartar mensajes ya usados sin volver a
+/// leer los ajustes en cada candidato.
+struct ExclusionReservasGmail: Sendable {
+    let reservas: ReservasGmail?
+    let cuenta: String
+
+    func contiene(_ mensaje: String) -> Bool {
+        reservas?.contiene(cuenta: cuenta, mensaje: mensaje) ?? false
+    }
+}

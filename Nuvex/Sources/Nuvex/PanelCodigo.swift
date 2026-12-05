@@ -301,7 +301,8 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     /// vuelve a estar conectada, se resuelvan donde se resuelvan.
     static func dependeDeLaCuenta(_ problema: ProblemaGmail) -> Bool {
         switch problema {
-        case .llaveroNoDisponible, .sesionCaducada, .sinCuenta, .inicioPendiente, .sinPermiso, .clienteNoValido: return true
+        case .llaveroNoDisponible, .cuentaDanada, .sesionCaducada, .sinCuenta, .inicioPendiente, .sinPermiso,
+             .clienteNoValido: return true
         default: return false
         }
     }

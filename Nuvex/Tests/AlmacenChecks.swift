@@ -15,6 +15,7 @@ struct AlmacenChecks {
         comprobarSinClaveNoSeRegenera()
         comprobarAlmacenVacioConClaveSinComprobar()
         comprobarClaveIncorrecta()
+        comprobarEntradaDanada()
         comprobarMigracionDesde3x()
         comprobarRetirados()
         comprobarArchivoIlegible()
@@ -205,6 +206,58 @@ struct AlmacenChecks {
         precondition(reabierto.actualizar(clave("nuvex.oficina"), cambios: [kSecValueData as String: Data("x".utf8)]) == errSecDecode)
         precondition(alta(reabierto, "nuvex.escuela", "x") == errSecDecode)
         precondition(contenido(reabierto) == antes, "con una clave incorrecta no se escribe nada")
+    }
+
+    /// Una sola entrada dañada no vuelve ilegible el almacén: las demás se
+    /// leen y volver a guardar esa contraseña la sustituye sin abrirla.
+    static func comprobarEntradaDanada() {
+        let almacen = almacenNuevo()
+        precondition(alta(almacen, "nuvex.oficina", "secreto-ficticio-4") == errSecSuccess)
+        precondition(alta(almacen, "nuvex.escuela", "secreto-ficticio-5") == errSecSuccess)
+        var json = try! JSONSerialization.jsonObject(with: contenido(almacen)!) as! [String: Any]
+        var elementos = json["elementos"] as! [[String: Any]]
+        let indice = elementos.firstIndex { $0["servicio"] as? String == "nuvex.oficina" }!
+        var sellado = Data(base64Encoded: elementos[indice]["sellado"] as! String)!
+        sellado[sellado.count / 2] ^= 0xFF
+        elementos[indice]["sellado"] = sellado.base64EncodedString()
+        json["elementos"] = elementos
+        try! JSONSerialization.data(withJSONObject: json).write(to: almacen.ruta)
+        let reabierto = AlmacenSecretos(ruta: almacen.ruta)
+        precondition(leer(reabierto, "nuvex.oficina").0 == errSecDecode, "la entrada dañada no se acepta")
+        precondition(leer(reabierto, "nuvex.escuela") == (errSecSuccess, "secreto-ficticio-5"), "las demás se leen")
+        precondition(!reabierto.ilegible, "una entrada dañada no vuelve ilegible el almacén")
+        precondition(reabierto.entradaDanada(clave("nuvex.oficina")), "se reconoce la entrada dañada")
+        precondition(!reabierto.entradaDanada(clave("nuvex.escuela")), "las sanas no cuentan como dañadas")
+        precondition(!reabierto.entradaDanada(clave("nuvex.ausente")), "lo que no existe no está dañado")
+        precondition(reabierto.actualizar(clave("nuvex.oficina"),
+                                          cambios: [kSecValueData as String: Data("nuevo-ficticio".utf8)]) == errSecSuccess)
+        precondition(leer(reabierto, "nuvex.oficina") == (errSecSuccess, "nuevo-ficticio"),
+                     "volver a guardarla la recupera")
+        precondition(!reabierto.entradaDanada(clave("nuvex.oficina")))
+        // El borrado de una entrada dañada es condicional: si otra instancia
+        // la sustituyó por una sana mientras se confirmaba, se conserva.
+        precondition(reabierto.borrarSiDanada(clave("nuvex.oficina")) == errSecDuplicateItem)
+        precondition(leer(reabierto, "nuvex.oficina") == (errSecSuccess, "nuevo-ficticio"))
+        precondition(reabierto.borrarSiDanada(clave("nuvex.ausente")) == errSecItemNotFound)
+        var otraVez = try! JSONSerialization.jsonObject(with: contenido(reabierto)!) as! [String: Any]
+        var lista = otraVez["elementos"] as! [[String: Any]]
+        let posicion = lista.firstIndex { $0["servicio"] as? String == "nuvex.oficina" }!
+        var alterado = Data(base64Encoded: lista[posicion]["sellado"] as! String)!
+        alterado[alterado.count / 2] ^= 0xFF
+        lista[posicion]["sellado"] = alterado.base64EncodedString()
+        otraVez["elementos"] = lista
+        try! JSONSerialization.data(withJSONObject: otraVez).write(to: reabierto.ruta)
+        precondition(reabierto.borrarSiDanada(clave("nuvex.oficina")) == errSecSuccess)
+        precondition(leer(reabierto, "nuvex.oficina").0 == errSecItemNotFound, "borrada y retirada")
+        precondition(leer(reabierto, "nuvex.escuela") == (errSecSuccess, "secreto-ficticio-5"), "las demás se conservan")
+        // Lo que se abre pero no tiene el contenido esperado también está dañado.
+        precondition(reabierto.borrarSiDanada(clave("nuvex.escuela")) == errSecDuplicateItem)
+        precondition(reabierto.borrarSiDanada(clave("nuvex.escuela")) { $0 == Data("otro".utf8) } == errSecSuccess)
+        precondition(leer(reabierto, "nuvex.escuela").0 == errSecItemNotFound)
+        // Con el almacén entero ilegible no se afirma que sea una sola entrada.
+        try! Data("{".utf8).write(to: almacen.ruta)
+        let roto = AlmacenSecretos(ruta: almacen.ruta)
+        precondition(roto.ilegible && !roto.entradaDanada(clave("nuvex.escuela")))
     }
 
     static func comprobarMigracionDesde3x() {

@@ -100,6 +100,8 @@ linea_guardia_restauracion="$(grep -nF 'nuvex_estado_operacion_vpn "$COMANDO_INS
 linea_cierre_restauracion="$(grep -nF 'nuvex_cerrar_app "$DESTINO"' "$restaurador" | tail -1 | cut -d: -f1)"
 linea_reabrir_restauracion="$(grep -nF 'REABRIR_TRAS_FALLO=true' "$restaurador" | cut -d: -f1)"
 linea_reemplazo_restauracion="$(grep -nF 'nuvex_preparar_reemplazo "$FUENTE" "$DESTINO"' "$restaurador" | cut -d: -f1)"
+linea_datos_restauracion="$(grep -nF 'ACEPTAR_INCOMPATIBLES; then' "$restaurador" | cut -d: -f1)"
+[ -n "$linea_datos_restauracion" ] && [ "$linea_datos_restauracion" -lt "$linea_cierre_restauracion" ]
 [ "$linea_permiso_restauracion" -lt "$linea_guardia_restauracion" ]
 [ "$linea_guardia_restauracion" -lt "$linea_cierre_restauracion" ]
 [ "$linea_reabrir_restauracion" -lt "$linea_reemplazo_restauracion" ]

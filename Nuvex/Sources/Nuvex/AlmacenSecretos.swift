@@ -337,6 +337,50 @@ final class AlmacenSecretos: @unchecked Sendable {
         } ?? nil
     }
 
+    /// Solo esta entrada está dañada: el almacén se lee, la clave le
+    /// corresponde y abre el archivo, pero no esta entrada. Reescribirla o
+    /// borrarla no toca las demás. Nunca pide permiso: si la clave no está
+    /// disponible sin diálogos, no se puede afirmar y responde false.
+    func entradaDanada(_ clave: Clave) -> Bool {
+        guard case .valido(let archivo) = leer(),
+              let elemento = archivo.elementos.first(where: { $0.servicio == clave.servicio && $0.cuenta == clave.cuenta })
+        else { return false }
+        for intento in 0..<2 {
+            guard case .success(let maestra) = obtenerClave(contexto: sinInteraccion(), crear: false) else { return false }
+            if abrir(elemento.sellado, clave: clave, maestra: maestra) != nil { return false }
+            // Como al leer: la clave en memoria puede ser de un almacén que
+            // otra instancia creó de nuevo. Se confirma con la del Llavero.
+            guard intento == 0, olvidarClave(si: maestra) else { return true }
+        }
+        return true
+    }
+
+    /// Borra la entrada solo si, bajo el bloqueo del archivo, sigue dañada:
+    /// la clave del almacén no la abre o lo que contiene no es `valido`. Si
+    /// otra instancia la sustituyó por una sana mientras la persona
+    /// confirmaba, no se toca y responde `errSecDuplicateItem`. Sin
+    /// interacción: si falta la clave, no borra.
+    func borrarSiDanada(_ clave: Clave, valido: (Data) -> Bool = { _ in true }) -> OSStatus {
+        guard case .success(let maestra) = obtenerClave(contexto: sinInteraccion(), crear: false) else {
+            return errSecInteractionNotAllowed
+        }
+        let estado = modificar(maestra: maestra, contexto: sinInteraccion()) { archivo in
+            guard let elemento = archivo.elementos.first(where: { $0.servicio == clave.servicio && $0.cuenta == clave.cuenta })
+            else { return errSecItemNotFound }
+            if let datos = abrir(elemento.sellado, clave: clave, maestra: maestra), valido(datos) {
+                return errSecDuplicateItem
+            }
+            archivo.elementos.removeAll { $0.servicio == clave.servicio && $0.cuenta == clave.cuenta }
+            if !archivo.retirados.contains(clave) { archivo.retirados.append(clave) }
+            return errSecSuccess
+        }
+        guard estado == errSecSuccess else { return estado == Self.claveObsoleta ? errSecDecode : estado }
+        // Como al borrar: una copia de 3.x que quede tampoco debe volver.
+        _ = LlaveroBase.borrar([kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: clave.servicio, kSecAttrAccount as String: clave.cuenta])
+        return errSecSuccess
+    }
+
     /// El almacén existe y no se puede leer o descifrar con la clave actual.
     var ilegible: Bool {
         switch leer() {

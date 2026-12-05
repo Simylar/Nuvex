@@ -9,6 +9,9 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
     case sinCuenta
     /// No se pudo leer la sesión guardada; no demuestra un fallo de Google.
     case llaveroNoDisponible
+    /// La cuenta guardada está dañada: permitir no la arregla, hay que
+    /// configurarla de nuevo.
+    case cuentaDanada
     case inicioPendiente
     case remitenteNoConfigurado
     /// El cliente OAuth no es válido (`invalid_client`, `unauthorized_client`).
@@ -39,6 +42,7 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
         case .sesionCaducada: return "La sesión de Google caducó"
         case .sinCuenta: return "No hay ninguna cuenta de Google conectada"
         case .llaveroNoDisponible: return "Nuvex necesita tu permiso para leer Gmail"
+        case .cuentaDanada: return "No se pudo leer tu cuenta de Google"
         case .inicioPendiente: return "Falta completar el inicio de sesión"
         case .remitenteNoConfigurado: return "Falta el remitente del código"
         case .clienteNoValido: return "Google no aceptó la configuración importada"
@@ -56,6 +60,7 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
         case .sesionCaducada: return "sesion_caducada"
         case .sinCuenta: return "sin_cuenta"
         case .llaveroNoDisponible: return "llavero_no_disponible"
+        case .cuentaDanada: return "cuenta_danada"
         case .inicioPendiente: return "inicio_pendiente"
         case .remitenteNoConfigurado: return "remitente_no_configurado"
         case .clienteNoValido: return "cliente_no_valido"
@@ -75,6 +80,8 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
             return "Conecta tu cuenta en Ajustes › Cuenta de Google para que Nuvex lea el código."
         case .llaveroNoDisponible:
             return "Pulsa Permitir… y acepta el aviso de macOS. Tu cuenta de Google se conserva; no hace falta volver a iniciar sesión."
+        case .cuentaDanada:
+            return "Configúrala de nuevo en Ajustes › Códigos por correo para leer códigos. Mientras tanto, puedes escribirlos al conectar."
         case .inicioPendiente:
             return "Completa el inicio de sesión en el navegador y vuelve a buscar el código."
         case .remitenteNoConfigurado:
@@ -99,7 +106,8 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
 
     var accion: Accion {
         switch self {
-        case .sesionCaducada, .sinCuenta, .llaveroNoDisponible, .inicioPendiente, .clienteNoValido, .sinPermiso: return .cuentaGoogle
+        case .sesionCaducada, .sinCuenta, .llaveroNoDisponible, .cuentaDanada, .inicioPendiente, .clienteNoValido, .sinPermiso:
+            return .cuentaGoogle
         case .remitenteNoConfigurado: return .conexion
         case .apiDesactivada: return .activarAPI
         case .limite, .sinRed, .servidor: return .reintentar

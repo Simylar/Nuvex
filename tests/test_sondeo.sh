@@ -117,6 +117,8 @@ servidor P_FABRICA fortinet fgt-cadena.pem fgt.key
 servidor P_REDIRIGE redirige valida-cadena.pem valida.key
 servidor P_TROZOS trozos valida-cadena.pem valida.key
 servidor P_CORTADA cortada valida-cadena.pem valida.key
+servidor P_FORTI_TROZOS forti-trozos valida-cadena.pem valida.key
+servidor P_SIN_FIN sin-fin valida-cadena.pem valida.key
 servidor P_MUDO mudo - -
 servidor P_COMPLETABLE fortinet completable.pem completable.key
 servidor P_COMPLETABLE_P7 fortinet completable-p7.pem completable-p7.key
@@ -167,6 +169,8 @@ compara web             true  no   "$P_WEB"        ca     "$T/raiz.pem"
 compara redirige        true  dudoso "$P_REDIRIGE" ca     "$T/raiz.pem"
 compara trozos          true  no   "$P_TROZOS"     ca     "$T/raiz.pem"
 compara cortada         true  dudoso "$P_CORTADA"  ca     "$T/raiz.pem"
+compara forti-trozos    true  si   "$P_FORTI_TROZOS" ca  "$T/raiz.pem"
+compara sin-fin         true  dudoso "$P_SIN_FIN"  ca     "$T/raiz.pem"
 compara incompleta      false null "$P_INCOMPLETO" ca     "$T/raiz.pem"
 compara caducada        false null "$P_CADUCADA"   ca     "$T/raiz.pem"
 compara otro-nombre     false null "$P_OTRO"       ca     "$T/raiz.pem"

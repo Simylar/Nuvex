@@ -37,6 +37,132 @@ struct SecurityPreferencesChecks {
         body(defaults)
     }
 
+    /// Solo la cuenta de Google está dañada: no se ofrece un permiso que no
+    /// la arregla, se puede seguir escribiendo el código y, tras confirmarlo,
+    /// se borra solo esa entrada y se vuelve a iniciar sesión.
+    @MainActor
+    private static func comprobarCuentaDanada() async {
+        let nuvex = ClienteGoogle(id: "nuvex.apps.googleusercontent.com", secreto: "integrado")!
+        let sana = Data(#"{"clienteID":"propio.apps.googleusercontent.com","secreto":"ficticio","tokenRenovacion":"ficticio","correo":"prueba@example.invalid"}"#.utf8)
+        var lectura: (datos: Data?, estado: OSStatus) = (nil, CuentaGoogle.estadoEntradaDanada)
+        var borrados = 0
+        var borradoResponde = false
+        var tokens = 0
+        let cuenta = CuentaGoogle(lectorLlavero: { _ in lectura },
+                                  escritorLlavero: { _ in false },
+                                  borradorLlavero: { preconditionFailure("una cuenta dañada no se cierra ni se olvida") },
+                                  borradorCuentaDanada: { borrados += 1; return borradoResponde },
+                                  pedirTokens: { _ in tokens += 1; return [:] },
+                                  abrirNavegador: { _ in true }, revocarToken: { _ in nil }, clienteNuvex: nuvex)
+        precondition(cuenta.estado == .danada && cuenta.problemaParaLeerCorreo == .cuentaDanada)
+        precondition(ProblemaGmail.cuentaDanada.definitivo && ProblemaGmail.cuentaDanada.accion == .cuentaGoogle)
+        precondition(!cuenta.necesitaPermiso && !cuenta.listaParaIniciar, "permitir no la arregla")
+        let permitida = await cuenta.permitirLectura()
+        precondition(!permitida)
+        precondition(cuenta.iniciarSesion() == nil, "sin confirmar no se pisa la cuenta guardada")
+        let importado = await cuenta.guardarCliente(id: "otro.apps.googleusercontent.com", secreto: "ficticio")
+        precondition(!importado)
+        do { _ = try await cuenta.tokenAcceso(); preconditionFailure("no debe contactar a Google") }
+        catch let fallo as ProblemaGmail { precondition(fallo == .cuentaDanada) }
+        catch { preconditionFailure("\(error)") }
+        precondition(tokens == 0)
+        let cerrada = await cuenta.cerrarSesion()
+        precondition(!cerrada && borrados == 0, "cerrar sesión no borra una cuenta dañada")
+
+        // Si no se puede borrar, se explica y sigue dañada.
+        let fallida = await cuenta.configurarDeNuevo()
+        precondition(!fallida && borrados == 1 && cuenta.estado == .danada && cuenta.error != nil)
+        // El borrado es condicional (ver AlmacenChecks): si otra instancia ya
+        // la sustituyó por una sana, se conserva y se usa al releer.
+        lectura = (sana, errSecSuccess)
+        let resuelta = await cuenta.configurarDeNuevo()
+        precondition(resuelta && borrados == 2 && cuenta.estado == .conectada("prueba@example.invalid")
+                     && cuenta.error == nil, "tras borrar se relee la cuenta vigente")
+        let yaSana = await cuenta.configurarDeNuevo()
+        precondition(!yaSana && borrados == 2, "una cuenta sana no se configura de nuevo")
+        let otra = CuentaGoogle(lectorLlavero: { _ in lectura },
+                                escritorLlavero: { _ in false },
+                                borradorLlavero: { false },
+                                borradorCuentaDanada: { borrados += 1; return borradoResponde },
+                                abrirNavegador: { _ in true }, revocarToken: { _ in nil }, clienteNuvex: nuvex)
+        lectura = (Data("no es una cuenta".utf8), errSecSuccess)
+        otra.recuperarDelLlavero(interactivo: false)
+        precondition(otra.estado == .danada, "lo que se abre pero no es una cuenta también está dañado")
+        lectura = (sana, errSecSuccess)
+        let releida = await otra.configurarDeNuevo()
+        precondition(releida && borrados == 3 && otra.estado == .conectada("prueba@example.invalid"))
+        // Sigue dañada al confirmarlo: se borra solo esa entrada y queda
+        // lista para iniciar sesión con el cliente de Nuvex.
+        lectura = (nil, CuentaGoogle.estadoEntradaDanada)
+        borradoResponde = true
+        let tercera = CuentaGoogle(lectorLlavero: { _ in lectura },
+                                   escritorLlavero: { _ in false },
+                                   borradorLlavero: { false },
+                                   borradorCuentaDanada: { borrados += 1; lectura = (nil, errSecItemNotFound); return borradoResponde },
+                                   abrirNavegador: { _ in true }, revocarToken: { _ in nil }, clienteNuvex: nuvex)
+        let recuperada = await tercera.configurarDeNuevo()
+        precondition(recuperada && borrados == 4 && tercera.estado == .desconectada && tercera.error == nil)
+        precondition(tercera.listaParaIniciar && tercera.problemaParaLeerCorreo == .sinCuenta)
+
+        // Con el almacén real (aislado): una entrada de Google alterada se
+        // reconoce como dañada sin tocar la contraseña de una conexión, y
+        // configurarla de nuevo borra solo esa entrada.
+        precondition(EntornoNuvex.aislado, "esta prueba no toca el almacén real")
+        func consulta(_ servicio: String, _ cuenta: String) -> [String: Any] {
+            [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: servicio,
+             kSecAttrAccount as String: cuenta]
+        }
+        func alta(_ servicio: String, _ cuenta: String, _ datos: Data) {
+            var elemento = consulta(servicio, cuenta)
+            elemento[kSecValueData as String] = datos
+            _ = LlaveroSistema.borrar(consulta(servicio, cuenta))
+            precondition(LlaveroSistema.agregar(elemento) == errSecSuccess)
+        }
+        alta("nuvex.google", "cuenta", sana)
+        alta("nuvex.prueba-danada", "persona", Data("secreto-ficticio".utf8))
+        defer {
+            _ = LlaveroSistema.borrar(consulta("nuvex.google", "cuenta"))
+            _ = LlaveroSistema.borrar(consulta("nuvex.prueba-danada", "persona"))
+        }
+        let ruta = AlmacenSecretos.compartido.ruta
+        var json = try! JSONSerialization.jsonObject(with: Data(contentsOf: ruta)) as! [String: Any]
+        var elementos = json["elementos"] as! [[String: Any]]
+        let indice = elementos.firstIndex { $0["servicio"] as? String == "nuvex.google" }!
+        var sellado = Data(base64Encoded: elementos[indice]["sellado"] as! String)!
+        sellado[sellado.count / 2] ^= 0xFF
+        elementos[indice]["sellado"] = sellado.base64EncodedString()
+        json["elementos"] = elementos
+        try! JSONSerialization.data(withJSONObject: json).write(to: ruta)
+        let real = CuentaGoogle(clienteNuvex: nuvex)
+        await real.esperarComprobacion()
+        precondition(real.estado == .danada, "la entrada alterada es una cuenta dañada: \(real.estado)")
+        let recuperadaReal = await real.configurarDeNuevo()
+        precondition(recuperadaReal && real.estado == .desconectada)
+        var resultado: CFTypeRef?
+        var lecturaVPN = consulta("nuvex.prueba-danada", "persona")
+        lecturaVPN[kSecReturnData as String] = true
+        precondition(LlaveroSistema.copiar(lecturaVPN, &resultado) == errSecSuccess
+                     && resultado as? Data == Data("secreto-ficticio".utf8), "las demás contraseñas se conservan")
+        resultado = nil
+        var lecturaGoogle = consulta("nuvex.google", "cuenta")
+        lecturaGoogle[kSecReturnData as String] = true
+        precondition(LlaveroSistema.copiar(lecturaGoogle, &resultado) == errSecItemNotFound, "la cuenta dañada se borró")
+        // Se descifra, pero no es una cuenta: también se puede configurar de nuevo.
+        alta("nuvex.google", "cuenta", Data("no es una cuenta".utf8))
+        let invalida = CuentaGoogle(clienteNuvex: nuvex)
+        await invalida.esperarComprobacion()
+        precondition(invalida.estado == .danada)
+        let recuperadaInvalida = await invalida.configurarDeNuevo()
+        precondition(recuperadaInvalida && invalida.estado == .desconectada, "el contenido inválido no deja la cuenta sin salida")
+        // Una cuenta sana no se borra aunque se pida (otra instancia la sustituyó).
+        alta("nuvex.google", "cuenta", Data("no es una cuenta".utf8))
+        let sustituida = CuentaGoogle(clienteNuvex: nuvex)
+        await sustituida.esperarComprobacion()
+        alta("nuvex.google", "cuenta", sana)
+        let conservada = await sustituida.configurarDeNuevo()
+        precondition(conservada && sustituida.estado == .conectada("prueba@example.invalid"), "la cuenta sana se conserva")
+    }
+
     @MainActor
     static func main() async throws {
         withDefaults { defaults in
@@ -139,11 +265,14 @@ struct SecurityPreferencesChecks {
         let ausente = CuentaGoogle(lectorLlavero: { _ in (nil, errSecItemNotFound) })
         precondition(ausente.estado == .sinCliente)
         precondition(ausente.problemaParaLeerCorreo == .sinCuenta)
-        let corrupta = CuentaGoogle(lectorLlavero: { _ in (Data("invalido".utf8), errSecSuccess) })
-        precondition(corrupta.estado == .llaveroNoDisponible(errSecDecode))
-        precondition(!corrupta.necesitaPermiso, "un almacén que no se descifra no se arregla permitiendo")
-        let corruptaPermitida = await corrupta.permitirLectura()
-        precondition(!corruptaPermitida)
+        let ilegible = CuentaGoogle(lectorLlavero: { _ in (nil, errSecDecode) })
+        precondition(ilegible.estado == .llaveroNoDisponible(errSecDecode))
+        precondition(!ilegible.necesitaPermiso, "un almacén que no se descifra no se arregla permitiendo")
+        let ilegiblePermitida = await ilegible.permitirLectura()
+        precondition(!ilegiblePermitida)
+        let ilegibleRecuperada = await ilegible.configurarDeNuevo()
+        precondition(!ilegibleRecuperada, "con el almacén entero ilegible no se borra la cuenta")
+        await comprobarCuentaDanada()
 
         // Un solo permiso: cuando la clave del almacén queda disponible
         // (Permitir… del panel o la contraseña al conectar), la sesión se
@@ -202,20 +331,27 @@ struct SecurityPreferencesChecks {
         }, escritorLlavero: { _ in true }, borradorLlavero: { borrados += 1; return true },
             abrirNavegador: { _ in preconditionFailure("la prueba no debe abrir el navegador") },
             revocarToken: { _ in alRevocar?(); return "aviso de la sesión anterior" })
-        alRevocar = { cambioDuranteCierre.iniciarSesion() }
+        // Mientras Google retira el acceso no empieza otra sesión: una
+        // revocación tardía podría anular la nueva.
+        var rechazadoAlOlvidar = false
+        alRevocar = {
+            rechazadoAlOlvidar = cambioDuranteCierre.iniciarSesion() == nil && !cambioDuranteCierre.listaParaIniciar
+        }
         await cambioDuranteCierre.olvidarCliente()
-        let conservaInicio = cambioDuranteCierre.clienteID != nil && cambioDuranteCierre.estado == .esperandoNavegador
-        cambioDuranteCierre.cancelarInicio()
         alRevocar = nil
-        precondition(conservaInicio && borrados == 0, "una respuesta de cierre anterior no debe borrar un cliente con un inicio nuevo en curso")
-        precondition(cambioDuranteCierre.error != "aviso de la sesión anterior", "una revocación anterior no debe sobrescribir el error de un inicio nuevo")
+        precondition(rechazadoAlOlvidar && borrados == 1 && cambioDuranteCierre.estado != .esperandoNavegador
+                     && !cambioDuranteCierre.revocandoAnterior,
+                     "al olvidar la cuenta no empieza otra sesión hasta terminar la revocación; después se olvida")
         cambioDuranteCierre.recuperarDelLlavero(interactivo: false)
-        alRevocar = { cambioDuranteCierre.iniciarSesion() }
+        var rechazadoAlCerrar = false
+        alRevocar = {
+            rechazadoAlCerrar = cambioDuranteCierre.iniciarSesion() == nil && !cambioDuranteCierre.listaParaIniciar
+        }
         let cierreLocal = await cambioDuranteCierre.cerrarSesion()
-        let respetaInicio = cambioDuranteCierre.estado == .esperandoNavegador && cambioDuranteCierre.error == nil
-        cambioDuranteCierre.cancelarInicio()
         alRevocar = nil
-        precondition(cierreLocal && respetaInicio, "el aviso de una revocación obsoleta no debe publicarse durante el inicio nuevo")
+        precondition(cierreLocal && rechazadoAlCerrar && cambioDuranteCierre.estado != .esperandoNavegador
+                     && cambioDuranteCierre.error == "aviso de la sesión anterior" && !cambioDuranteCierre.revocandoAnterior,
+                     "al cerrar sesión no empieza otra hasta terminar la revocación, y su aviso se publica")
         try await comprobarOperacionGlobal()
         try await comprobarRespuestasGoogle()
         try await comprobarLecturaLlaveroEnSegundoPlano()

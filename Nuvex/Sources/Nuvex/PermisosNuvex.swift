@@ -292,6 +292,7 @@ struct SeccionPermisosNuvex: View {
         switch cuenta.estado {
         case .sinCliente: return "Opcional · falta configurar Google"
         case .llaveroNoDisponible: return "No se pudo leer la cuenta guardada; recupera el acceso al Llavero"
+        case .danada: return "La cuenta guardada está dañada; configúrala de nuevo"
         case .desconectada: return "Sin sesión; inicia sesión con Google"
         case .esperandoNavegador: return "Completa el inicio de sesión en el navegador"
         case .caducada: return "Sesión vencida o revocada; vuelve a iniciar sesión"

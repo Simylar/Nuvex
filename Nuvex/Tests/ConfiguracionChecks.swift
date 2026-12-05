@@ -275,6 +275,10 @@ struct ConfiguracionChecks {
         precondition(estado.pendientes.first?.destino == .iniciarSesionGoogle)
         estado.problemaCuenta = .llaveroNoDisponible
         precondition(estado.pendientes.first?.destino == .recuperarCuentaGoogle)
+        // Una cuenta dañada no se arregla con «Permitir…»: lleva a configurarla de nuevo.
+        estado.problemaCuenta = .cuentaDanada
+        precondition(estado.pendientes.first.map { ($0.destino, $0.accion) } ?? (.cuentaGoogle, "")
+                     == (.cuentaGoogle, "Configurar de nuevo…"))
         estado.problemaCuenta = .sinCuenta
         estado.correo = [perfil.id: ConfigCorreo(remitente: " ")]
         precondition(estado.pendientes.first { $0.id == "remitente.\(perfil.id)" }?.destino == .campo(perfil.id, .remitente))

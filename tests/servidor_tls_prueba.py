@@ -9,7 +9,10 @@ Modos:
   redirige  una web que redirige todo a otra página: no basta para decir que
             no es una VPN Fortinet.
   trozos    una web que responde 404 por trozos (chunked), completa.
+  forti-trozos  un FortiGate que responde por trozos y parte la marca
+            «<info» entre dos de ellos.
   cortada   igual, pero cierra TLS limpiamente antes del trozo final.
+  sin-fin   igual, con el trozo final pero sin la línea vacía que cierra.
   mudo      acepta la conexión y nunca responde (servidor lento).
   publica   HTTP sin TLS: sirve los archivos de DIRECTORIO, como la dirección
             caIssuers de una autoridad que publica sus intermedios.
@@ -73,7 +76,7 @@ class Trozos(Fortinet):
     def do_GET(self):
         self.wfile.write(b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\n"
                          b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
-                         b"14\r\n<html>No encontrado\r\n")
+                         b"13\r\n<html>No encontrado\r\n")
         if not self.cortar:
             self.wfile.write(b"0\r\n\r\n")
         self.wfile.flush()
@@ -86,6 +89,42 @@ class Trozos(Fortinet):
 
 class Cortada(Trozos):
     cortar = True
+
+
+class SinFin(Trozos):
+    """Envía «0\\r\\n» y cierra: falta la línea vacía final."""
+    cortar = True
+
+    def do_GET(self):
+        self.wfile.write(b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\n"
+                         b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                         b"13\r\n<html>No encontrado\r\n0\r\n")
+        self.wfile.flush()
+        self.close_connection = True
+        try:
+            self.connection.unwrap()
+        except (OSError, ssl.SSLError):
+            pass
+
+
+class FortiTrozos(Fortinet):
+    """Respuestas válidas por trozos: los límites parten «<info» y «<api»."""
+
+    def do_GET(self):
+        if self.path == "/remote/info":
+            estado, trozos = b"200 OK", [b'<?xml version="1.0"?><in', b'fo><ap',
+                                         b'i encmethod="0" salt="00000000"/></info>']
+        else:
+            estado, trozos = b"404 Not Found", [b"<html>No ", b"encontrado</html>"]
+        cuerpo = b"".join(b"%x;ext=1\r\n%s\r\n" % (len(t), t) for t in trozos) + b"0\r\nX-Fin: 1\r\n\r\n"
+        self.wfile.write(b"HTTP/1.1 " + estado + b"\r\nContent-Type: text/xml\r\n"
+                         b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n" + cuerpo)
+        self.wfile.flush()
+        self.close_connection = True
+        try:
+            self.connection.unwrap()
+        except (OSError, ssl.SSLError):
+            pass
 
 
 class Publica(http.server.BaseHTTPRequestHandler):
@@ -134,7 +173,8 @@ def main():
         servidor.serve_forever()
         return
     manejador = {"fortinet": Fortinet, "web": Web, "redirige": Redirige,
-                  "trozos": Trozos, "cortada": Cortada}[modo]
+                  "trozos": Trozos, "cortada": Cortada,
+                  "forti-trozos": FortiTrozos, "sin-fin": SinFin}[modo]
     servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), manejador)
     contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     contexto.load_cert_chain(cadena, clave)

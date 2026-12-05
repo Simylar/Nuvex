@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Vuelve a una versión anterior guardada por instalar.sh. Los datos no se
 # tocan; si la versión más nueva cambió el formato de los ajustes, la anterior
-# los abre en modo de solo lectura y avisa.
+# los abre en modo de solo lectura y avisa. Volver de Nuvex 4 a una 3.x se
+# detiene y lo explica: esa versión no lee el almacén cifrado de contraseñas.
 #
-# Uso: scripts/revertir.sh [--forzar] [ruta a Nuvex-X.Y.Z-N-fecha.zip]
+# Uso: scripts/revertir.sh [--forzar] [--aceptar-datos-incompatibles] [ruta a Nuvex-X.Y.Z-N-fecha.zip]
 set -euo pipefail
 
 RAIZ_APP="$(cd "$(dirname "$0")/.." && pwd)"
@@ -13,6 +14,7 @@ DESTINO="/Applications/Nuvex.app"
 VERSIONES="$HOME/Library/Application Support/Nuvex/Versiones"
 EXTRAIDO=""
 FORZAR=false
+ACEPTAR_INCOMPATIBLES=false
 ANTERIOR=""
 REABRIR_TRAS_FALLO=false
 falla() { printf 'nuvex: %s\n' "$*" >&2; exit 1; }
@@ -21,9 +23,10 @@ leer_plist() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2
 for argumento in "$@"; do
   case "$argumento" in
     --forzar) FORZAR=true ;;
-    -*) echo "Uso: $0 [--forzar] [ruta a Nuvex-X.Y.Z-N-fecha.zip]" >&2; exit 2 ;;
+    --aceptar-datos-incompatibles) ACEPTAR_INCOMPATIBLES=true ;;
+    -*) echo "Uso: $0 [--forzar] [--aceptar-datos-incompatibles] [ruta a Nuvex-X.Y.Z-N-fecha.zip]" >&2; exit 2 ;;
     *)
-      [ -z "$ANTERIOR" ] || { echo "Uso: $0 [--forzar] [ruta a Nuvex-X.Y.Z-N-fecha.zip]" >&2; exit 2; }
+      [ -z "$ANTERIOR" ] || { echo "Uso: $0 [--forzar] [--aceptar-datos-incompatibles] [ruta a Nuvex-X.Y.Z-N-fecha.zip]" >&2; exit 2; }
       ANTERIOR="$argumento"
       ;;
   esac
@@ -71,6 +74,14 @@ codesign --verify --deep --strict "$FUENTE" || falla "la firma de $FUENTE no es 
 VERSION="$(leer_plist "$FUENTE" CFBundleShortVersionString)"
 COMPILACION="$(leer_plist "$FUENTE" CFBundleVersion)"
 echo "Volviendo a Nuvex $VERSION desde $ANTERIOR"
+
+# Nuvex 4 guarda las contraseñas en un almacén cifrado (secretos.json) y puede
+# completar el certificado de una conexión. Una 3.x no lee ninguno de los dos:
+# no encontraría las contraseñas guardadas o cambiadas desde la actualización
+# y no abriría la configuración. Se decide antes de cerrar nada.
+if [[ "$VERSION" =~ ^[0-3]\. ]] && [ -e "$HOME/.config/nuvex/secretos.json" ] && ! $ACEPTAR_INCOMPATIBLES; then
+  falla "Nuvex $VERSION no puede leer los datos de Nuvex 4: perdería las contraseñas guardadas o cambiadas desde la actualización y podría no abrir tus conexiones. Si lo aceptas, repite con --aceptar-datos-incompatibles"
+fi
 
 COMANDO_INSTALADO="$DESTINO/Contents/Resources/bin/nuvex"
 if ! $FORZAR; then

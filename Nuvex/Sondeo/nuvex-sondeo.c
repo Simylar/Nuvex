@@ -30,6 +30,7 @@
  * "fin":true. tests/test_sondeo.sh lo compara con el motor.
  */
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -679,6 +680,58 @@ struct respuesta {
 	char cuerpo[MAX_RESPUESTA + 1];
 };
 
+/* Quita en el sitio la codificación por trozos (chunked) de un cuerpo de
+ * `largo` bytes: las marcas de Fortinet pueden quedar partidas entre dos
+ * trozos. Devuelve 0 si el cuerpo terminó con el trozo final vacío. */
+static int deshacer_trozos(char *cuerpo, size_t largo)
+{
+	size_t lee = 0, escribe = 0;
+
+	for (;;) {
+		size_t tamano = 0;
+		int digitos = 0;
+
+		while (lee < largo && isxdigit((unsigned char)cuerpo[lee])) {
+			if (tamano > MAX_RESPUESTA)
+				return -1;
+			tamano = tamano * 16 + (size_t)(isdigit((unsigned char)cuerpo[lee])
+			                                 ? cuerpo[lee] - '0'
+			                                 : tolower((unsigned char)cuerpo[lee]) - 'a' + 10);
+			lee++;
+			digitos++;
+		}
+		if (!digitos)
+			return -1;
+		/* Extensiones del trozo («;nombre=valor») hasta el fin de línea. */
+		while (lee + 1 < largo && !(cuerpo[lee] == '\r' && cuerpo[lee + 1] == '\n'))
+			lee++;
+		if (lee + 1 >= largo)
+			return -1;
+		lee += 2;
+		if (tamano == 0) {
+			/* Cabeceras finales opcionales, hasta la línea vacía que cierra
+			 * la respuesta: sin ella, la respuesta llegó cortada. */
+			while (!(lee + 1 < largo && cuerpo[lee] == '\r' && cuerpo[lee + 1] == '\n')) {
+				while (lee + 1 < largo && !(cuerpo[lee] == '\r' && cuerpo[lee + 1] == '\n'))
+					lee++;
+				if (lee + 1 >= largo)
+					return -1;
+				lee += 2;
+			}
+			cuerpo[escribe] = '\0';
+			return 0;
+		}
+		if (tamano > largo - lee || largo - lee - tamano < 2)
+			return -1;
+		memmove(cuerpo + escribe, cuerpo + lee, tamano);
+		escribe += tamano;
+		lee += tamano;
+		if (cuerpo[lee] != '\r' || cuerpo[lee + 1] != '\n')
+			return -1;
+		lee += 2;
+	}
+}
+
 /* GET sin cookies ni credenciales. No sigue redirecciones. */
 static int pedir(SSL_CTX *ctx, const char *ruta, struct respuesta *r)
 {
@@ -752,11 +805,7 @@ static int pedir(SSL_CTX *ctx, const char *ruta, struct respuesta *r)
 				por_trozos = 1;
 		long cuerpo = (long)(total - (fin + 4 - datos));
 
-		/* Por trozos solo está entera si llegó el trozo final vacío. */
-		if (por_trozos)
-			r->completa = total < MAX_RESPUESTA && limpio && cuerpo >= 5
-			              && memcmp(datos + total - 5, "0\r\n\r\n", 5) == 0;
-		else
+		if (!por_trozos)
 			r->completa = total < MAX_RESPUESTA
 			              && (anunciado >= 0 ? cuerpo >= anunciado : limpio);
 		for (linea = strstr(datos, "\r\n"); linea; linea = strstr(linea + 2, "\r\n")) {
@@ -774,7 +823,13 @@ static int pedir(SSL_CTX *ctx, const char *ruta, struct respuesta *r)
 				break;
 			}
 		}
-		memmove(datos, fin + 4, (size_t)(total - (fin + 4 - datos)) + 1);
+		memmove(datos, fin + 4, (size_t)cuerpo + 1);
+		/* Por trozos solo está entera si llegó el trozo final vacío; se busca
+		 * en el cuerpo ya decodificado. Si no se puede decodificar, no está
+		 * entera y el veredicto queda en duda, nunca en «no». */
+		if (por_trozos)
+			r->completa = total < MAX_RESPUESTA && limpio
+			              && deshacer_trozos(datos, (size_t)cuerpo) == 0;
 	} else {
 		datos[0] = '\0';
 	}

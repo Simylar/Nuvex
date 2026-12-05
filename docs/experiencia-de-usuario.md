@@ -171,6 +171,42 @@ el botón repara; si faltan datos de la persona, va al campo exacto; y ningún
   validación manual: escribir y pegar direcciones reales en la app, VoiceOver
   y el comportamiento con la red cambiando.
 
+## Gmail sin códigos repetidos y cuenta de Google dañada — 5 de diciembre de 2026
+
+Dos casos que la revisión de la rama dejó anotados sin cambiar:
+
+- **Un código no se repite tras reiniciar.** La búsqueda mira desde 30 s antes
+  del intento, y los correos usados solo se recordaban en memoria: reiniciar
+  Nuvex y volver a conectar enseguida podía proponer el código anterior (o dos
+  códigos, y entonces se pedía escribirlo). Ahora `ajustes.json` guarda durante
+  24 h una huella de cada correo usado (sal local, cuenta y mensaje; nunca el
+  código ni el contenido). Ese correo se descarta antes de descargarlo. La
+  comprobación y la reserva van juntas bajo un bloqueo entre instancias, y
+  guardar otro ajuste conserva las reservas del disco. Si los ajustes no se
+  pueden escribir, el código se entrega igual y la protección dura hasta
+  cerrar Nuvex. Registro: `mensaje_ya_reservado`, `reserva_guardada`,
+  `reserva_no_guardada`.
+- **Cuenta de Google dañada.** Si solo se dañaba su entrada cifrada, Nuvex
+  pedía **Permitir…**, que no lo arregla, y bloqueaba iniciar sesión, importar
+  y olvidar: no había salida. Ahora se distingue del almacén ilegible. Ajustes
+  dice «No se pudo leer tu cuenta de Google. Configúrala de nuevo para leer
+  códigos.» con **Configurar de nuevo…**. Tras confirmarlo, se borra solo esa
+  entrada y, con el cliente de Nuvex, se abre el inicio de sesión. El borrado
+  es condicional: si otra instancia ya la sustituyó, se conserva. Las
+  conexiones y sus contraseñas no cambian, y los códigos se pueden seguir
+  escribiendo. General, la ventana del código y Permisos muestran el mismo
+  problema; registro `cuenta de Google entrada=danada`.
+
+Revisión de Codex en dos rondas, cinco hallazgos medios, todos corregidos con
+pruebas. Eran dos carreras entre instancias: una reserva con datos en memoria
+anteriores y el borrado de una cuenta recién sustituida. Otros dos casos
+escribían sobre ajustes guardados por otra instancia o sobre un archivo ya
+ilegible o más nuevo. El último era una cuenta que se descifra pero no es una
+cuenta y quedaba sin salida. Verificación: pruebas puras, simulación de reinicio con Gmail
+simulado, dos instancias sobre el mismo archivo, almacén real aislado con la
+entrada alterada y comprobaciones de mutación (cada prueba falla sin su
+arreglo). Pendiente: comprobarlo en la Mac real.
+
 ## Ventana del código: que el código llegue solo — 4 de diciembre de 2026
 
 Se aplica la selección aprobada en la propuesta de la ventana del código (8 de

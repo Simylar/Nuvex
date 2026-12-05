@@ -82,6 +82,9 @@ final class CuentaGoogle: ObservableObject {
     enum Estado: Equatable {
         case sinCliente
         case llaveroNoDisponible(Int32)
+        /// La cuenta guardada no se puede abrir aunque el resto del almacén
+        /// sí: permitir no la arregla. Se configura de nuevo tras confirmarlo.
+        case danada
         case desconectada
         case esperandoNavegador
         case conectada(String)
@@ -112,17 +115,20 @@ final class CuentaGoogle: ObservableObject {
     /// Hay una cuenta conectada y ya leyó un código en esta sesión.
     var lecturaVerificada: Bool { correo != nil && lecturaComprobada == idSesion }
 
-    /// Google retira el acceso de la cuenta anterior tras «Cambiar de cuenta».
-    /// Mientras tanto no se abre otro inicio: si se volviera a elegir esa
-    /// cuenta, la revocación tardía anularía también la sesión nueva.
-    @Published private(set) var revocandoAnterior = false
+    /// Google retira el acceso de una cuenta tras «Cambiar de cuenta», cerrar
+    /// sesión u olvidarla. Mientras tanto no se abre otro inicio: si se
+    /// volviera a elegir esa cuenta, la revocación tardía anularía también la
+    /// sesión nueva. Se cuentan: pueden coincidir dos (cambiar y, enseguida,
+    /// olvidar la nueva), y la primera en terminar no habilita el inicio.
+    @Published private(set) var revocacionesPendientes = 0
+    var revocandoAnterior: Bool { revocacionesPendientes > 0 }
 
     /// Se puede abrir Google ahora mismo, sin pisar una cuenta que el
     /// Llavero aún no devolvió ni otra operación en curso.
     var listaParaIniciar: Bool {
         guard puedeIniciarSesion, !comprobandoLlavero, !escribiendoLlavero, !revocandoAnterior else { return false }
         if case .llaveroNoDisponible = estado { return false }
-        return true
+        return estado != .danada
     }
 
     /// Desde cuándo está guardada la cuenta actual, si se sabe.
@@ -164,6 +170,8 @@ final class CuentaGoogle: ObservableObject {
     /// interfaz. Las pruebas inyectan sustitutos en el hilo principal.
     private let escritorLlavero: @MainActor (Data) async -> Bool
     private let borradorLlavero: @MainActor () async -> Bool
+    /// Borra la cuenta solo si sigue dañada (ver `configurarDeNuevo`).
+    private let borradorCuentaDanada: @MainActor () async -> Bool
     /// Una sola escritura del Llavero a la vez: lo que cambie mientras tanto
     /// no puede intercalarse con ella.
     @Published private(set) var escribiendoLlavero = false
@@ -185,6 +193,9 @@ final class CuentaGoogle: ObservableObject {
          borradorLlavero: @escaping @MainActor () async -> Bool = {
              await Task.detached(priority: .userInitiated) { CuentaGoogle.borrarLlavero() }.value
          },
+         borradorCuentaDanada: @escaping @MainActor () async -> Bool = {
+             await Task.detached(priority: .userInitiated) { CuentaGoogle.borrarSiDanada() }.value
+         },
          pedirTokens: @escaping @MainActor ([String: String]) async throws -> [String: Any] = CuentaGoogle.pedirToken,
          abrirNavegador: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) },
          revocarToken: @escaping @MainActor (String) async -> String? = CuentaGoogle.revocarEnGoogle,
@@ -194,6 +205,7 @@ final class CuentaGoogle: ObservableObject {
         self.lectorSegundoPlano = lectorSegundoPlano
         self.escritorLlavero = escritorLlavero
         self.borradorLlavero = borradorLlavero
+        self.borradorCuentaDanada = borradorCuentaDanada
         self.pedirTokens = pedirTokens
         self.abrirNavegador = abrirNavegador
         self.revocarToken = revocarToken
@@ -283,7 +295,7 @@ final class CuentaGoogle: ObservableObject {
                 await self.esperarComprobacion()
             }
             if case .llaveroNoDisponible = self.estado { return false }
-            return !self.comprobandoLlavero
+            return self.estado != .danada && !self.comprobandoLlavero
         }
         permisoEnCurso = tarea
         let concedido = await tarea.value
@@ -297,6 +309,10 @@ final class CuentaGoogle: ObservableObject {
     }
 
     private func aplicarLecturaLlavero(_ lectura: (datos: Data?, estado: OSStatus)) {
+        if lectura.estado == Self.estadoEntradaDanada {
+            marcarDanada()
+            return
+        }
         guard lectura.estado == errSecSuccess || lectura.estado == errSecItemNotFound else {
             // Solo el código de macOS: nunca la cuenta ni el contenido.
             Log.escribir("cuenta de Google llavero codigo=\(lectura.estado)")
@@ -306,13 +322,50 @@ final class CuentaGoogle: ObservableObject {
         if lectura.estado == errSecSuccess {
             guard let datos = lectura.datos,
                   let cuenta = try? JSONDecoder().decode(Guardado.self, from: datos) else {
-                estado = .llaveroNoDisponible(errSecDecode)
+                // Se abrió, pero lo guardado no es una cuenta: también dañada.
+                marcarDanada()
                 return
             }
             guardado = cuenta
         } else { guardado = nil }
         error = nil
         recalcular()
+    }
+
+    /// Lo que se recordaba de la cuenta ya no vale: ningún token suyo se usa.
+    private func marcarDanada() {
+        Log.escribir("cuenta de Google entrada=danada")
+        invalidarRenovacion()
+        guardado = nil
+        estado = .danada
+    }
+
+    /// «Configurar de nuevo»: tras confirmarlo la persona, borra solo la
+    /// cuenta de Google guardada (cliente y sesión); las conexiones y sus
+    /// contraseñas no cambian. El borrado es condicional, bajo el bloqueo del
+    /// almacén: si otra instancia ya la sustituyó por una sana, se conserva.
+    /// Después se relee. Verdadero si la cuenta dañada ya no está.
+    @discardableResult
+    func configurarDeNuevo() async -> Bool {
+        guard estado == .danada, !comprobandoLlavero, !escribiendoLlavero else { return false }
+        cancelarInicio()
+        invalidarRenovacion()
+        escribiendoLlavero = true
+        let borrada = await borradorCuentaDanada()
+        escribiendoLlavero = false
+        if borrada { Log.escribir("cuenta de Google entrada=danada borrada") }
+        recuperarDelLlavero(interactivo: false)
+        await esperarComprobacion()
+        switch estado {
+        case .danada:
+            error = "No se pudo borrar la cuenta de Google dañada. Vuelve a intentarlo; si sigue pasando, abre el registro desde General › Diagnóstico."
+            return false
+        case .llaveroNoDisponible:
+            return false
+        default:
+            error = nil
+            return true
+        }
     }
 
     var clienteID: String? { guardado?.clienteID }
@@ -359,6 +412,8 @@ final class CuentaGoogle: ObservableObject {
             return "Prepara la cuenta de Google para autorizar el traslado. Mientras tanto, Nuvex conservará los correos."
         case .llaveroNoDisponible:
             return "Recupera el acceso al Llavero para comprobar la cuenta. Mientras tanto, Nuvex conservará los correos."
+        case .danada:
+            return "Configura de nuevo la cuenta de Google para autorizar el traslado. Mientras tanto, Nuvex conservará los correos."
         case .desconectada:
             return "Inicia sesión con Google para autorizar el traslado. Mientras tanto, Nuvex conservará los correos."
         case .esperandoNavegador:
@@ -375,6 +430,7 @@ final class CuentaGoogle: ObservableObject {
         switch estado {
         case .sinCliente, .desconectada: return .sinCuenta
         case .llaveroNoDisponible: return .llaveroNoDisponible
+        case .danada: return .cuentaDanada
         case .esperandoNavegador: return .inicioPendiente
         case .caducada: return .sesionCaducada
         case .conectada: return nil
@@ -393,6 +449,10 @@ final class CuentaGoogle: ObservableObject {
         guard !comprobandoLlavero, !escribiendoLlavero else { return false }
         if case .llaveroNoDisponible = estado {
             error = "Recupera primero el acceso al Llavero para conservar la cuenta guardada."
+            return false
+        }
+        if estado == .danada {
+            error = "Configura de nuevo la cuenta de Google antes de importar un cliente."
             return false
         }
         let id = id.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -453,6 +513,10 @@ final class CuentaGoogle: ObservableObject {
         guard !comprobandoLlavero, !escribiendoLlavero else { return nil }
         if case .llaveroNoDisponible = estado {
             error = "Recupera primero el acceso a las contraseñas guardadas para conservar la cuenta."
+            return nil
+        }
+        if estado == .danada {
+            error = "Configura de nuevo la cuenta de Google antes de iniciar sesión."
             return nil
         }
         guard !revocandoAnterior else {
@@ -606,12 +670,12 @@ final class CuentaGoogle: ObservableObject {
         // misma cuenta no se revoca: Google retiraría también el token nuevo.
         if let viejo = anterior?.tokenRenovacion, viejo != renovacion,
            let correoAnterior = anterior?.correo, correoAnterior.caseInsensitiveCompare(correo) != .orderedSame {
-            revocandoAnterior = true
+            revocacionesPendientes += 1
             let revocar = revocarToken
             Task { [weak self] in
                 let fallo = await revocar(viejo)
                 guard let self else { return }
-                self.revocandoAnterior = false
+                self.revocacionesPendientes -= 1
                 // La cuenta nueva sigue guardada; solo se avisa de la anterior.
                 if fallo != nil, self.idInicio == nil {
                     self.error = "Cambiaste de cuenta, pero Google no confirmó que \(correoAnterior) perdiera el acceso. Revísalo desde esa cuenta de Google."
@@ -659,7 +723,8 @@ final class CuentaGoogle: ObservableObject {
                 error = "Recupera el acceso al Llavero antes de cerrar o borrar la cuenta guardada."
                 return false
             }
-            return true
+            // Una cuenta dañada no se cierra: se borra con «Configurar de nuevo».
+            return estado != .danada
         }
         let token = nuevo.tokenRenovacion
         invalidarRenovacion()
@@ -676,7 +741,11 @@ final class CuentaGoogle: ObservableObject {
         error = nil
         recalcular()
         if let token {
+            // Como al cambiar de cuenta: mientras Google retira el acceso, no
+            // se inicia otra sesión que esa revocación tardía pudiera anular.
+            revocacionesPendientes += 1
             let aviso = await revocarToken(token)
+            revocacionesPendientes -= 1
             if guardado == nuevo, idInicio == nil { error = aviso }
         }
         return true
@@ -706,6 +775,7 @@ final class CuentaGoogle: ObservableObject {
         while comprobandoLlavero || escribiendoLlavero { try await Task.sleep(for: .milliseconds(100)) }
         try Task.checkCancellation()
         if case .llaveroNoDisponible = estado { throw ProblemaGmail.llaveroNoDisponible }
+        if estado == .danada { throw ProblemaGmail.cuentaDanada }
         if let acceso, acceso.caduca > Date().addingTimeInterval(60) { return acceso.token }
         let sesion = idSesion
         let actual: RenovacionEnCurso
@@ -846,6 +916,9 @@ final class CuentaGoogle: ObservableObject {
 
     nonisolated private static let servicio = "nuvex.google"
     nonisolated private static let cuenta = "cuenta"
+    /// Resultado propio de la lectura: el almacén se abre, pero la entrada de
+    /// la cuenta no. Distinto de `errSecDecode`, que es el almacén entero.
+    nonisolated static let estadoEntradaDanada: OSStatus = errSecInvalidData
 
     nonisolated private static func leerLlavero(interactivo: Bool) -> (datos: Data?, estado: OSStatus) {
         let contexto = LAContext()
@@ -856,6 +929,9 @@ final class CuentaGoogle: ObservableObject {
                                        kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         var resultado: CFTypeRef?
         let estado = LlaveroSistema.copiar(consulta, &resultado)
+        if estado == errSecDecode, AlmacenSecretos.compartido.entradaDanada(AlmacenSecretos.Clave(servicio: servicio, cuenta: cuenta)) {
+            return (nil, estadoEntradaDanada)
+        }
         return (resultado as? Data, estado)
     }
 
@@ -884,6 +960,14 @@ final class CuentaGoogle: ObservableObject {
             return LlaveroSistema.agregar(nuevo) == errSecSuccess
         }
         return actualizado == errSecSuccess
+    }
+
+    nonisolated private static func borrarSiDanada() -> Bool {
+        // También está dañada si se abre pero lo que contiene no es una cuenta.
+        let resultado = AlmacenSecretos.compartido.borrarSiDanada(AlmacenSecretos.Clave(servicio: servicio, cuenta: cuenta)) {
+            (try? JSONDecoder().decode(Guardado.self, from: $0)) != nil
+        }
+        return resultado == errSecSuccess || resultado == errSecItemNotFound
     }
 
     nonisolated private static func borrarLlavero() -> Bool {

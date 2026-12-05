@@ -137,6 +137,15 @@ struct InterfazChecks {
         for invalido in ["vpn empresa", "vpn.empresa.com:0", "vpn.empresa.com:70000", "ftp://vpn", "-vpn.com"] {
             precondition(!Validacion.servidorValido(invalido), invalido)
         }
+        // Una conexión no puede ocupar la entrada de la sesión de Google.
+        func perfil(_ id: String, _ usuario: String) -> VPNProfile {
+            VPNProfile(id: id, name: "Importada", server: "vpn.empresa.com", username: usuario, trust: "system",
+                       realm: "", manageRoutes: true, manageDNS: true, enabled: true)
+        }
+        precondition((try? Validacion.validarColeccion([perfil("google", "cuenta")])) == nil,
+                     "la clave de Google queda reservada")
+        precondition((try? Validacion.validarColeccion([perfil("google", "ana"), perfil("otra", "cuenta")])) != nil,
+                     "solo se rechaza el destino exacto de la sesión de Google")
         // El motor conecta por IPv4: el formulario lo explica en el servidor,
         // pero una configuración guardada con IPv6 no bloquea las demás.
         var ipv6 = VPNProfile(id: "v6", name: "V6", server: "[2001:db8::1]:443", username: "ana", trust: "system",

@@ -110,6 +110,7 @@ struct EstadoCapacidades {
             let (accion, destino): (String, PendienteCapacidad.Destino) = {
                 switch problemaCuenta {
                 case .llaveroNoDisponible: return ("Permitir…", .recuperarCuentaGoogle)
+                case .cuentaDanada: return ("Configurar de nuevo…", .cuentaGoogle)
                 case .sesionCaducada: return ("Iniciar sesión con Google", .iniciarSesionGoogle)
                 case .sinCuenta: return ("Conectar cuenta…", .cuentaGoogle)
                 default: return ("Ver cuenta…", .cuentaGoogle)

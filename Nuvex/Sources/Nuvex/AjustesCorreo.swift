@@ -106,6 +106,7 @@ struct AjustesCuentaGoogle: View {
     @State private var errorPreferencia: String?
     @State private var detalles = false
     @State private var confirmarOlvidarCuenta = false
+    @State private var confirmarConfigurarDeNuevo = false
     @ObservedObject private var origen = OrigenGmail.shared
 
     static let guia = URL(string: "https://github.com/Simylar/Nuvex/blob/main/docs/gmail.md")!
@@ -226,6 +227,11 @@ struct AjustesCuentaGoogle: View {
                     Text("Puedes seguir conectándote y escribir el código cuando se solicite. Importar el archivo guarda el cliente en el Llavero; el acceso a Gmail se autoriza después en Google.")
                         .foregroundStyle(Paleta.textoSecundario)
                 }
+            } else if cuenta.estado == .danada {
+                Section {
+                    Text("Puedes seguir conectándote y escribir el código cuando se solicite. Configurarla de nuevo no cambia tus conexiones ni sus contraseñas.")
+                        .foregroundStyle(Paleta.textoSecundario)
+                }
             } else if case .llaveroNoDisponible = cuenta.estado {
                 Section {
                     Text("Desbloquea el Llavero y permite el acceso de esta copia de Nuvex. Si macOS ofrece «Permitir siempre», esa decisión pertenece al Llavero. No hace falta volver a configurar Google.")
@@ -255,6 +261,17 @@ struct AjustesCuentaGoogle: View {
             Text(cuenta.clienteNuvex == nil
                  ? "Nuvex retirará su acceso a Gmail y borrará el cliente del Llavero. Las conexiones que leen el código del correo volverán a pedírtelo."
                  : "Nuvex retirará el acceso de tu cliente propio y lo borrará. Después inicia sesión con Google para seguir leyendo códigos; mientras tanto, las conexiones te pedirán el código.")
+        }
+        .confirmationDialog("¿Configurar de nuevo la cuenta de Google?", isPresented: $confirmarConfigurarDeNuevo) {
+            Button("Borrar y configurar", role: .destructive) {
+                Task {
+                    guard await cuenta.configurarDeNuevo(), cuenta.listaParaIniciar,
+                          cuenta.estado == .desconectada else { return }
+                    origen.vincular(intento: cuenta.iniciarSesion(modificarCorreo: preferencias.ajustes.enviarCorreoPapelera))
+                }
+            }
+        } message: {
+            Text("Se eliminará la configuración de Google guardada en Nuvex. Si usabas un cliente propio, tendrás que importarlo otra vez. Tus conexiones y contraseñas VPN se conservan.")
         }
         .confirmationDialog("¿Olvidar \(cuenta.correoGuardado ?? "la cuenta de Google")?", isPresented: $confirmarOlvidarCuenta) {
             Button("Olvidar cuenta", role: .destructive) { Task { await cuenta.cerrarSesion() } }
@@ -290,7 +307,7 @@ struct AjustesCuentaGoogle: View {
     private var muestraCliente: Bool {
         guard !cuenta.comprobandoLlavero, !cambiandoCliente else { return false }
         switch cuenta.estado {
-        case .sinCliente, .llaveroNoDisponible: return false
+        case .sinCliente, .llaveroNoDisponible, .danada: return false
         default: return true
         }
     }
@@ -425,6 +442,7 @@ struct AjustesCuentaGoogle: View {
         switch cuenta.estado {
         case .sinCliente: return "Lee automáticamente los códigos de Gmail. Puedes configurarlo cuando quieras."
         case .llaveroNoDisponible: return "Nuvex necesita tu permiso para leer tu cuenta guardada. macOS lo pide una vez."
+        case .danada: return "No se pudo leer tu cuenta de Google. Configúrala de nuevo para leer códigos."
         case .desconectada: return "Inicia sesión con la cuenta de Gmail donde llegan los códigos."
         case .esperandoNavegador: return "Completa el inicio de sesión en el navegador."
         case .conectada: return "Sesión guardada · el acceso a Gmail se comprueba al leer"
@@ -461,6 +479,10 @@ struct AjustesCuentaGoogle: View {
             case .llaveroNoDisponible:
                 Button("Permitir…") { cuenta.recuperarDelLlavero() }
                     .estiloBoton(.principal)
+            case .danada:
+                Button("Configurar de nuevo…") { confirmarConfigurarDeNuevo = true }
+                    .estiloBoton(.principal)
+                    .disabled(cuenta.escribiendoLlavero)
             case .desconectada, .caducada:
                 Button("Iniciar sesión con Google") {
                     origen.vincular(intento: cuenta.iniciarSesion(modificarCorreo: preferencias.ajustes.enviarCorreoPapelera))

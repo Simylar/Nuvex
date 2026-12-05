@@ -162,6 +162,12 @@ enum Captura {
                 clienteNuvex: ClienteGoogle(id: "muestra.apps.googleusercontent.com", secreto: "ficticio"))
             guardar(AjustesCuentaGoogle(cuenta: conClienteNuvex).frame(width: 540, height: 640),
                     nombre: "google-cliente-nuvex-\(sufijo)", en: carpeta, oscuro: oscuro)
+            // Solo la cuenta guardada está dañada: se configura de nuevo.
+            let danada = CuentaGoogle(lectorLlavero: { _ in (nil, CuentaGoogle.estadoEntradaDanada) },
+                escritorLlavero: { _ in false }, borradorLlavero: { false },
+                clienteNuvex: ClienteGoogle(id: "muestra.apps.googleusercontent.com", secreto: "ficticio"))
+            guardar(AjustesCuentaGoogle(cuenta: danada).frame(width: 540, height: 640),
+                    nombre: "google-cuenta-danada-\(sufijo)", en: carpeta, oscuro: oscuro)
             // Configurar Gmail desde una conexión: aviso con la vuelta a ella.
             // Sin modelo cargado, la conexión de muestra cuenta como guardada.
             let perfilGuardado = OrigenGmail.shared.perfilGuardado

@@ -89,7 +89,7 @@ Google, la conexión queda leyendo Gmail igualmente y lo usará en el próximo
 Ajustes: no se vuelve a preguntar en esa conexión, y se puede cambiar desde su
 página.
 
-Nuvex revisa el árbol MIME completo, incluidas partes de texto que Gmail entrega mediante `attachmentId`. Prueba primero el texto plano y también HTML si el primero no contiene un código. Elige el candidato más reciente por la fecha interna de Gmail y no reutiliza el mismo mensaje durante la sesión. El cuerpo acumulado tiene un límite de 256 KiB. Tras perder red o reactivar la Mac, una búsqueda pendiente se reanuda automáticamente si el intento de conexión sigue vigente.
+Nuvex revisa el árbol MIME completo, incluidas partes de texto que Gmail entrega mediante `attachmentId`. Prueba primero el texto plano y también HTML si el primero no contiene un código. Elige el candidato más reciente por la fecha interna de Gmail y no reutiliza un mensaje ya usado, tampoco tras reiniciar Nuvex: guarda en `ajustes.json` una huella del mensaje y la cuenta durante 24 horas (sin el código ni el contenido) y lo descarta antes de descargarlo. Si los ajustes no se pueden escribir, el código se entrega igual y la protección dura hasta cerrar Nuvex. El cuerpo acumulado tiene un límite de 256 KiB. Tras perder red o reactivar la Mac, una búsqueda pendiente se reanuda automáticamente si el intento de conexión sigue vigente.
 
 El equipo debe estar despierto para consultar Gmail. Durante una suspensión real macOS detiene CPU y red; Nuvex reconcilia el estado al reactivarse, pero no puede recibir el correo mientras está dormido.
 

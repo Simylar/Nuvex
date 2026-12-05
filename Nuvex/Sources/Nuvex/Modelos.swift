@@ -853,6 +853,11 @@ enum Validacion {
             guard perfil.id.range(of: "^[a-z][a-z0-9-]{0,47}$", options: .regularExpression) != nil else {
                 throw ErrorVPN(mensaje: "La configuración contiene un identificador de conexión inválido.")
             }
+            // La sesión de Google se guarda como «nuvex.google» / «cuenta»: una
+            // conexión con ese mismo destino compartiría su secreto.
+            guard !(perfil.id == "google" && perfil.username == "cuenta") else {
+                throw ErrorVPN(mensaje: "La conexión «\(perfil.name)» usa un identificador reservado por Nuvex. Impórtala con otro identificador.")
+            }
             if let motivo = motivo(perfil) { throw ErrorVPN(mensaje: motivo) }
         }
     }

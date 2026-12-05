@@ -113,6 +113,15 @@ extension VPNModel {
                                         accion: .reintentar("Conectar")))
         }
         if status == errSecDecode {
+            // Con el almacén legible, solo está dañada esta entrada: volver a
+            // escribir la contraseña la sustituye sin necesidad de abrirla.
+            guard AlmacenSecretos.compartido.ilegible else {
+                Log.escribir("almacen entrada=danada perfil=\(id)")
+                throw ErrorVPN(mensaje: "La contraseña guardada de \(name) está dañada.",
+                               fallo: Fallo(titulo: "La contraseña guardada está dañada",
+                                            detalle: "Vuelve a escribir la contraseña de esta conexión en Ajustes; las demás no cambian.",
+                                            accion: .ajustes("Contraseña…"), codigo: .credencial))
+            }
             throw ErrorVPN(mensaje: "No se pudieron abrir las contraseñas guardadas de Nuvex.",
                            fallo: .almacenIlegible)
         }

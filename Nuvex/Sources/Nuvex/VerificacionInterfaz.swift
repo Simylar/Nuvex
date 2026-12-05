@@ -22,6 +22,7 @@ enum VerificacionInterfaz {
         comprobarCancelacionDeRecuperacion(modelo)
         comprobarDesconexionConfirmada()
         comprobarIconoDelModelo()
+        comprobarObservacionDelModelo()
         comprobarCancelacionSinConfirmar()
         comprobarEstadoDudoso()
         comprobarAvisoConAccion()
@@ -659,8 +660,8 @@ enum VerificacionInterfaz {
             LectorGmail.solicitudesAbiertas = abiertas
         }
         LectorGmail.solicitudesAbiertas = { [] }
-        func usar(_ gmail: GmailSimulado, sesion: UUID = UUID()) {
-            LectorGmail.simulacion = .init(sesion: sesion) { url in await gmail.responderConEspera(url) }
+        func usar(_ gmail: GmailSimulado, sesion: UUID = UUID(), cuenta: String? = nil) {
+            LectorGmail.simulacion = .init(sesion: sesion, cuenta: cuenta) { url in await gmail.responderConEspera(url) }
         }
         func unico(_ nombre: String) -> String { "\(nombre)-\(UUID().uuidString.prefix(8))" }
 
@@ -757,6 +758,46 @@ enum VerificacionInterfaz {
         else { preconditionFailure("el código sin indexar se lee con la caché parcial: \(sinIndexar)") }
         let soloSuya = await parcial.consultadas
         precondition(soloSuya == [propio6], "solo se pide la cabecera nueva: \(soloSuya)")
+
+        // Tras reiniciar Nuvex, el correo cuyo código ya se entregó sigue
+        // dentro del margen de 30 s de la búsqueda: no se descarga ni se
+        // propone otra vez, aunque la sesión sea otra y la cuenta se escriba
+        // con otras mayúsculas. Los ajustes guardan solo una huella.
+        let persona = "persona-\(UUID().uuidString.prefix(6))@example.invalid"
+        let usadoAntes = unico("usado")
+        let primero = GmailSimulado(filtrados: [usadoAntes], recientes: [],
+                                    mensajes: [usadoAntes: ("Fortinet <\(remitente)>", "AuthCode: 161803")])
+        usar(primero, cuenta: persona)
+        guard case .codigo(let antesDeReiniciar) = await LectorGmail.esperar(config, desde: Date()),
+              antesDeReiniciar.codigo == "161803" else { preconditionFailure("el primer código se lee") }
+        let guardadas = Preferencias.shared.ajustes.reservasGmail
+        precondition(guardadas?.contiene(cuenta: persona, mensaje: usadoAntes) == true, "la reserva se guarda")
+        let enDisco = String(decoding: try! JSONEncoder().encode(Preferencias.shared.ajustes), as: UTF8.self)
+        precondition(!enDisco.contains(usadoAntes) && !enDisco.contains("161803") && !enDisco.contains(persona),
+                     "los ajustes no guardan el mensaje, el código ni la cuenta")
+        LectorGmail.reiniciarDeMuestra()
+        let nuevo = unico("nuevo")
+        let reiniciado = GmailSimulado(filtrados: [usadoAntes, nuevo], recientes: [usadoAntes, nuevo],
+                                       mensajes: [usadoAntes: ("Fortinet <\(remitente)>", "AuthCode: 161803"),
+                                                  nuevo: ("Fortinet <\(remitente)>", "AuthCode: 141421")])
+        usar(reiniciado, cuenta: persona.uppercased())
+        let trasReiniciar = await LectorGmail.esperar(config, desde: Date())
+        guard case .codigo(let leidoTras) = trasReiniciar, leidoTras.codigo == "141421" else {
+            preconditionFailure("tras reiniciar se usa solo el correo nuevo: \(trasReiniciar)")
+        }
+        let descargados = await reiniciado.completos
+        precondition(descargados == [nuevo], "el correo ya usado no se vuelve a descargar: \(descargados)")
+
+        // La reserva es de esa cuenta: el mismo identificador en otra cuenta
+        // es otro mensaje y se lee.
+        LectorGmail.reiniciarDeMuestra()
+        let otraCuenta = GmailSimulado(filtrados: [usadoAntes], recientes: [],
+                                       mensajes: [usadoAntes: ("Fortinet <\(remitente)>", "AuthCode: 173205")])
+        usar(otraCuenta, cuenta: "otra-\(persona)")
+        let deOtra = await LectorGmail.esperar(config, desde: Date())
+        guard case .codigo(let leidoOtra) = deOtra, leidoOtra.codigo == "173205" else {
+            preconditionFailure("otra cuenta no hereda las reservas: \(deOtra)")
+        }
 
         // Mientras no hay código, cada sondeo pide un lote y se detiene en el
         // primer correo antiguo.
@@ -1647,6 +1688,20 @@ enum VerificacionInterfaz {
         }
         precondition(deteniendo.ok && deteniendo.conexiones?.first?.estado == .desconectada)
         modelo.marcarDesconectandoDeMuestra(perfil.id, false)
+
+        // 5. Terminal espera una conexión mientras se desconecta en la Mac: el
+        //    túnel aún activo no es un éxito de su solicitud.
+        modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
+        modelo.marcarDesconectandoDeMuestra(perfil.id, true)
+        control.dormir = { _ in ahora = ahora.addingTimeInterval(0.3) }
+        var espera: Mensaje?
+        Task { @MainActor in
+            espera = await control.esperarConexion(estado(true), segundos: 5, enviar: { _ in }, alConectar: {})
+        }
+        while espera == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+        precondition(espera?.ok == false && espera?.motivo == .operacionEnCurso,
+                     "mientras se desconecta, Terminal no recibe «conectada»")
+        modelo.marcarDesconectandoDeMuestra(perfil.id, false)
     }
 
     /// Una contraseña escrita para otro servidor no se usa al conectar ni al
@@ -1939,6 +1994,31 @@ enum VerificacionInterfaz {
         precondition(try! archivos.contentsOfDirectory(atPath: carpeta.path) == ["nuvex"], "no quedan enlaces temporales")
     }
 
+    /// Las operaciones viven en extensiones de `VPNModel` (VPNModel+*.swift),
+    /// pero el estado sigue publicado por el modelo: cada cambio hecho por
+    /// ellas avisa a las vistas que lo observan.
+    private static func comprobarObservacionDelModelo() {
+        let m = VPNModel(muestra: ())
+        var avisos = 0
+        let suscripcion = m.objectWillChange.sink { avisos += 1 }
+        func avisa(_ motivo: String, _ cambio: () -> Void) {
+            let antes = avisos
+            cambio()
+            precondition(avisos > antes, "las vistas se enteran: \(motivo)")
+        }
+        avisa("aviso general") { m.avisar("Prueba", accion: .comprobarEstado) }
+        precondition(m.accionAviso == .comprobarEstado, "el aviso conserva su acción")
+        avisa("desconexión en curso") { m.marcarDesconectandoDeMuestra("oficina", true) }
+        precondition(m.desconectando.contains("oficina"))
+        avisa("desconexión atascada") { m.marcarDesconexionAtascadaDeMuestra("oficina") }
+        avisa("caída") { m.simularCaida("prepa") }
+        avisa("consulta fallida") { m.simularSinComprobar(desde: Date()) }
+        avisa("caídas vistas") { m.marcarCaidasVistas() }
+        avisa("aviso descartado") { m.descartarAviso("norte") }
+        precondition(m.estados["norte"] == nil, "descartar retira el error de la fila")
+        suscripcion.cancel()
+    }
+
     /// Lo que el modelo le dice al icono: caídas vistas y caducadas, plazo
     /// de «sin comprobar», desconexión atascada con su reintento, bloqueos y
     /// quién conectó o desconectó.
@@ -1952,6 +2032,9 @@ enum VerificacionInterfaz {
             IconoBarra.estado(m.entradaIcono(ahora: ahora, requierePermiso: permiso, cuenta: cuenta))
         }
         let m = VPNModel(muestra: ())
+        // La muestra trae una caída de «Laboratorio» a las 10:31 de hoy: sin
+        // retirarla, el resultado dependería de la hora a la que se ejecuta.
+        m.descartarAviso("lab")
         m.vpns = [estado("a", conectada: true), estado("b")]
         m.estados = [:]
         precondition(icono(m) == .conectado, "una conectada: núcleo verde")

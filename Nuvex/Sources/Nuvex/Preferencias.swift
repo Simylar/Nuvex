@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // MARK: - Datos
@@ -111,6 +112,8 @@ struct AjustesApp: Equatable {
     /// Las operaciones rutinarias se reflejan en el panel. Quien eligió
     /// recibir avisos conserva su preferencia explícita al actualizar.
     var avisarAccionesAsistentes = false
+    /// Huellas de los correos de Gmail cuyo código ya se usó (ver `ReservasGmail`).
+    var reservasGmail: ReservasGmail?
 
     var autorizacionGlobalCompleta: Bool {
         !autorizacionRevocada && capacidadesAutorizadas.isSuperset(of: Self.capacidadesActuales)
@@ -219,6 +222,58 @@ struct AjustesApp: Equatable {
     }
 }
 
+/// Correos de Gmail cuyo código ya se entregó. Sobreviven a un reinicio de
+/// Nuvex para que el margen de 30 s de la búsqueda no vuelva a proponer un
+/// código usado. Solo guardan una huella: SHA-256 de una sal local, la cuenta
+/// y el identificador del mensaje. Nunca el código, el asunto ni el remitente.
+/// La huella reconoce el mismo mensaje; no es un dato anónimo.
+struct ReservasGmail: Codable, Equatable, Sendable {
+    struct Entrada: Codable, Equatable, Sendable {
+        var huella: String
+        var fecha: Date
+    }
+
+    /// Mucho más que el margen de búsqueda, por si el reloj de la Mac y el de
+    /// Gmail no coinciden; acotado para que el archivo no crezca.
+    static let vigencia: TimeInterval = 24 * 3_600
+    static let maximo = 200
+
+    var sal: String
+    var entradas: [Entrada] = []
+
+    static func nuevas() -> ReservasGmail {
+        ReservasGmail(sal: SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }.base64EncodedString())
+    }
+
+    /// La misma cuenta escrita con otras mayúsculas es la misma cuenta.
+    static func cuenta(_ correo: String) -> String {
+        correo.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    func huella(cuenta: String, mensaje: String) -> String {
+        let datos = Data("nuvex.gmail.reserva\u{0}\(sal)\u{0}\(Self.cuenta(cuenta))\u{0}\(mensaje)".utf8)
+        return SHA256.hash(data: datos).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func contiene(cuenta: String, mensaje: String, ahora: Date = Date()) -> Bool {
+        let buscada = huella(cuenta: cuenta, mensaje: mensaje)
+        return entradas.contains { $0.huella == buscada && ahora.timeIntervalSince($0.fecha) < Self.vigencia }
+    }
+
+    mutating func reservar(cuenta: String, mensaje: String, ahora: Date = Date()) {
+        let nueva = huella(cuenta: cuenta, mensaje: mensaje)
+        entradas.removeAll { $0.huella == nueva || ahora.timeIntervalSince($0.fecha) >= Self.vigencia }
+        entradas.append(Entrada(huella: nueva, fecha: ahora))
+        if entradas.count > Self.maximo { entradas.removeFirst(entradas.count - Self.maximo) }
+    }
+
+    /// Un bloque sin sal o con huellas que no son SHA-256 no sirve para
+    /// reconocer nada: se trata como ausente y se reemplaza en la siguiente reserva.
+    var valida: Bool {
+        !sal.isEmpty && entradas.allSatisfy { $0.huella.count == 64 && $0.huella.allSatisfy(\.isHexDigit) }
+    }
+}
+
 /// Una entrada de `codigoServidor` que no se puede leer se descarta sola.
 private struct EntradaTolerante: Decodable {
     let valor: CodigoObservado?
@@ -229,7 +284,7 @@ extension AjustesApp: Codable {
     private enum Claves: String, CodingKey {
         case version, correo, politicaAsistentes, bloqueadasParaAsistentes, avisarAccionesAsistentes
         case capacidadesAutorizadas, autorizacionRevocada
-        case enviarCorreoPapelera, codigoServidor
+        case enviarCorreoPapelera, codigoServidor, reservasGmail
     }
 
     init(from decoder: Decoder) throws {
@@ -245,6 +300,10 @@ extension AjustesApp: Codable {
         avisarAccionesAsistentes = try c.decodeIfPresent(Bool.self, forKey: .avisarAccionesAsistentes) ?? false
         capacidadesAutorizadas = try c.decodeIfPresent(Set<String>.self, forKey: .capacidadesAutorizadas) ?? []
         autorizacionRevocada = try c.decodeIfPresent(Bool.self, forKey: .autorizacionRevocada) ?? false
+        // Un bloque ilegible no impide leer los demás ajustes: solo se pierde
+        // la protección de los correos ya usados, que se rehace al reservar.
+        reservasGmail = ((try? c.decodeIfPresent(ReservasGmail.self, forKey: .reservasGmail)) ?? nil)
+            .flatMap { $0.valida ? $0 : nil }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -258,6 +317,7 @@ extension AjustesApp: Codable {
         try c.encode(avisarAccionesAsistentes, forKey: .avisarAccionesAsistentes)
         try c.encode(capacidadesAutorizadas.sorted(), forKey: .capacidadesAutorizadas)
         try c.encode(autorizacionRevocada, forKey: .autorizacionRevocada)
+        try c.encodeIfPresent(reservasGmail, forKey: .reservasGmail)
     }
 }
 
@@ -315,6 +375,27 @@ enum ArchivoAjustes {
         }
         let combinado = crudo.merging(nuevo) { _, actual in actual }
         return try JSONSerialization.data(withJSONObject: combinado, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    /// Bloqueo entre instancias de Nuvex (`flock` sobre `.ajustes.lock`, junto
+    /// al archivo). Un cambio tarda milisegundos: se espera como mucho medio
+    /// segundo para no detener la interfaz. No es reentrante.
+    static func conBloqueo<T>(_ url: URL, _ cuerpo: () throws -> T) throws -> T {
+        let carpeta = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: carpeta, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let fd = open(carpeta.appendingPathComponent(".\(url.deletingPathExtension().lastPathComponent).lock").path,
+                      O_RDWR | O_CREAT, 0o600)
+        guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
+        defer { close(fd) }
+        var intentos = 0
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR, intentos < 50 else { throw CocoaError(.fileLocking) }
+            intentos += 1
+            usleep(10_000)
+        }
+        defer { flock(fd, LOCK_UN) }
+        return try cuerpo()
     }
 
     /// Escritura atómica con permisos privados (carpeta 0700, archivo 0600).
@@ -394,13 +475,70 @@ final class Preferencias: ObservableObject {
         cambio(&nuevos)
         guard nuevos != ajustes else { return true }
         do {
-            try ArchivoAjustes.guardarAtomico(try ArchivoAjustes.escribir(nuevos, sobre: crudo), en: url)
+            try ArchivoAjustes.conBloqueo(url) {
+                // Otra instancia pudo reservar correos de Gmail entretanto:
+                // sus reservas no se pierden al guardar otro cambio. Si el
+                // archivo ya no se puede leer, o lo guardó una versión más
+                // nueva, no se escribe encima.
+                let vigente = try lecturaEnDisco()
+                if let reservas = vigente?.ajustes.reservasGmail { nuevos.reservasGmail = reservas }
+                try ArchivoAjustes.guardarAtomico(try ArchivoAjustes.escribir(nuevos, sobre: crudo), en: url)
+            }
             ajustes = nuevos
             return true
         } catch {
             Log.escribir("no se guardaron los ajustes: \(error.localizedDescription)")
             return false
         }
+    }
+
+    enum ReservaCorreo: Equatable {
+        case reservada
+        /// Otra instancia ya usó ese correo.
+        case yaReservada
+        /// No se pudo guardar: solo protege la memoria de esta instancia.
+        case noGuardada
+    }
+
+    /// Comprueba y guarda la reserva de un correo de Gmail en una sola
+    /// operación bajo el bloqueo entre instancias, sobre lo que hay en disco:
+    /// dos copias de Nuvex no pueden usar el mismo código.
+    func reservarCorreoGmail(cuenta: String, mensaje: String, ahora: Date = Date()) -> ReservaCorreo {
+        guard soloLectura == nil else { return .noGuardada }
+        do {
+            return try ArchivoAjustes.conBloqueo(url) {
+                // Solo cambia la reserva: el resto se escribe tal como está en
+                // el archivo, aunque otra instancia lo cambiara después de que
+                // esta lo cargara.
+                let vigente = try lecturaEnDisco()
+                let enDisco = vigente?.ajustes.reservasGmail
+                if let enDisco, enDisco.contiene(cuenta: cuenta, mensaje: mensaje, ahora: ahora) {
+                    ajustes.reservasGmail = enDisco
+                    return .yaReservada
+                }
+                var reservas = enDisco ?? .nuevas()
+                reservas.reservar(cuenta: cuenta, mensaje: mensaje, ahora: ahora)
+                var base = vigente?.ajustes ?? ajustes
+                base.reservasGmail = reservas
+                try ArchivoAjustes.guardarAtomico(try ArchivoAjustes.escribir(base, sobre: vigente?.crudo ?? crudo), en: url)
+                ajustes.reservasGmail = reservas
+                return .reservada
+            }
+        } catch {
+            Log.escribir("no se guardó la reserva del correo: \(error.localizedDescription)")
+            return .noGuardada
+        }
+    }
+
+    /// El archivo tal como está ahora, o nil si no existe. Lanza si no se
+    /// puede leer o si lo guardó una versión más nueva: no se escribe sobre él.
+    private func lecturaEnDisco() throws -> ArchivoAjustes.Lectura? {
+        let datos: Data
+        do { datos = try Data(contentsOf: url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+        let lectura = try ArchivoAjustes.leer(datos)
+        guard !lectura.esMasNuevo else { throw CocoaError(.fileWriteNoPermission) }
+        return lectura
     }
 
     /// El lector se asocia únicamente a perfiles ya persistidos.

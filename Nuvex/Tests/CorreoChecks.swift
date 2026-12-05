@@ -99,6 +99,8 @@ struct CorreoChecks {
     static func main() async throws {
         try comprobarPreferenciaPapelera()
         try comprobarCodigoObservado()
+        try comprobarReservasGmail()
+        await comprobarReservasEntreInstancias()
         comprobarUsoCorreo()
         comprobarAtribucionCodigo()
         comprobarRedaccion()
@@ -313,6 +315,93 @@ struct CorreoChecks {
     }
 
     /// La sección del código depende de lo que pidió el servidor al conectar.
+    /// Los correos ya usados se reconocen tras reiniciar sin guardar el
+    /// mensaje, el código ni la cuenta, y sin crecer sin límite.
+    private static func comprobarReservasGmail() throws {
+        let ahora = Date()
+        var reservas = ReservasGmail.nuevas()
+        precondition(reservas.valida && reservas.sal != ReservasGmail.nuevas().sal, "cada instalación tiene su sal")
+        reservas.reservar(cuenta: " Persona@Example.invalid", mensaje: "18c0ffee", ahora: ahora)
+        precondition(reservas.contiene(cuenta: "persona@example.invalid", mensaje: "18c0ffee", ahora: ahora))
+        precondition(!reservas.contiene(cuenta: "otra@example.invalid", mensaje: "18c0ffee", ahora: ahora),
+                     "la reserva es de una cuenta")
+        precondition(!reservas.contiene(cuenta: "persona@example.invalid", mensaje: "18c0fff0", ahora: ahora))
+        var otraSal = reservas
+        otraSal.sal = ReservasGmail.nuevas().sal
+        precondition(otraSal.huella(cuenta: "a", mensaje: "b") != reservas.huella(cuenta: "a", mensaje: "b"))
+        // Reservar dos veces el mismo mensaje no duplica la entrada.
+        reservas.reservar(cuenta: "persona@example.invalid", mensaje: "18c0ffee", ahora: ahora)
+        precondition(reservas.entradas.count == 1)
+        // Caduca y se poda; nunca pasa del máximo, quitando primero las más antiguas.
+        let tarde = ahora.addingTimeInterval(ReservasGmail.vigencia)
+        precondition(!reservas.contiene(cuenta: "persona@example.invalid", mensaje: "18c0ffee", ahora: tarde))
+        reservas.reservar(cuenta: "persona@example.invalid", mensaje: "otro", ahora: tarde)
+        precondition(reservas.entradas.count == 1)
+        for numero in 0...ReservasGmail.maximo {
+            reservas.reservar(cuenta: "persona@example.invalid", mensaje: "m\(numero)", ahora: tarde)
+        }
+        precondition(reservas.entradas.count == ReservasGmail.maximo)
+        precondition(!reservas.contiene(cuenta: "persona@example.invalid", mensaje: "m0", ahora: tarde))
+        precondition(reservas.contiene(cuenta: "persona@example.invalid", mensaje: "m\(ReservasGmail.maximo)", ahora: tarde))
+
+        // Viajan en ajustes.json sin el identificador ni la cuenta, y una
+        // versión anterior las conserva como clave desconocida.
+        var ajustes = AjustesApp()
+        ajustes.reservasGmail = reservas
+        let datos = try ArchivoAjustes.escribir(ajustes, sobre: ["deOtraVersion": true])
+        let texto = String(decoding: datos, as: UTF8.self)
+        precondition(!texto.contains("persona@example.invalid") && !texto.contains("\"m0\""))
+        let leidos = try ArchivoAjustes.leer(datos)
+        precondition(leidos.ajustes.reservasGmail == reservas && leidos.crudo["deOtraVersion"] as? Bool == true)
+        // Sin reservas no se escribe el bloque.
+        let vacios = try ArchivoAjustes.escribir(AjustesApp(), sobre: [:])
+        precondition(!String(decoding: vacios, as: UTF8.self).contains("reservasGmail"))
+        // Un bloque dañado no impide leer el resto de los ajustes.
+        for danado: Any in ["texto", ["sal": "", "entradas": []], ["sal": "x", "entradas": [["huella": "zz", "fecha": 0]]],
+                            ["entradas": []]] {
+            let crudo: [String: Any] = ["version": AjustesApp.versionActual, "avisarAccionesAsistentes": true,
+                                        "reservasGmail": danado]
+            let leido = try ArchivoAjustes.leer(try JSONSerialization.data(withJSONObject: crudo))
+            precondition(leido.ajustes.reservasGmail == nil && leido.ajustes.avisarAccionesAsistentes)
+        }
+    }
+
+    /// Dos copias de Nuvex con el mismo archivo: la reserva guardada decide,
+    /// aunque una tenga en memoria ajustes anteriores, y guardar otro ajuste
+    /// no borra las reservas de la otra.
+    @MainActor
+    private static func comprobarReservasEntreInstancias() async {
+        let carpeta = FileManager.default.temporaryDirectory.appendingPathComponent("nuvex-reservas-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: carpeta) }
+        let archivo = carpeta.appendingPathComponent("ajustes.json")
+        let primera = Preferencias(url: archivo)
+        let segunda = Preferencias(url: archivo)
+        precondition(primera.reservarCorreoGmail(cuenta: "persona@example.invalid", mensaje: "m1") == .reservada)
+        precondition(segunda.reservarCorreoGmail(cuenta: "Persona@example.invalid", mensaje: "m1") == .yaReservada,
+                     "la otra instancia no usa el mismo correo")
+        precondition(segunda.reservarCorreoGmail(cuenta: "persona@example.invalid", mensaje: "m2") == .reservada)
+        // La primera guarda otro ajuste con sus datos en memoria: no borra «m2».
+        precondition(primera.modificar { $0.avisarAccionesAsistentes = true })
+        let tercera = Preferencias(url: archivo)
+        precondition(tercera.ajustes.avisarAccionesAsistentes)
+        precondition(tercera.ajustes.reservasGmail?.contiene(cuenta: "persona@example.invalid", mensaje: "m1") == true
+                     && tercera.ajustes.reservasGmail?.contiene(cuenta: "persona@example.invalid", mensaje: "m2") == true,
+                     "se conservan las reservas de ambas")
+        // Reservar no deshace lo que otra instancia guardó después de que
+        // esta cargara los ajustes.
+        precondition(!segunda.ajustes.enviarCorreoPapelera && tercera.modificar { $0.enviarCorreoPapelera = true })
+        precondition(segunda.reservarCorreoGmail(cuenta: "persona@example.invalid", mensaje: "m4") == .reservada)
+        precondition(Preferencias(url: archivo).ajustes.enviarCorreoPapelera, "se conserva el ajuste de la otra")
+        // Un archivo que ya no se puede leer, o que guardó una versión más
+        // nueva, no se sobrescribe ni por una reserva ni por otro ajuste.
+        for ajeno in [Data("{".utf8), Data(#"{"version":99}"#.utf8)] {
+            try! ajeno.write(to: archivo)
+            precondition(tercera.reservarCorreoGmail(cuenta: "persona@example.invalid", mensaje: "m3") == .noGuardada)
+            precondition(!tercera.modificar { $0.avisarAccionesAsistentes.toggle() })
+            precondition((try? Data(contentsOf: archivo)) == ajeno)
+        }
+    }
+
     private static func comprobarCodigoObservado() throws {
         let servidor = "VPN.example.invalid:10443 "
         var ajustes = AjustesApp()

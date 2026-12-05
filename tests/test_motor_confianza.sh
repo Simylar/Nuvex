@@ -54,8 +54,14 @@ PUERTO=""
 for p in 18443 18444 18445 18446; do
   "$O" s_server -accept "127.0.0.1:$p" -cert srv.pem -key srv.key -www -quiet >/dev/null 2>&1 &
   SP=$!
-  sleep 0.5
-  if kill -0 "$SP" 2>/dev/null; then PUERTO=$p; break; fi
+  # Espera a que escuche (hasta 60 s en la CI) o a que termine si el puerto está ocupado.
+  for _ in $(seq 1 600); do
+    kill -0 "$SP" 2>/dev/null || break
+    nc -z 127.0.0.1 "$p" 2>/dev/null && { PUERTO=$p; break; }
+    sleep 0.1
+  done
+  [ -n "$PUERTO" ] && break
+  kill "$SP" 2>/dev/null || true
   SP=""
 done
 [ -n "$PUERTO" ] || { echo "motor: no se pudo abrir el servidor TLS de prueba" >&2; exit 1; }

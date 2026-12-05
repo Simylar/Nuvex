@@ -193,7 +193,8 @@ servidor.serve_forever()
 PY
 servidor_pid=$!
 
-for _ in $(seq 1 100); do
+# En la CI, Python puede tardar varios segundos en arrancar: hasta 60 s.
+for _ in $(seq 1 1200); do
   [ -s "$puerto_archivo" ] && break
   if ! kill -0 "$servidor_pid" 2>/dev/null; then
     echo 'El servidor local de actualizaciones terminó antes de iniciar.' >&2

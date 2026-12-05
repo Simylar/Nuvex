@@ -84,12 +84,14 @@ enum ConsultaEstadoMotor {
 /// consulta falló.
 enum EstadoEfectivo: Equatable {
     case desconectando
+    /// La desconexión no terminó en su plazo o no se pudo confirmar.
+    case desconexionSinConfirmar
     case esperandoCodigo(desde: Date?)
     case conectando(desde: Date?)
     case recuperando
     case sinComprobar(Motivo)
     case conectada(desde: Date?)
-    case caida(Date)
+    case caida(Date, alSuspender: Bool = false)
     case error(Fallo)
     case faltaConfigurar
     case faltaContrasena
@@ -111,6 +113,8 @@ enum EstadoEfectivo: Equatable {
         case cancelar
         case introducirCodigo
         case reconectar
+        /// Vuelve a pedir una desconexión que no se confirmó.
+        case reintentarDesconexion
         case comprobar
         case prepararAyudante
         case reintentar(String)
@@ -124,6 +128,7 @@ enum EstadoEfectivo: Equatable {
             case .cancelar: return "Cancelar"
             case .introducirCodigo: return "Código…"
             case .reconectar: return "Reconectar"
+            case .reintentarDesconexion: return "Reintentar"
             case .comprobar: return "Comprobar"
             case .prepararAyudante: return "Preparar…"
             case .reintentar(let titulo), .ajustes(let titulo): return titulo
@@ -140,14 +145,17 @@ enum EstadoEfectivo: Equatable {
         var credencialVigente = true
         var consulta: Motivo?
         var desconectando = false
+        var desconexionAtascada = false
         var esperandoCodigo = false
         var recuperando = false
         var conectandoDesde: Date?
         var caida: Date?
+        var caidaAlSuspender = false
         var inicioTunel: Date?
     }
 
     static func calcular(_ e: Entrada) -> EstadoEfectivo {
+        if e.desconexionAtascada { return .desconexionSinConfirmar }
         if e.desconectando { return .desconectando }
         if e.esperandoCodigo { return .esperandoCodigo(desde: e.conectandoDesde) }
         if e.recuperando { return .recuperando }
@@ -158,7 +166,7 @@ enum EstadoEfectivo: Equatable {
         case .error(let fallo): return .error(fallo)
         case .conectando, .desconectada: break
         }
-        if let caida = e.caida { return .caida(caida) }
+        if let caida = e.caida { return .caida(caida, alSuspender: e.caidaAlSuspender) }
         if !e.configurada { return .faltaConfigurar }
         if e.contrasena == .missing { return .faltaContrasena }
         if !e.credencialVigente { return .credencialDeOtroDestino }
@@ -168,6 +176,7 @@ enum EstadoEfectivo: Equatable {
     var accion: Accion {
         switch self {
         case .desconectando: return .ninguna
+        case .desconexionSinConfirmar: return .reintentarDesconexion
         case .esperandoCodigo: return .introducirCodigo
         case .conectando, .recuperando: return .cancelar
         case .sinComprobar(.ayudanteNoResponde): return .prepararAyudante
@@ -202,13 +211,15 @@ enum EstadoEfectivo: Equatable {
     /// La persona tiene algo que resolver en esta conexión.
     var requiereAtencion: Bool {
         switch self {
-        case .error, .caida, .credencialDeOtroDestino, .faltaContrasena, .faltaConfigurar: return true
+        case .error, .caida, .credencialDeOtroDestino, .faltaContrasena, .faltaConfigurar,
+             .desconexionSinConfirmar: return true
         default: return false
         }
     }
 
     /// Texto de estado compartido por la fila, Ajustes y VoiceOver.
-    func descripcion(ahora: Date = Date()) -> String {
+    /// `autoria`: el asistente que conectó o desconectó por última vez.
+    func descripcion(ahora: Date = Date(), autoria: Autoria? = nil) -> String {
         func cronometro(_ base: String, _ desde: Date?) -> String {
             guard let desde else { return base + "…" }
             let segundos = max(0, Int(ahora.timeIntervalSince(desde)))
@@ -216,6 +227,7 @@ enum EstadoEfectivo: Equatable {
         }
         switch self {
         case .desconectando: return "Desconectando…"
+        case .desconexionSinConfirmar: return "No se pudo confirmar la desconexión"
         case .esperandoCodigo(let desde): return cronometro("Esperando el código", desde)
         case .conectando(let desde): return cronometro("Conectando", desde)
         case .recuperando: return "Reconectando en unos segundos…"
@@ -223,15 +235,23 @@ enum EstadoEfectivo: Equatable {
         case .sinComprobar(.consultaFallida): return "Estado sin comprobar"
         case .sinComprobar(.comprobando): return "Comprobando el estado…"
         case .conectada(let desde):
-            guard let desde else { return "Conectada" }
-            return "Conectada · \(Formato.duracion(desde: desde, hasta: ahora))"
-        case .caida(let fecha): return "Se desconectó a las \(fecha.formatted(date: .omitted, time: .shortened))"
+            let base = autoria?.accion == .conecto ? "Conectada por \(autoria!.origen)" : "Conectada"
+            guard let desde else { return base }
+            return "\(base) · \(Formato.duracion(desde: desde, hasta: ahora))"
+        case .caida(let fecha, let alSuspender):
+            let ayer = Calendar.current.isDate(fecha, inSameDayAs: ahora.addingTimeInterval(-86_400))
+            return "Se desconectó \(ayer ? "ayer " : "")a las \(fecha.formatted(date: .omitted, time: .shortened))"
+                + (alSuspender ? " al suspender la Mac" : "")
         case .error(let fallo): return fallo.titulo
         case .faltaConfigurar: return "Falta el servidor o el usuario"
         case .faltaContrasena: return "Falta la contraseña"
         case .credencialDeOtroDestino: return "La contraseña guardada es de otro servidor"
         case .desconectada(let requiereAyudante):
-            return requiereAyudante ? "Se pedirá autorización de macOS al conectar" : "Desconectada"
+            if requiereAyudante { return "Se pedirá autorización de macOS al conectar" }
+            if let autoria, autoria.accion == .desconecto, let hace = autoria.vigente(ahora: ahora) {
+                return "Desconectada por \(autoria.origen) · \(hace)"
+            }
+            return "Desconectada"
         }
     }
 
@@ -272,7 +292,7 @@ extension EstadoEfectivo {
         case .conectada, .desconectando: return ("conectada", nil)
         case .caida: return ("caida", nil)
         case .error(let fallo): return ("error", fallo.titulo)
-        case .sinComprobar, .credencialDeOtroDestino: return ("error", descripcion())
+        case .sinComprobar, .credencialDeOtroDestino, .desconexionSinConfirmar: return ("error", descripcion())
         case .faltaConfigurar, .faltaContrasena, .desconectada: return ("desconectada", nil)
         }
     }
@@ -1095,4 +1115,27 @@ enum ResumenAutomatizacion {
         if nombres.count == 1 { return "\(ultimo) puede usar el comando oficial." }
         return nombres.dropLast().joined(separator: ", ") + " y \(ultimo) pueden usar el comando oficial."
     }
+}
+
+/// Un asistente (Codex o Claude Code) conectó o desconectó una VPN mediante
+/// `nuvex`. La fila lo dice hasta que la persona conecta o desconecta por su
+/// cuenta; «Desconectada por…» se muestra durante una hora.
+struct Autoria: Equatable {
+    enum Accion: Equatable { case conecto, desconecto }
+    let accion: Accion
+    let origen: String
+    let fecha: Date
+
+    static let vigencia: TimeInterval = 3600
+
+    /// «hace 3 min» mientras sigue vigente; nil al cumplirse la hora.
+    func vigente(ahora: Date) -> String? {
+        let segundos = ahora.timeIntervalSince(fecha)
+        guard segundos < Self.vigencia else { return nil }
+        let minutos = max(0, Int(segundos / 60))
+        return minutos == 0 ? "ahora" : "hace \(minutos) min"
+    }
+
+    /// Solo los asistentes dejan constancia: Terminal es la propia persona.
+    static func registrable(_ origen: String) -> Bool { origen == "Codex" || origen == "Claude Code" }
 }

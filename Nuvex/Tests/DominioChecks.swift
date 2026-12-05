@@ -15,10 +15,39 @@ struct DominioChecks {
         comprobarAvisoUnico()
         comprobarCancelarMientrasConecta()
         comprobarFinalesTardios()
+        comprobarCaidasQueSeCalman()
         print("Dominio: caídas de red y finales de intento comprobados sin la Mac")
     }
 
     static let nunca: (String) -> Bool = { _ in false }
+
+    /// Avisos que se calman: la caída vista no avisa, la de hace 12 horas se
+    /// olvida y la confirmada justo al despertar se atribuye a la suspensión.
+    static func comprobarCaidasQueSeCalman() {
+        var caidas = SeguimientoCaidas()
+        let t0 = Date(timeIntervalSince1970: 50_000)
+        _ = caidas.observar([("a", true), ("b", true)], activosAntes: [], enCurso: nunca, ahora: t0)
+        _ = caidas.observar([("a", false), ("b", true)], activosAntes: ["a", "b"], enCurso: nunca, ahora: t0)
+        _ = caidas.observar([("a", false), ("b", true)], activosAntes: ["b"], enCurso: nunca, trasDespertar: true, ahora: t0)
+        precondition(caidas.desconexiones["a"] == t0 && caidas.caidaAlSuspender("a"), "caída al suspender la Mac")
+        precondition(caidas.haySinVer(ahora: t0), "una caída nueva avisa")
+        caidas.marcarVistas()
+        precondition(!caidas.haySinVer(ahora: t0) && caidas.desconexiones["a"] == t0,
+                     "vista: deja de avisar pero sigue para Reconectar")
+        let t1 = t0.addingTimeInterval(60)
+        _ = caidas.observar([("a", true), ("b", false)], activosAntes: ["a", "b"], enCurso: nunca, ahora: t1)
+        _ = caidas.observar([("a", true), ("b", false)], activosAntes: ["a"], enCurso: nunca, ahora: t1)
+        precondition(caidas.haySinVer(ahora: t1) && !caidas.caidaAlSuspender("b"),
+                     "otra caída posterior vuelve a avisar y no es por suspender")
+        let tarde = t1.addingTimeInterval(SeguimientoCaidas.vigencia)
+        precondition(!caidas.haySinVer(ahora: tarde), "a las 12 horas ya no avisa")
+        precondition(caidas.caducar(ahora: tarde) == ["b"] && caidas.desconexiones.isEmpty,
+                     "y la fila vuelve a «Desconectada»")
+        caidas.simularCaida("c", fecha: t0, alSuspender: true)
+        caidas.olvidar("c")
+        caidas.simularCaida("c", fecha: t0)
+        precondition(!caidas.caidaAlSuspender("c"), "olvidar borra también el motivo")
+    }
 
     static func comprobarRedQueCae() {
         var caidas = SeguimientoCaidas()

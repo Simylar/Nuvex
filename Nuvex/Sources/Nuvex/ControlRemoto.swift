@@ -186,6 +186,7 @@ final class ControlRemoto {
                               titulo: "La petición terminó antes de iniciar la conexión")
         }
         modelo.conectar(vpn)
+        if modelo.conexionEnCurso(vpn.id) { modelo.atribuirIntento(vpn.id, origen: cliente.origen) }
         guard modelo.conexionEnCurso(vpn.id) else {
             operaciones.liberar(ids)
             return .resultado(.error, vpn: vpn.id, estado: .desconectada, motivo: .estadoNoConfirmado,
@@ -441,6 +442,7 @@ final class ControlRemoto {
                               titulo: "No se pudo confirmar la desconexión de \(nombres)",
                               detalle: "El motor no confirmó que todos los túneles estén detenidos. Consulta el estado antes de volver a intentarlo.")
         }
+        objetivo.forEach { modelo.registrarAutoria($0.id, .desconecto, origen: cliente.origen) }
         avisar(cliente, accion: "desconectar", titulo: "\(cliente.origen) desconectó \(nombres)")
         return .resultado(.ok, estado: .desconectada, motivo: conectando.isEmpty ? .desconectada : .cancelada,
                           titulo: conectando.isEmpty ? "Desconectada: \(nombres)" : "Cancelada o desconectada: \(nombres)",

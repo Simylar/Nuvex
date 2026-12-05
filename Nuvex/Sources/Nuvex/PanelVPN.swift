@@ -29,6 +29,9 @@ struct FilaVPN: View {
     var alCancelar: () -> Void = {}
     var alComprobar: () -> Void = {}
     var alPrepararAyudante: () -> Void = {}
+    var alReintentarDesconexion: () -> Void = {}
+    /// El asistente que conectó o desconectó esta VPN, si lo hubo.
+    var autoria: Autoria? = nil
     /// El panel ya muestra una nota con Reintentar o Preparar… para todas las
     /// filas: no se repite el mismo botón en cada una.
     var accionGlobalVisible = false
@@ -58,7 +61,7 @@ struct FilaVPN: View {
         case .sinComprobar: return "questionmark"
         case .conectada, .desconectando: return "lock.fill"
         case .conectando, .esperandoCodigo, .recuperando, .desconectada: return "lock.open.fill"
-        case .caida, .error: return "exclamationmark.triangle.fill"
+        case .caida, .error, .desconexionSinConfirmar: return "exclamationmark.triangle.fill"
         case .faltaContrasena, .credencialDeOtroDestino: return "key.fill"
         case .faltaConfigurar: return "slider.horizontal.3"
         }
@@ -68,7 +71,7 @@ struct FilaVPN: View {
         switch efectivo {
         case .sinComprobar: return .secondary
         case .error: return Paleta.error
-        case .caida, .faltaContrasena, .faltaConfigurar, .credencialDeOtroDestino: return Paleta.aviso
+        case .caida, .faltaContrasena, .faltaConfigurar, .credencialDeOtroDestino, .desconexionSinConfirmar: return Paleta.aviso
         default: return .primary
         }
     }
@@ -93,7 +96,7 @@ struct FilaVPN: View {
     private var colorDescripcion: Color {
         switch efectivo {
         case .error: return Paleta.errorTexto
-        case .caida, .faltaContrasena, .faltaConfigurar, .credencialDeOtroDestino: return Paleta.avisoTexto
+        case .caida, .faltaContrasena, .faltaConfigurar, .credencialDeOtroDestino, .desconexionSinConfirmar: return Paleta.avisoTexto
         default: return .secondary
         }
     }
@@ -213,7 +216,7 @@ struct FilaVPN: View {
     }
 
     private var descripcion: (Date) -> String {
-        { ahora in pidePermiso ? "Esperando tu permiso" : avisoEstado ?? efectivo.descripcion(ahora: ahora) }
+        { ahora in pidePermiso ? "Esperando tu permiso" : avisoEstado ?? efectivo.descripcion(ahora: ahora, autoria: autoria) }
     }
 
     private var circulo: some View {
@@ -276,6 +279,11 @@ struct FilaVPN: View {
                 .modifier(AtajoNumerico(numero: atajo))
                 .accessibilityLabel("Preparar de nuevo el ayudante de red")
                 .help("El ayudante de red no respondió. macOS pedirá autorización para prepararlo de nuevo.")
+        case .reintentarDesconexion:
+            BotonFila(titulo: "Reintentar", accion: alReintentarDesconexion)
+                .modifier(AtajoNumerico(numero: atajo))
+                .accessibilityLabel("Reintentar la desconexión de \(vpn.name)")
+                .help("Nuvex no pudo confirmar que el túnel se detuvo. Vuelve a pedir la desconexión.")
         case .reconectar, .reintentar:
             BotonFila(titulo: efectivo.accion.titulo, accion: alAlternar)
                 .disabled(bloqueada)
@@ -509,7 +517,13 @@ struct PanelVPN: View {
             .padding(.top, Espacio.s)
             .padding(.bottom, Espacio.s)
             // Al abrir el panel: ¿macOS debe autorizar antes las contraseñas?
-            .task { await salud.refrescarAlmacen() }
+            // Las caídas a la vista cuentan como vistas: el icono deja de
+            // avisar y cada fila conserva Reconectar.
+            .task {
+                modelo.marcarCaidasVistas()
+                await salud.refrescarAlmacen()
+            }
+            .onChange(of: modelo.desconexiones) { modelo.marcarCaidasVistas() }
 
             // Primero lo que espera a la persona o bloquea las conexiones; los
             // avisos informativos quedan debajo de la lista.
@@ -591,6 +605,8 @@ struct PanelVPN: View {
                         alCancelar: { modelo.cancelarConexion(vpn.id) },
                         alComprobar: { modelo.comprobarEstado(vpn.id) },
                         alPrepararAyudante: { modelo.instalarAyudante() },
+                        alReintentarDesconexion: { modelo.desconectar(vpn) },
+                        autoria: modelo.autorias[vpn.id],
                         accionGlobalVisible: modelo.errorConsulta != nil,
                         esperandoPermiso: salud.requierePermiso,
                         avisoEstado: vpn.connected && modelo.cancelacionesSinConfirmar.contains(vpn.id)

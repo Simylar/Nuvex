@@ -117,6 +117,25 @@ enum Captura {
             guardar(BienvenidaView(modelo: modeloAlta, borrador: borrador, cerrar: {}),
                     nombre: "alta-autenticacion-\(sufijo)", en: carpeta, oscuro: oscuro)
             muestrasVerificacion(modelo: modelo, sufijo: sufijo, carpeta: carpeta, oscuro: oscuro)
+            // Estados nuevos del icono en el panel: quién conectó, una
+            // desconexión sin confirmar y una caída de anoche al suspender.
+            let iconos = VPNModel(muestra: ())
+            iconos.vpns = iconos.vpns.map { vpn in
+                var copia = VPNStatus(id: vpn.id, name: vpn.name, connected: vpn.id == "lab" || vpn.connected, pid: 1,
+                                      ip: vpn.ip, iface: vpn.iface, networks: vpn.networks, enabled: vpn.enabled,
+                                      configured: vpn.configured, helperReady: vpn.helperReady)
+                copia.inicio = vpn.inicio
+                return copia
+            }
+            iconos.estados = [:]
+            iconos.registrarAutoria("oficina", .conecto, origen: "Codex")
+            iconos.registrarAutoria("norte", .desconecto, origen: "Codex", fecha: Date().addingTimeInterval(-180))
+            iconos.marcarDesconexionAtascadaDeMuestra("lab")
+            let anoche = Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.date(
+                bySettingHour: 19, minute: 16, second: 0, of: Date())!)!
+            iconos.simularCaida("sur", fecha: max(anoche, Date().addingTimeInterval(-11 * 3600)), alSuspender: true)
+            guardar(PanelVPN(modelo: iconos).background(.background),
+                    nombre: "panel-icono-\(sufijo)", en: carpeta, oscuro: oscuro)
             let sinEstado = VPNModel(muestra: ())
             sinEstado.errorConsulta = "Fallo simulado"
             guardar(PanelVPN(modelo: sinEstado).background(.background),
@@ -606,11 +625,17 @@ enum Captura {
 /// Estados del icono sobre una barra de menús, a 1x y ampliados.
 private struct HojaIconos: View {
     @Environment(\.colorScheme) private var apariencia
-    private let estados: [(String, IconoBarra.Estado)] = [
-        ("Sin conexión", .desconectado), ("Conectando", .conectando(0)), ("", .conectando(4)),
-        ("Código", .esperandoCodigo), ("Desconectando", .desconectando(3)), ("Conectada", .conectado),
-        ("Varias", .varias(2)), ("Atención", .atencion),
-    ]
+    private let estados: [(String, IconoBarra.Estado)] = {
+        typealias E = IconoBarra.Estado
+        return [
+            ("Sin conexión", .desconectado), ("Conectando", E(contorno: 0)), ("", E(contorno: 4)),
+            ("Código", E(esquina: .sobre)), ("Enciende", E(nucleo: .verde, transicion: .encender(1))),
+            ("Conectada", .conectado), ("Varias", E(nucleo: .verde, esquina: .cifra(2))),
+            ("Desconectando", E(nucleo: .gris)), ("Se apaga", E(transicion: .apagar(3))),
+            ("Sin comprobar", E(nucleo: .gris, esquina: .duda)), ("Atención", E(esquina: .atencion)),
+            ("Caída y otra activa", E(nucleo: .verde, esquina: .atencion)),
+        ]
+    }()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {

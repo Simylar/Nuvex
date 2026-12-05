@@ -1224,10 +1224,11 @@ private struct DetalleConexion: View {
         case .conectada: color = Paleta.exito
         case .conectando, .esperandoCodigo, .recuperando, .desconectando: color = Paleta.acento
         case .error: color = Paleta.error
-        case .sinComprobar, .caida, .faltaContrasena, .faltaConfigurar, .credencialDeOtroDestino: color = Paleta.aviso
+        case .sinComprobar, .caida, .faltaContrasena, .faltaConfigurar, .credencialDeOtroDestino,
+             .desconexionSinConfirmar: color = Paleta.aviso
         case .desconectada: color = .secondary
         }
-        return (color, efectivo.descripcion())
+        return (color, efectivo.descripcion(autoria: modelo.autorias[vpn.id]))
     }
 
     /// Misma acción que la fila del panel; en Ajustes, Conectar exige guardar
@@ -1239,6 +1240,8 @@ private struct DetalleConexion: View {
             switch efectivo.accion {
             case .desconectar:
                 Button("Desconectar") { modelo.desconectar(vpn) }.estiloBoton(.secundario)
+            case .reintentarDesconexion:
+                Button("Reintentar la desconexión") { modelo.desconectar(vpn) }.estiloBoton(.secundario)
             case .ninguna:
                 Button(efectivo == .desconectando ? "Desconectando…" : "Comprobando…") {}.estiloBoton(.secundario).disabled(true)
             case .cancelar:

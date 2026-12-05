@@ -458,6 +458,23 @@ struct InterfazChecks {
         var caida = entrada()
         caida.caida = inicio
         precondition(E.calcular(caida) == .caida(inicio) && E.calcular(caida).accion == .reconectar)
+        caida.caidaAlSuspender = true
+        precondition(E.calcular(caida) == .caida(inicio, alSuspender: true))
+        // «ayer» y «al suspender la Mac» en la fila.
+        let calendario = Calendar.current
+        let hoy = calendario.date(bySettingHour: 8, minute: 0, second: 0, of: Date())!
+        let anoche = calendario.date(byAdding: .hour, value: -12, to: hoy)!
+        let hora = anoche.formatted(date: .omitted, time: .shortened)
+        precondition(E.caida(anoche).descripcion(ahora: hoy) == "Se desconectó ayer a las \(hora)")
+        precondition(E.caida(anoche, alSuspender: true).descripcion(ahora: hoy)
+                     == "Se desconectó ayer a las \(hora) al suspender la Mac")
+        precondition(!E.caida(hoy).descripcion(ahora: hoy.addingTimeInterval(60)).contains("ayer"))
+        var atascada = entrada(.conectada)
+        atascada.desconectando = true
+        atascada.desconexionAtascada = true
+        precondition(E.calcular(atascada) == .desconexionSinConfirmar && E.calcular(atascada).requiereAtencion
+                     && E.calcular(atascada).estadoRemoto.estado == "error",
+                     "desconexión sin confirmar: Reintentar, atención y error para Terminal")
         let fallo = Fallo.interpretar("Could not authenticate to gateway")
         var conError = entrada(.error(fallo))
         conError.caida = inicio

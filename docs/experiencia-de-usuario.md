@@ -171,6 +171,56 @@ el botón repara; si faltan datos de la persona, va al campo exacto; y ningún
   validación manual: escribir y pegar direcciones reales en la app, VoiceOver
   y el comportamiento con la red cambiando.
 
+## Icono Hexa inteligente — 4 de diciembre de 2026
+
+Se aplica la selección aprobada en la propuesta del icono (10 de 17 cambios).
+El icono se compone de tres capas: núcleo, contorno y una sola insignia.
+
+- **Núcleo honesto, una insignia**: el verde se mantiene mientras haya una
+  conexión confirmada, también con una caída, otra conectando o un código. La
+  esquina muestra una sola cosa: sobre › «!» › «?» › número.
+- **Sin comprobar**: núcleo gris con «?». No es una caída: el «!» aparece al
+  minuto, o enseguida si el ayudante no responde. Una recuperación en curso
+  anima el contorno en lugar de avisar.
+- **Verde según la barra** (`#34891E` / `#4CC232`, 3,8 : 1 y 7,2 : 1; antes
+  2,8 : 1 en la barra clara) y **el núcleo se enciende** una vez al confirmarse
+  un intento, también al reconectar tras una caída; no al reabrir ni al
+  despertar.
+- **El núcleo se apaga**: al desconectar la última, el núcleo queda gris hasta
+  que Nuvex confirma la detención y entonces se encoge. Si queda otra
+  conectada, el verde sigue y solo baja el número.
+- **Desconexión que no termina**: a los 10 s (cinco veces la más lenta medida,
+  2 s) el núcleo queda gris con «!» y la fila dice «No se pudo confirmar la
+  desconexión» con **Reintentar**. Un reintento invalida el resultado fallido
+  del anterior; si la consulta ve el túnel detenido, se da por terminada.
+- **El icono sabe qué te falta**: «!» mientras macOS espera el permiso de las
+  contraseñas, el ayudante no está autorizado, Gmail perdió la sesión de una
+  conexión que lee códigos o no se pudo leer la configuración. El permiso se
+  consulta al arrancar, sin diálogos.
+- **Avisos que se calman**: abrir el panel cuenta como haber visto las caídas;
+  la fila conserva Reconectar y dice «ayer» o «al suspender la Mac» (caída
+  confirmada en los 3 minutos tras despertar). A las 12 horas vuelve a
+  «Desconectada». El registro anota `caida suspension=si|no`, sin nombres.
+- **Quién conectó / desconectó**: si Codex o Claude Code usaron `nuvex`, la
+  fila dice «Conectada por Codex» o «Desconectada por Codex · hace 3 min»
+  durante una hora. Se borra al conectar o desconectar desde Nuvex. Terminal
+  no se anota: es la propia persona.
+
+Pruebas: `tests/test_icono.sh` comprueba una regla por fila de la tabla, las
+transiciones y el contraste del verde; `--verificar-interfaz` (en
+`test_interaccion.sh`) cubre el modelo: caída vista y caducada, plazo de
+«sin comprobar», desconexión atascada con reintento y autoría. Las muestras
+`panel-icono-*` e `iconos-barra-*` son renderizados; no validan la animación
+real en la barra, VoiceOver ni una desconexión real.
+
+Validación en la barra real con 3.5.0 (206): con el permiso de contraseñas
+pendiente, la etiqueta del icono decía «1 conectada, requiere atención» y
+pasó a «1 conectada» al pulsar Permitir…. Claude Code desconectó SICERT
+(«1 desconectando» unos 2 s, luego «sin VPN conectadas»; la fila decía
+«Desconectada por Claude Code · ahora») y la volvió a conectar en unos 3 s.
+La persona confirmó el núcleo verde y «Conectada por Claude Code». No se
+validaron VoiceOver, una desconexión atascada ni una caída real.
+
 ## Nuvex 4.0, fase 4: Ajustes con un solo estado e icono Hexa
 
 Se aplica la propuesta aprobada: Ajustes con un estado único de salud y un

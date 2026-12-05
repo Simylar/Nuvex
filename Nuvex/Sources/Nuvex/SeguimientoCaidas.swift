@@ -15,6 +15,13 @@ struct SeguimientoCaidas: Equatable {
     private var notificadas: [String: Date] = [:]
     /// Desconexiones pedidas por la persona cuyo resultado aún no se observó.
     private var solicitadas: Set<String> = []
+    /// Hora de la caída que la persona ya vio al abrir el panel: deja de
+    /// avisar en el icono, pero la fila conserva Reconectar.
+    private var vistas: [String: Date] = [:]
+    /// Hora de las caídas confirmadas justo después de despertar la Mac.
+    private var alSuspender: [String: Date] = [:]
+    /// Pasado este plazo una caída deja de avisar y la fila vuelve a «Desconectada».
+    static let vigencia: TimeInterval = 12 * 3600
 
     enum Evento: Equatable {
         /// El túnel está activo: se resuelven la caída y su recuperación.
@@ -26,8 +33,11 @@ struct SeguimientoCaidas: Equatable {
 
     /// Aplica una consulta válida. `anteriores` son los túneles activos de la
     /// consulta previa y `enCurso` indica un intento de conexión vigente.
+    /// `trasDespertar`: la Mac despertó hace poco; una caída confirmada ahora
+    /// se atribuye a la suspensión.
     mutating func observar(_ consulta: [(id: String, conectada: Bool)], activosAntes: Set<String>,
-                           enCurso: (String) -> Bool, ahora: Date = Date()) -> [Evento] {
+                           enCurso: (String) -> Bool, trasDespertar: Bool = false,
+                           ahora: Date = Date()) -> [Evento] {
         var eventos: [Evento] = []
         for (id, conectada) in consulta {
             if conectada {
@@ -51,11 +61,36 @@ struct SeguimientoCaidas: Equatable {
                 faltas[id, default: 0] += 1
                 if faltas[id] == 2 {
                     desconexiones[id] = ahora
+                    if trasDespertar { alSuspender[id] = ahora }
                     eventos.append(.caida(id, ahora))
                 }
             }
         }
         return eventos
+    }
+
+    /// La caída ocurrió al suspender la Mac.
+    func caidaAlSuspender(_ id: String) -> Bool {
+        guard let fecha = desconexiones[id] else { return false }
+        return alSuspender[id] == fecha
+    }
+
+    /// Abrir el panel cuenta como haber visto las caídas actuales.
+    mutating func marcarVistas() {
+        vistas = desconexiones
+    }
+
+    /// Hay una caída vigente que la persona aún no vio.
+    func haySinVer(ahora: Date = Date()) -> Bool {
+        desconexiones.contains { id, fecha in vistas[id] != fecha && ahora.timeIntervalSince(fecha) < Self.vigencia }
+    }
+
+    /// Las caídas de hace más de 12 horas se olvidan: la fila vuelve a
+    /// «Desconectada». Devuelve las que caducaron.
+    mutating func caducar(ahora: Date = Date()) -> [String] {
+        let viejas = desconexiones.filter { ahora.timeIntervalSince($0.value) >= Self.vigencia }.map(\.key)
+        viejas.forEach { olvidar($0) }
+        return viejas
     }
 
     /// true la primera vez que se avisa de esta caída.
@@ -97,10 +132,15 @@ struct SeguimientoCaidas: Equatable {
         desconexiones.removeValue(forKey: id)
         faltas.removeValue(forKey: id)
         notificadas.removeValue(forKey: id)
+        vistas.removeValue(forKey: id)
+        alSuspender.removeValue(forKey: id)
     }
 
     #if DEBUG || NUVEX_PRUEBAS
     /// Muestras y verificaciones: una caída ya confirmada.
-    mutating func simularCaida(_ id: String, fecha: Date = Date()) { desconexiones[id] = fecha }
+    mutating func simularCaida(_ id: String, fecha: Date = Date(), alSuspender suspension: Bool = false) {
+        desconexiones[id] = fecha
+        if suspension { alSuspender[id] = fecha }
+    }
     #endif
 }

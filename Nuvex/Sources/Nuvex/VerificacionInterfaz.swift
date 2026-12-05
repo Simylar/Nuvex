@@ -21,6 +21,7 @@ enum VerificacionInterfaz {
                      "un intento recién guardado se muestra antes del siguiente sondeo")
         comprobarCancelacionDeRecuperacion(modelo)
         comprobarDesconexionConfirmada()
+        comprobarIconoDelModelo()
         comprobarCancelacionSinConfirmar()
         comprobarEstadoDudoso()
         comprobarAvisoConAccion()
@@ -1865,6 +1866,121 @@ enum VerificacionInterfaz {
         try! I.enlazar(enlace, a: URL(fileURLWithPath: esta), reemplazando: otra)
         precondition(try! archivos.destinationOfSymbolicLink(atPath: enlace.path) == esta)
         precondition(try! archivos.contentsOfDirectory(atPath: carpeta.path) == ["nuvex"], "no quedan enlaces temporales")
+    }
+
+    /// Lo que el modelo le dice al icono: caídas vistas y caducadas, plazo
+    /// de «sin comprobar», desconexión atascada con su reintento, bloqueos y
+    /// quién conectó o desconectó.
+    private static func comprobarIconoDelModelo() {
+        func estado(_ id: String, conectada: Bool = false, ayudante: Bool = true) -> VPNStatus {
+            VPNStatus(id: id, name: id.capitalized, connected: conectada, pid: conectada ? 1 : 0, ip: "", iface: "",
+                      networks: [], enabled: true, configured: true, helperReady: ayudante)
+        }
+        let cuenta = CuentaGoogle.shared
+        func icono(_ m: VPNModel, permiso: Bool = false, ahora: Date = Date()) -> IconoBarra.Estado {
+            IconoBarra.estado(m.entradaIcono(ahora: ahora, requierePermiso: permiso, cuenta: cuenta))
+        }
+        let m = VPNModel(muestra: ())
+        m.vpns = [estado("a", conectada: true), estado("b")]
+        m.estados = [:]
+        precondition(icono(m) == .conectado, "una conectada: núcleo verde")
+        precondition(icono(m, permiso: true) == .init(nucleo: .verde, esquina: .atencion),
+                     "macOS espera tu permiso: «!» sin perder el verde")
+
+        // Avisos que se calman: abrir el panel cuenta como visto.
+        let hace = Date().addingTimeInterval(-600)
+        m.simularCaida("b", fecha: hace)
+        precondition(icono(m).esquina == .atencion, "una caída sin ver avisa")
+        m.marcarCaidasVistas()
+        precondition(icono(m) == .conectado, "la caída vista no avisa")
+        precondition(m.estadoEfectivo(m.vpns[1]).accion == .reconectar, "la fila conserva Reconectar")
+        m.simularCaida("b", fecha: Date())
+        precondition(icono(m).esquina == .atencion, "una caída nueva vuelve a avisar")
+        precondition(!m.caidas.haySinVer(ahora: Date().addingTimeInterval(SeguimientoCaidas.vigencia + 1)),
+                     "a las 12 horas la caída deja de avisar")
+        m.descartarAviso("b")
+
+        // Sin comprobar no es una caída: «?» el primer minuto, «!» después.
+        m.simularSinComprobar(desde: Date())
+        precondition(icono(m) == .init(nucleo: .gris, esquina: .duda), "sin comprobar: núcleo gris con «?»")
+        precondition(!m.requiereAtencion, "un fallo pasajero no pide atención")
+        m.simularSinComprobar(desde: Date().addingTimeInterval(-61))
+        precondition(icono(m) == .init(nucleo: .gris, esquina: .atencion), "más de un minuto: «!»")
+        m.errorConsulta = nil
+        m.falloConsulta = nil
+        precondition(m.sinComprobarDesde == nil, "una consulta válida reinicia el plazo")
+        m.simularSinComprobar(desde: Date(), ayudante: true)
+        precondition(icono(m).esquina == .atencion, "si el ayudante no responde, «!» enseguida")
+        m.errorConsulta = nil
+        m.falloConsulta = nil
+
+        // Desconexión que no termina: plazo, Reintentar y resultado.
+        m.plazoDesconexion = 0.05
+        let a = m.vpns[0]
+        guard let primero = m.comenzarDesconexion(a) else { preconditionFailure("la desconexión empieza") }
+        precondition(m.comenzarDesconexion(a) == nil, "una pulsación duplicada no lanza otra desconexión")
+        precondition(icono(m) == .init(nucleo: .gris), "desconectando la última: gris, sin aviso")
+        let limite = Date().addingTimeInterval(2)
+        while !m.desconexionesAtascadas.contains("a") && Date() < limite {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        precondition(m.estadoEfectivo(a) == .desconexionSinConfirmar, "pasado el plazo, la desconexión no está confirmada")
+        precondition(m.estadoEfectivo(a).accion == .reintentarDesconexion
+                     && m.estadoEfectivo(a).descripcion() == "No se pudo confirmar la desconexión")
+        precondition(icono(m) == .init(nucleo: .gris, esquina: .atencion), "atascada: gris con «!»")
+        guard let segundo = m.comenzarDesconexion(a) else { preconditionFailure("una atascada admite Reintentar") }
+        precondition(segundo == primero + 1 && m.desconexionesAtascadas.isEmpty)
+        m.terminarDesconexion(a, intento: primero, resultado: nil, consulta: nil)
+        precondition(m.desconectando.contains("a") && m.desconexionesAtascadas.isEmpty,
+                     "el fallo del intento anterior no pisa el reintento")
+        m.terminarDesconexion(a, intento: segundo, resultado: nil, consulta: nil)
+        precondition(m.desconexionesAtascadas.contains("a") && !m.desconectando.contains("a"),
+                     "un reintento fallido sigue sin confirmar")
+        let detenida = #"[{"id":"a","name":"A","connected":false,"pid":0,"ip":"","iface":"","networks":[],"enabled":true,"configured":true,"helperReady":true},{"id":"b","name":"B","connected":false,"pid":0,"ip":"","iface":"","networks":[],"enabled":true,"configured":true,"helperReady":true}]"#
+        guard let tercero = m.comenzarDesconexion(a) else { preconditionFailure("se puede reintentar otra vez") }
+        m.terminarDesconexion(a, intento: tercero, resultado: nil, consulta: .init(salida: detenida, error: "", codigo: 0))
+        precondition(m.desconexionesAtascadas.isEmpty && !m.desconectando.contains("a")
+                     && m.estado(id: "a") == .desconectada, "confirmada, desaparece el aviso")
+        precondition(icono(m) == .desconectado)
+
+        // Un resultado tardío de un intento ya resuelto no pisa lo posterior.
+        m.vpns = [estado("a", conectada: true), estado("b")]
+        m.terminarDesconexion(a, intento: segundo, resultado: nil,
+                              consulta: .init(salida: detenida, error: "", codigo: 0))
+        precondition(m.vpns[0].connected && m.desconexionesAtascadas.isEmpty,
+                     "la confirmación tardía no desconecta una conexión nueva")
+        guard let cuarto = m.comenzarDesconexion(m.vpns[0]) else { preconditionFailure("nueva desconexión") }
+        precondition(cuarto > tercero, "numeración única: un plazo viejo no reconoce la nueva desconexión")
+        // Un sondeo que ve el túnel detenido resuelve la atascada aunque su
+        // orden siga en curso, sin contarla como caída.
+        m.marcarDesconexionAtascadaDeMuestra("a")
+        m.aplicarRespuesta(m.comenzarConsulta()!, .success([estado("a"), estado("b")]))
+        precondition(m.desconexionesAtascadas.isEmpty && !m.desconectando.contains("a") && m.desconexiones.isEmpty,
+                     "el sondeo confirma la desconexión atascada")
+        m.terminarDesconexion(m.vpns[0], intento: cuarto, resultado: nil, consulta: nil)
+        precondition(m.desconexionesAtascadas.isEmpty, "el fallo tardío de esa orden ya no cuenta")
+
+        // Quién conectó o desconectó.
+        m.vpns = [estado("a", conectada: true), estado("b")]
+        m.registrarAutoria("a", .conecto, origen: "Codex")
+        let fila = m.estadoEfectivo(m.vpns[0]).descripcion(autoria: m.autorias["a"])
+        precondition(fila == "Conectada por Codex", "la fila dice quién la conectó: \(fila)")
+        m.registrarAutoria("a", .conecto, origen: "Terminal")
+        precondition(m.autorias["a"] == nil, "Terminal es la propia persona: no se anota")
+        m.registrarAutoria("b", .desconecto, origen: "Claude Code", fecha: Date().addingTimeInterval(-180))
+        let cerrada = m.estadoEfectivo(m.vpns[1]).descripcion(autoria: m.autorias["b"])
+        precondition(cerrada == "Desconectada por Claude Code · hace 3 min", "quién la desconectó: \(cerrada)")
+        precondition(m.estadoEfectivo(m.vpns[1]).descripcion(ahora: Date().addingTimeInterval(3600),
+                                                             autoria: m.autorias["b"]) == "Desconectada",
+                     "a la hora vuelve a «Desconectada»")
+        precondition(icono(m) == .conectado, "quién desconectó no avisa en el icono")
+        _ = m.comenzarDesconexion(m.vpns[0])
+        precondition(m.autorias["a"] == nil, "desconectar tú borra quién la conectó")
+
+        // El ayudante sin autorizar es un bloqueo, como en el panel.
+        precondition(!m.profiles.isEmpty)
+        m.vpns = [estado("a", ayudante: false)]
+        precondition(icono(m).esquina == .atencion, "ayudante sin autorizar: «!»")
     }
 
     private static func comprobarDesconexionConfirmada() {

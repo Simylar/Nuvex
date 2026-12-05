@@ -58,6 +58,7 @@ final class CicloVidaMac {
         inicioSuspension = nil
         let sufijo = duracion.map { " suspension_s=\($0)" } ?? ""
         Log.escribir("ciclo estado=\(origen)\(sufijo)")
+        if duracion != nil { modelo?.ultimoDespertar = Date() }
         modelo?.control?.reanudarSiHaceFalta()
         // Tras dormir o recuperar la red, una recuperación pendiente espera a
         // una consulta iniciada después de este momento.

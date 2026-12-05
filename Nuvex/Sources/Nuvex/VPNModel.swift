@@ -19,7 +19,16 @@ final class VPNModel: ObservableObject {
     /// Intentos de conexión iniciados por conexión: una consulta de un fallo
     /// anterior no puede resolver el de un intento posterior.
     private var intentosIniciados: [String: Int] = [:]
-    @Published var errorConsulta: String?
+    @Published var errorConsulta: String? {
+        didSet {
+            if errorConsulta == nil { sinComprobarDesde = nil }
+            else if oldValue == nil { sinComprobarDesde = Date() }
+        }
+    }
+    /// Desde cuándo falla la consulta del estado: el icono no avisa de un
+    /// fallo pasajero, solo del que dura más de `graciaSinComprobar`.
+    @Published private(set) var sinComprobarDesde: Date?
+    static let graciaSinComprobar: TimeInterval = 60
     /// Motivo de la última consulta fallida; distingue un ayudante que no
     /// responde (hay que prepararlo) de un fallo transitorio (basta reintentar).
     @Published var falloConsulta: ConsultaEstadoMotor.Fallo?
@@ -47,6 +56,28 @@ final class VPNModel: ObservableObject {
     @Published private(set) var cargandoConfiguracion = false
     @Published private(set) var errorCargaConfiguracion: String?
     @Published private(set) var desconectando: Set<String> = []
+    /// Desconexiones que no terminaron en `plazoDesconexion` o cuyo resultado
+    /// no se pudo confirmar: la fila ofrece Reintentar y el icono avisa.
+    @Published private(set) var desconexionesAtascadas: Set<String> = []
+    /// Un asistente conectó o desconectó cada VPN (ver `Autoria`).
+    @Published private(set) var autorias: [String: Autoria] = [:]
+    /// Última vez que despertó la Mac (lo fija `CicloVidaMac`).
+    var ultimoDespertar: Date?
+    /// Una caída confirmada en este plazo tras despertar se atribuye a la suspensión.
+    static let ventanaDespertar: TimeInterval = 180
+    /// Caídas ya anotadas en el registro, con su hora.
+    private var caidasAnotadas: [String: Date] = [:]
+    /// Desconectar tarda unos 2 s; 10 s es cinco veces la más lenta medida.
+    var plazoDesconexion: TimeInterval = 10
+    /// Intento vigente de cada desconexión: un reintento deja sin efecto el
+    /// resultado fallido de uno anterior.
+    private var intentosDesconexion: [String: Int] = [:]
+    /// Numeración única de desconexiones: un plazo pendiente de una ya
+    /// terminada nunca reconoce a la siguiente.
+    private var contadorDesconexiones = 0
+    /// Origen (Codex, Claude Code) de cada intento remoto: se anota como
+    /// autoría cuando ese intento confirma el túnel, espere o no el cliente.
+    private var autoriasPendientes: [String: String] = [:]
     @Published private(set) var recuperando: Set<String> = []
     private var recuperacion = RecuperacionConexion()
     private var redDisponible = false
@@ -311,10 +342,11 @@ final class VPNModel: ObservableObject {
     /// Incluye un intento recién guardado que aún no llegó en el sondeo.
     var conteoPanel: (conectadas: Int, conectando: Int, desconectando: Int) {
         let ids = Set(vpns.map(\.id)).union(estados.keys)
+        // Una desconexión sin confirmar sigue contando como «desconectando».
         return Formato.conteoPanel(
             conectadas: Set(vpns.filter(\.connected).map(\.id)),
             conectando: ids.filter { estado(id: $0) == .conectando || recuperando.contains($0) },
-            desconectando: desconectando)
+            desconectando: desconectando.union(desconexionesAtascadas))
     }
     /// Hay una operación que un reinicio de la app interrumpiría.
     var ocupado: Bool {
@@ -329,11 +361,9 @@ final class VPNModel: ObservableObject {
         if !recuperando.isEmpty { return "Esperando a que termine la recuperación de la conexión…" }
         return "Esperando a que termine la conexión en curso…"
     }
-    /// Una caída o un fallo de conexión: el icono de la barra lo señala.
+    /// El icono de la barra muestra «!» (ver `IconoBarra.Entrada.requiereAtencion`).
     var requiereAtencion: Bool {
-        !desconexiones.isEmpty || errorConsulta != nil || errorCargaConfiguracion != nil || estados.values.contains {
-            if case .error = $0 { return true } else { return false }
-        }
+        entradaIcono(requierePermiso: SaludNuvex.shared.requierePermiso, cuenta: .shared).requiereAtencion
     }
     /// Las conexiones desactivadas se conservan pero no aparecen en el panel.
     var vpnsVisibles: [VPNStatus] { vpns.filter(\.enabled) }
@@ -400,8 +430,10 @@ final class VPNModel: ObservableObject {
             estado: estado(vpn), configurada: vpn.configured, ayudanteListo: vpn.helperReady,
             contrasena: passwordStatuses[vpn.id], credencialVigente: credencialVigente(vpn.id),
             consulta: consulta, desconectando: desconectando.contains(vpn.id),
+            desconexionAtascada: desconexionesAtascadas.contains(vpn.id),
             esperandoCodigo: esperandoCodigo.contains(vpn.id), recuperando: recuperando.contains(vpn.id),
-            conectandoDesde: inicioConexion[vpn.id], caida: desconexiones[vpn.id], inicioTunel: vpn.inicio))
+            conectandoDesde: inicioConexion[vpn.id], caida: desconexiones[vpn.id],
+            caidaAlSuspender: caidas.caidaAlSuspender(vpn.id), inicioTunel: vpn.inicio))
     }
 
     /// La tarea que tiene sentido revisar al reabrir; no inicia una conexión.
@@ -476,6 +508,14 @@ final class VPNModel: ObservableObject {
             falloConsulta = nil
             reconciliando = false
             comprobacionVisible = false
+            // Una desconexión atascada cuyo túnel ya no está activo terminó:
+            // es la desconexión pedida, no una caída.
+            for id in desconexionesAtascadas where lista.first(where: { $0.id == id })?.connected != true {
+                desconexionesAtascadas.remove(id)
+                desconectando.remove(id)
+                intentosDesconexion.removeValue(forKey: id)
+                caidas.solicitarDesconexion(id)
+            }
             procesarTransiciones(lista, generacion: consulta.generacion)
             vpns = lista
             chequeo?.revisar(self)
@@ -574,17 +614,25 @@ final class VPNModel: ObservableObject {
     func procesarTransiciones(_ lista: [VPNStatus], generacion: Int? = nil) {
         if let generacion { generacionConsultada = generacion } else { generacionConsultada = generacionRed }
         let porID = Dictionary(uniqueKeysWithValues: lista.map { ($0.id, $0) })
+        let ahora = Date()
+        let trasDespertar = ultimoDespertar.map { ahora.timeIntervalSince($0) < Self.ventanaDespertar } ?? false
+        for _ in caidas.caducar(ahora: ahora) { Log.escribir("caida estado=caducada") }
         let eventos = caidas.observar(lista.map { ($0.id, $0.connected) },
                                       activosAntes: Set(vpns.filter(\.connected).map(\.id)),
-                                      enCurso: { self.conexionEnCurso($0) })
+                                      enCurso: { self.conexionEnCurso($0) }, trasDespertar: trasDespertar,
+                                      ahora: ahora)
         for evento in eventos {
             switch evento {
             case .conectada(let id):
+                if let origen = autoriasPendientes.removeValue(forKey: id) { registrarAutoria(id, .conecto, origen: origen) }
                 recuperando.remove(id)
                 reconexionesDesdeAviso.remove(id)
                 VPNNotifications.shared.clear(id: id)
             case .caida(let id, let fecha):
                 guard let vpn = porID[id] else { continue }
+                if caidasAnotadas.updateValue(fecha, forKey: id) != fecha {
+                    Log.escribir("caida suspension=\(caidas.caidaAlSuspender(id) ? "si" : "no")")
+                }
                 if !programarRecuperacion(vpn) { notificarCaidaSiHaceFalta(vpn, fecha: fecha) }
             }
         }
@@ -705,6 +753,10 @@ final class VPNModel: ObservableObject {
         }
         guard !vpn.connected, estado(vpn) != .conectando,
               !desconectando.contains(vpn.id), !instalandoAyudante else { return }
+        // Conectar por cuenta propia borra quién conectó o desconectó antes;
+        // si lo pidió un asistente, `ControlRemoto` lo anota al confirmarse.
+        autorias.removeValue(forKey: vpn.id)
+        autoriasPendientes.removeValue(forKey: vpn.id)
         recuperando.remove(vpn.id)
         recuperacion.permitirNuevoIntento(vpn.id)
         caidas.retirarSolicitud(vpn.id)
@@ -1190,24 +1242,61 @@ final class VPNModel: ObservableObject {
     }
 
     func desconectar(_ vpn: VPNStatus) {
-        guard !caidas.desconexionSolicitada(vpn.id), desconectando.insert(vpn.id).inserted else { return }
-        usosCorreo[vpn.id]?.cancelar()
-        recuperando.remove(vpn.id)
-        caidas.solicitarDesconexion(vpn.id)
+        guard let intento = comenzarDesconexion(vpn) else { return }
         Task.detached(priority: .userInitiated) {
             let resultado = try? Self.ejecutar(args: ["stop", vpn.id])
             let consulta = try? Self.ejecutar(args: ["list"])
             await MainActor.run {
-                self.desconectando.remove(vpn.id)
-                if !self.aplicarDesconexionConfirmada(vpn.id, consulta: consulta) {
-                    self.caidas.retirarSolicitud(vpn.id)
-                    let detail = resultado?.error.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    self.avisar(detail.isEmpty ? "No se pudo confirmar la desconexión de «\(vpn.name)»." : detail,
-                                accion: .desconectar(vpn.id))
-                }
-                self.refrescar()
+                self.terminarDesconexion(vpn, intento: intento, resultado: resultado, consulta: consulta)
             }
         }
+    }
+
+    /// Registra un intento de desconexión y su plazo; nil si es un duplicado.
+    /// Una desconexión atascada admite un reintento aunque la anterior siga
+    /// en curso.
+    func comenzarDesconexion(_ vpn: VPNStatus) -> Int? {
+        let reintento = desconexionesAtascadas.contains(vpn.id)
+        guard reintento || (!caidas.desconexionSolicitada(vpn.id) && !desconectando.contains(vpn.id)) else { return nil }
+        desconectando.insert(vpn.id)
+        desconexionesAtascadas.remove(vpn.id)
+        autorias.removeValue(forKey: vpn.id)
+        contadorDesconexiones += 1
+        let intento = contadorDesconexiones
+        intentosDesconexion[vpn.id] = intento
+        usosCorreo[vpn.id]?.cancelar()
+        recuperando.remove(vpn.id)
+        caidas.solicitarDesconexion(vpn.id)
+        let plazo = plazoDesconexion
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(plazo))
+            guard let self, self.intentosDesconexion[vpn.id] == intento, self.desconectando.contains(vpn.id) else { return }
+            self.desconexionesAtascadas.insert(vpn.id)
+            Log.escribir("desconexion estado=atascada plazo_s=\(Int(plazo))")
+        }
+        return intento
+    }
+
+    /// Resultado de un intento de desconexión. Uno confirmado vale aunque lo
+    /// haya relevado un reintento; uno fallido solo cuenta si es el vigente.
+    func terminarDesconexion(_ vpn: VPNStatus, intento: Int, resultado: Resultado?, consulta: Resultado?) {
+        let vigente = intentosDesconexion[vpn.id] == intento
+        // Si ya no hay desconexión pendiente (otro intento o un sondeo la
+        // resolvió y quizá se volvió a conectar), este resultado no aplica.
+        guard desconectando.contains(vpn.id) else { refrescar(); return }
+        if aplicarDesconexionConfirmada(vpn.id, consulta: consulta) {
+            desconectando.remove(vpn.id)
+            desconexionesAtascadas.remove(vpn.id)
+            intentosDesconexion.removeValue(forKey: vpn.id)
+        } else if vigente {
+            desconectando.remove(vpn.id)
+            desconexionesAtascadas.insert(vpn.id)
+            caidas.retirarSolicitud(vpn.id)
+            let detail = resultado?.error.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            avisar(detail.isEmpty ? "No se pudo confirmar la desconexión de «\(vpn.name)»." : detail,
+                   accion: .desconectar(vpn.id))
+        }
+        refrescar()
     }
 
     /// Cancelar un túnel recién iniciado y desconectar uno activo deben
@@ -1227,6 +1316,23 @@ final class VPNModel: ObservableObject {
         estados[id] = .desconectada
         return true
     }
+
+    /// El intento en curso lo pidió `origen`: al confirmarse el túnel se
+    /// anota «Conectada por…».
+    func atribuirIntento(_ id: String, origen: String) {
+        guard Autoria.registrable(origen) else { return }
+        autoriasPendientes[id] = origen
+    }
+
+    /// Un asistente conectó o desconectó la VPN (solo Codex y Claude Code).
+    func registrarAutoria(_ id: String, _ accion: Autoria.Accion, origen: String, fecha: Date = Date()) {
+        guard Autoria.registrable(origen) else { autorias.removeValue(forKey: id); return }
+        autorias[id] = Autoria(accion: accion, origen: origen, fecha: fecha)
+    }
+
+    /// Abrir el panel cuenta como haber visto las caídas actuales: el icono
+    /// deja de avisar, la fila conserva Reconectar.
+    func marcarCaidasVistas() { caidas.marcarVistas() }
 
     /// Descarta el aviso de caída o el error de una fila.
     func descartarAviso(_ id: String) {
@@ -1327,9 +1433,17 @@ final class VPNModel: ObservableObject {
         cancelando.insert(id)
         if conDetencion { desconectando.insert(id) }
     }
-    func simularCaida(_ id: String, fecha: Date = Date()) { caidas.simularCaida(id, fecha: fecha) }
+    func simularCaida(_ id: String, fecha: Date = Date(), alSuspender: Bool = false) {
+        caidas.simularCaida(id, fecha: fecha, alSuspender: alSuspender)
+    }
     func marcarDesconectandoDeMuestra(_ id: String, _ activo: Bool) {
         if activo { desconectando.insert(id) } else { desconectando.remove(id) }
+    }
+    func marcarDesconexionAtascadaDeMuestra(_ id: String) { desconexionesAtascadas.insert(id) }
+    /// Una consulta fallida que empezó en `desde`.
+    func simularSinComprobar(desde: Date, ayudante: Bool = false) {
+        aplicarConsultaFallida(ayudante ? .ayudanteNoResponde : .respuestaNoValida("Sin respuesta"))
+        sinComprobarDesde = desde
     }
     #endif
 

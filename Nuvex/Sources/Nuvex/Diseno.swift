@@ -225,12 +225,12 @@ extension View {
         formStyle(.grouped)
     }
 
-    /// Barra de acciones al pie de un contenido desplazable. En macOS 26 o
-    /// posterior es una barra del sistema con efecto de borde: el contenido se
-    /// desvanece bajo ella. Antes, una barra con material y separador.
+    /// Barra de acciones al pie de un contenido desplazable: una barra del
+    /// sistema con efecto de borde, bajo la que se desvanece el contenido. Las
+    /// muestras de depuración sin vidrio usan una barra con material y separador.
     @ViewBuilder
     func barraAcciones(@ViewBuilder _ contenido: () -> some View) -> some View {
-        if #available(macOS 26.0, *), Diseno.vidrioDelSistema {
+        if Diseno.vidrioDelSistema {
             safeAreaBar(edge: .bottom, spacing: 0) {
                 contenido()
                     .frame(maxWidth: Tamano.columnaFormulario)

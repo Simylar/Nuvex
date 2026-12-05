@@ -22,14 +22,18 @@ limpiar() {
 }
 trap limpiar EXIT
 
-# El sondeo, compilado como en build.sh.
-S="$T/nuvex-sondeo"
-cc -O2 -Wall -Werror -I"$OPENSSL_PREFIX/include" "$ROOT/Nuvex/Sondeo/nuvex-sondeo.c" \
-  -L"$OPENSSL_PREFIX/lib" -lssl -lcrypto -o "$S"
-
 # shellcheck source=tests/motor_prueba.sh
 source "$ROOT/tests/motor_prueba.sh"
 compilar_motor_prueba "$T" || exit 1
+
+# El sondeo, compilado como en build.sh: con el OpenSSL que viaja en la app y
+# sus bibliotecas al lado.
+OPENSSL_NUVEX="$(openssl_de_nuvex)"
+mkdir "$T/sondeo"
+S="$T/sondeo/nuvex-sondeo"
+cc -O2 -Wall -Werror -I"$OPENSSL_NUVEX/include" "$ROOT/Nuvex/Sondeo/nuvex-sondeo.c" \
+  -L"$OPENSSL_NUVEX/lib" -lssl -lcrypto -o "$S"
+enlazar_openssl_de_nuvex "$T/sondeo" "$S" || exit 1
 
 # --- Certificados ---------------------------------------------------------
 cd "$T"

@@ -11,6 +11,10 @@
 set -euo pipefail
 
 RAIZ_APP="$(cd "$(dirname "$0")/.." && pwd)"
+# macOS mínimo, OpenSSL fijado y receta del motor.
+source "$RAIZ_APP/scripts/plataforma.sh"
+# Un campo de motor.sha256 («<hash> openssl-<versión> receta-<receta>»).
+campo_motor() { printf '%s\n' "$1" | tr ' ' '\n' | sed -n "s/^$2//p" | head -1; }
 RAIZ="$(cd "$RAIZ_APP/.." && pwd)"
 REPO="Simylar/Nuvex"
 FEED="https://simylar.github.io/Nuvex/appcast.xml"
@@ -131,19 +135,18 @@ fi
 rm -rf "$SALIDA"
 mkdir -p "$SALIDA"
 
-# Motor: si su código no cambió y la versión publicada de OpenSSL es igual o
-# más nueva que la local, se reutilizan los bytes ya publicados. Compilarlo en
-# otra máquina o degradar OpenSSL daría otro hash y obligaría a todos a volver
-# a autorizar el ayudante. Solo una actualización real de OpenSSL justifica un
-# motor nuevo.
+# Motor: si no cambiaron su código, el OpenSSL fijado ni la receta (macOS
+# mínimo), se reutilizan los bytes ya publicados. Compilarlo de nuevo daría
+# otro hash y obligaría a todos a volver a autorizar el ayudante. Solo un
+# cambio real del motor, de OpenSSL o del macOS mínimo justifica uno nuevo.
 OPENSSL_MOTOR=""
 if [ -n "$ANTERIOR" ] && git diff --quiet "$ANTERIOR" HEAD -- vendor/openfortivpn; then
   MOTOR_PREVIO="$(gh release download "$ANTERIOR" --repo "$REPO" --pattern motor.sha256 --output - 2>/dev/null | head -1 || true)"
-  OPENSSL_ACTUAL="$(brew list --versions openssl@3 | awk '{print $2}')"
-  OPENSSL_PREVIO="${MOTOR_PREVIO#* openssl-}"
-  if [ -n "$MOTOR_PREVIO" ] && [ "$OPENSSL_PREVIO" != "$MOTOR_PREVIO" ] \
-     && python3 "$RAIZ_APP/scripts/comparar_versiones.py" --mayor-o-igual \
-       "$OPENSSL_PREVIO" "$OPENSSL_ACTUAL" >/dev/null 2>&1; then
+  OPENSSL_PREVIO="$(campo_motor "$MOTOR_PREVIO" openssl-)"
+  RECETA_PREVIA="$(campo_motor "$MOTOR_PREVIO" receta-)"
+  if [ -n "$MOTOR_PREVIO" ] && [ -z "$OPENSSL_PREVIO" ]; then
+    falla "motor.sha256 de $ANTERIOR no declara una versión de OpenSSL válida"
+  elif [ -n "$MOTOR_PREVIO" ] && [ "$OPENSSL_PREVIO" = "$OPENSSL_FIJADO" ] && [ "$RECETA_PREVIA" = "$RECETA_MOTOR" ]; then
     # Siempre el zip publicado, nunca una copia local que pueda ser distinta.
     MOTOR_EXTRAIDO="$(mktemp -d /private/tmp/nuvex-motor-publicado.XXXXXX)"
     gh release download "$ANTERIOR" --repo "$REPO" --pattern "Nuvex-${ANTERIOR#v}.zip" --dir "$MOTOR_EXTRAIDO" \
@@ -161,12 +164,8 @@ if [ -n "$ANTERIOR" ] && git diff --quiet "$ANTERIOR" HEAD -- vendor/openfortivp
     codesign --verify --strict "$NUVEX_MOTOR_PUBLICADO/openfortivpn" \
       || falla "la firma del motor de Nuvex-${ANTERIOR#v}.zip no es válida"
     paso "Motor reutilizado de $ANTERIOR (${MOTOR_PREVIO%% *})"
-  elif [ -n "$MOTOR_PREVIO" ] && [ "$OPENSSL_PREVIO" != "$MOTOR_PREVIO" ]; then
-    python3 "$RAIZ_APP/scripts/comparar_versiones.py" "$OPENSSL_ACTUAL" "$OPENSSL_PREVIO" >/dev/null \
-      || falla "las versiones de OpenSSL del motor publicado o del entorno no son comparables"
-    paso "Motor nuevo por actualización de OpenSSL ($OPENSSL_PREVIO → $OPENSSL_ACTUAL)"
   elif [ -n "$MOTOR_PREVIO" ]; then
-    falla "motor.sha256 de $ANTERIOR no declara una versión de OpenSSL válida"
+    paso "Motor nuevo: OpenSSL $OPENSSL_PREVIO → $OPENSSL_FIJADO, receta ${RECETA_PREVIA:-sin declarar} → $RECETA_MOTOR"
   fi
 fi
 
@@ -226,17 +225,24 @@ for clave in xcode sdk swift; do
   [ "$declarado" = "$(herramienta "$clave")" ] \
     || falla "la app declara $campo «$declarado» y se esperaba «$(herramienta "$clave")»"
 done
-OPENSSL_VERSION="${OPENSSL_MOTOR:-$(brew list --versions openssl@3 | awk '{print $2}')}"
-MOTOR="$(shasum -a 256 "$APP/Contents/Resources/openfortivpn" | cut -d' ' -f1) openssl-$OPENSSL_VERSION"
+OPENSSL_VERSION="${OPENSSL_MOTOR:-$OPENSSL_FIJADO}"
+MOTOR="$(shasum -a 256 "$APP/Contents/Resources/openfortivpn" | cut -d' ' -f1) openssl-$OPENSSL_VERSION receta-$RECETA_MOTOR"
+
+# El macOS mínimo declarado es el de plataforma.sh y ningún binario exige más.
+MINIMO_DECLARADO="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$PLIST" 2>/dev/null || true)"
+[ "$MINIMO_DECLARADO" = "$MACOS_MINIMO" ] \
+  || falla "la app declara macOS $MINIMO_DECLARADO como mínimo y se esperaba $MACOS_MINIMO"
+verificar_minimo_de_app "$APP" || falla "algún binario exige un macOS posterior a $MACOS_MINIMO"
 
 # Un motor distinto obliga a todos a reautorizar el ayudante: solo se acepta
 # si cambió su código o se actualizó OpenSSL.
 if [ -n "$ANTERIOR" ] && [ "$MODO" != simular ]; then
   MOTOR_ANTERIOR="$(gh release download "$ANTERIOR" --repo "$REPO" --pattern motor.sha256 --output - 2>/dev/null | head -1 || true)"
-  if [ -n "$MOTOR_ANTERIOR" ] && [ "$MOTOR_ANTERIOR" != "$MOTOR" ] \
-     && [ "${MOTOR_ANTERIOR#* }" = "${MOTOR#* }" ] \
+  if [ -n "$MOTOR_ANTERIOR" ] && [ "${MOTOR_ANTERIOR%% *}" != "${MOTOR%% *}" ] \
+     && [ "$(campo_motor "$MOTOR_ANTERIOR" openssl-)" = "$OPENSSL_VERSION" ] \
+     && [ "$(campo_motor "$MOTOR_ANTERIOR" receta-)" = "$RECETA_MOTOR" ] \
      && git diff --quiet "$ANTERIOR" HEAD -- vendor/openfortivpn; then
-    falla "el motor cambió sin cambios en vendor/openfortivpn ni en OpenSSL; revisa la compilación del motor"
+    falla "el motor cambió sin cambios en vendor/openfortivpn, OpenSSL ni el macOS mínimo; revisa la compilación del motor"
   fi
 fi
 

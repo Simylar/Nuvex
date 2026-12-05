@@ -12,7 +12,7 @@ Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pa
 - **Desplegables más fáciles**: el título abre y cierra cada desplegable, no solo la flecha.
 - **Un problema, un botón**: si el comando `nuvex` usa otra copia de Nuvex, **Reparar comando** lo arregla con un clic y sin tocar los permisos de los asistentes; si la copia ya no existe, Nuvex lo repara solo.
 - **Gmail sin configuración**: Nuvex trae su propio cliente de Google. Para leer los códigos del correo basta con **Iniciar sesión con Google**, sin crear nada en Google Cloud. Quien ya usaba un cliente propio lo conserva; en **Códigos por correo › Avanzado** se puede cambiar entre uno propio y el de Nuvex.
-- **Cada aviso lleva a su solución**: los botones «Revisar…» se sustituyen por la acción concreta. **Contraseña…**, **Servidor…** u **Opciones…** abren la conexión con ese campo listo para escribir; **Preparar ayudante…**, **Preparar Codex**, **Iniciar sesión con Google** o **Recuperar acceso…** lo resuelven desde el propio aviso.
+- **Cada aviso lleva a su solución**: los botones «Revisar…» se sustituyen por la acción concreta. **Contraseña…**, **Servidor…** u **Opciones…** abren la conexión con ese campo listo para escribir; **Preparar ayudante…**, **Preparar Codex**, **Iniciar sesión con Google** o **Permitir…** lo resuelven desde el propio aviso.
 - **Diagnóstico más claro**: primero lo que necesita atención, cada problema con su botón; las comprobaciones correctas quedan resumidas y plegadas.
 - **El código de Gmail, al instante**: Nuvex revisa los correos recientes desde la primera consulta, sin esperar a que la búsqueda de Gmail los indexe; en las pruebas reales, 3 de cada 7 códigos tardaban 9–10 s por esa espera. Consulta cada segundo mientras suele llegar el código, con pocas peticiones a la vez y sin repetir las ya hechas, para que Gmail no lo frene. La ventana del código dice cuánto suele tardar y, si tarda el doble, propone escribirlo a mano.
 - **Gmail sencillo**: cada conexión muestra «Código automático con Gmail · Suele llegar en 4 s · funcionó hoy» y pliega remitente, prueba y espera en **Detalles**. La cuenta dice «Funciona» solo después de leer un código, qué conexiones la usan, y separa **Cambiar de cuenta…** de **Olvidar cuenta…**, que pide confirmación.
@@ -52,8 +52,13 @@ Cambios de Nuvex 4.0 que aún no se han publicado. Al publicar, esta sección pa
 - **Cancelar** solo informa de que se canceló cuando el estado del túnel lo confirma. Si el túnel sigue activo, Nuvex vuelve a detenerlo y, si no lo consigue, lo indica en lugar de darlo por cancelado.
 - Dos órdenes de conectar a la vez sobre la misma VPN (por ejemplo, desde la app y la Terminal) ya no pueden arrancar dos motores. Cancelar detiene justo ese intento, aunque aún no hubiera llegado al ayudante, y solo se anuncia como cancelado si el túnel no quedó activo.
 - Las consultas de detalles del túnel tienen un tiempo límite y no pueden bloquear la actualización del estado.
+- Un código de Gmail ya usado no se vuelve a enviar después de reiniciar Nuvex, aunque haya varias copias abiertas.
+- Si la cuenta de Google guardada está dañada, Códigos por correo lo explica y ofrece **Configurar de nuevo…**, que pide confirmación y borra solo esa cuenta.
+- El motor y sus bibliotecas funcionan en todas las versiones de macOS que Nuvex admite: en 3.5.0 el motor exigía macOS 27.2 aunque la app declaraba macOS 14.
 
 ### Compatibilidad
+- **Requiere macOS 26 o posterior** (antes, macOS 14). Todas las Mac con Apple Silicon pueden instalarlo. La app, el motor y sus bibliotecas se compilan para ese mínimo y la compilación falla si alguno exige más.
+- El motor usa OpenSSL 3.5, la versión con soporte extendido hasta abril de 2030, compilado desde su código oficial en lugar de tomarlo de Homebrew.
 - El ayudante de red pasa a la versión 4. Al actualizar, macOS pide una vez la autorización de administrador para instalarlo.
 - Las contraseñas guardadas con cualquier 3.x se copian cifradas la primera vez que se usan; los originales del Llavero se conservan. La primera vez puede pedir un permiso por cada una.
 - `nuvexctl.sh connect` sin `--password-stdin` deja de leer el Llavero cuando existe el almacén cifrado; usa `nuvex conectar`.

@@ -64,7 +64,7 @@ git -C "$checkout_tags" fetch --force --tags --quiet origin
 publicador="$ROOT/Nuvex/scripts/publicar.sh"
 linea_limpieza="$(grep -nF 'rm -rf "$SALIDA"' "$publicador" | head -1 | cut -d: -f1)"
 linea_motor="$(grep -nF 'if [ -n "$ANTERIOR" ] && git diff' "$publicador" | cut -d: -f1)"
-linea_version_motor="$(grep -nF 'comparar_versiones.py" --mayor-o-igual' "$publicador" | cut -d: -f1)"
+linea_version_motor="$(grep -nF '[ "$OPENSSL_PREVIO" = "$OPENSSL_FIJADO" ] && [ "$RECETA_PREVIA" = "$RECETA_MOTOR" ]' "$publicador" | cut -d: -f1)"
 linea_extraccion_motor="$(grep -nF 'MOTOR_EXTRAIDO="$(mktemp -d' "$publicador" | cut -d: -f1)"
 linea_notas="$(grep -nF 'for paquete in "$SALIDA"/Nuvex-*.zip' "$publicador" | cut -d: -f1)"
 linea_appcast="$(grep -nF 'git fetch --quiet origin gh-pages' "$publicador" | head -1 | cut -d: -f1)"
@@ -99,6 +99,19 @@ linea_openssl_motor="$(grep -nF 'OPENSSL_MOTOR="$OPENSSL_PREVIO"' "$publicador" 
 linea_openssl_version="$(grep -nF 'OPENSSL_VERSION="${OPENSSL_MOTOR:-' "$publicador" | cut -d: -f1)"
 [ "$linea_extraccion_motor" -lt "$linea_openssl_motor" ]
 [ "$linea_openssl_motor" -lt "$linea_openssl_version" ]
+# El motor reutilizado solo es válido con el mismo OpenSSL fijado y la misma
+# receta (macOS mínimo); motor.sha256 registra ambas.
+grep -qF 'OPENSSL_VERSION="${OPENSSL_MOTOR:-$OPENSSL_FIJADO}"' "$publicador"
+grep -qF 'openssl-$OPENSSL_VERSION receta-$RECETA_MOTOR"' "$publicador"
+! grep -qF 'brew list --versions openssl@3' "$publicador"
+grep -qF 'source "$RAIZ_APP/scripts/plataforma.sh"' "$publicador"
+grep -qF 'verificar_minimo_de_app "$APP"' "$publicador"
+grep -qF "Print :LSMinimumSystemVersion" "$publicador"
+eval "$(grep -F 'campo_motor() {' "$publicador")"
+[ "$(campo_motor "abc openssl-3.5.10 receta-macos-26.0" openssl-)" = 3.5.10 ]
+[ "$(campo_motor "abc openssl-3.5.10 receta-macos-26.0" receta-)" = macos-26.0 ]
+[ -z "$(campo_motor "abc openssl-3.6.2" receta-)" ]
+[ -z "$(campo_motor "abc" openssl-)" ]
 
 # Herramientas fijadas: la publicación las exige antes de compilar, comprueba
 # las que declara el paquete y las registra en el manifiesto.

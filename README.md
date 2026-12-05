@@ -22,7 +22,7 @@ La arquitectura, el modelo de permisos, la recuperación y los límites durante 
 
 ## Compilar e instalar
 
-Los artefactos oficiales actuales requieren una Mac con **Apple Silicon (arm64)** y **macOS 14 o posterior**. Para compilar necesitas Swift 6, las Command Line Tools de Xcode, Homebrew, `autoconf`, `automake`, `pkgconf` y `openssl@3`. macOS debe proporcionar `/usr/sbin/pppd`.
+Los artefactos oficiales actuales requieren una Mac con **Apple Silicon (arm64)** y **macOS 26 o posterior**. Para compilar necesitas Swift 6, las Command Line Tools de Xcode, Homebrew, `autoconf`, `automake` y `pkgconf`; las pruebas usan además `openssl@3`. macOS debe proporcionar `/usr/sbin/pppd`. La primera compilación descarga el código oficial de OpenSSL 3.5 LTS, comprueba su SHA-256 y lo compila para macOS 26; después se reutiliza desde `.build-cache`.
 
 ```sh
 brew install autoconf automake pkgconf openssl@3
@@ -37,7 +37,7 @@ El resultado es `Nuvex/Nuvex.app` dentro del repositorio. Para instalarlo o actu
 Nuvex/scripts/instalar.sh
 ```
 
-El script compila, pasa las pruebas, guarda la versión anterior en un ZIP, reemplaza únicamente la copia de `/Applications` sin cortar las VPN activas y la vuelve a abrir. Si falla después de cerrarla, recupera y abre la versión anterior. También archiva los respaldos antiguos que eran paquetes `.app` y retira la copia compilada del repositorio para evitar duplicados en la búsqueda de aplicaciones. `Nuvex/scripts/revertir.sh` vuelve a la versión anterior y protege las conexiones en curso; `--forzar` omite esa protección de forma explícita. Volver de Nuvex 4 a una 3.x se detiene y lo explica: esa versión no lee el almacén cifrado de contraseñas; `--aceptar-datos-incompatibles` lo permite de forma explícita. El paquete incluye `openfortivpn` y las bibliotecas OpenSSL necesarias; Homebrew se necesita para compilar, no para ejecutar la app. La compilación **no está notarizada**. Con `Nuvex/scripts/configurar-publicacion.sh` se crea una identidad de firma estable para conservar el requisito designado entre versiones; el Llavero todavía puede requerir autorización. La publicación y sus límites se explican en [docs/publicar.md](docs/publicar.md).
+El script compila, pasa las pruebas, guarda la versión anterior en un ZIP, reemplaza únicamente la copia de `/Applications` sin cortar las VPN activas y la vuelve a abrir. Si falla después de cerrarla, recupera y abre la versión anterior. También archiva los respaldos antiguos que eran paquetes `.app` y retira la copia compilada del repositorio para evitar duplicados en la búsqueda de aplicaciones. `Nuvex/scripts/revertir.sh` vuelve a la versión anterior y protege las conexiones en curso; `--forzar` omite esa protección de forma explícita. Volver de Nuvex 4 a una 3.x se detiene y lo explica: esa versión no lee el almacén cifrado de contraseñas; `--aceptar-datos-incompatibles` lo permite de forma explícita. El paquete incluye `openfortivpn` y las bibliotecas OpenSSL necesarias; Homebrew se necesita para compilar y probar, no para ejecutar la app. La compilación **no está notarizada**. Con `Nuvex/scripts/configurar-publicacion.sh` se crea una identidad de firma estable para conservar el requisito designado entre versiones; el Llavero todavía puede requerir autorización. La publicación y sus límites se explican en [docs/publicar.md](docs/publicar.md).
 
 ## Primer uso
 

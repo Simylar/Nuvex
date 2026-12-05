@@ -6,7 +6,7 @@ El motor VPN se distribuye con su código fuente en `vendor/openfortivpn/`. Cons
 
 ## OpenSSL 3
 
-La compilación incorpora `libssl.3.dylib` y `libcrypto.3.dylib` de la instalación local de `openssl@3` de Homebrew. OpenSSL 3 se distribuye bajo Apache License 2.0. `Nuvex/build.sh` copia el archivo `LICENSE.txt` de esa instalación a `Nuvex.app/Contents/Resources/OpenSSL-LICENSE.txt`, para que la licencia coincida con las bibliotecas efectivamente incluidas.
+La compilación incorpora `libssl.3.dylib` y `libcrypto.3.dylib` de OpenSSL 3.5, compiladas por `Nuvex/scripts/openssl.sh` desde el código oficial de la versión y el SHA-256 fijados en `Nuvex/scripts/plataforma.sh`. OpenSSL 3 se distribuye bajo Apache License 2.0. `Nuvex/build.sh` copia el archivo `LICENSE.txt` de ese código a `Nuvex.app/Contents/Resources/OpenSSL-LICENSE.txt`, para que la licencia coincida con las bibliotecas efectivamente incluidas.
 
 ## Certificado de CA
 

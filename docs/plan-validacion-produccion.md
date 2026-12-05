@@ -98,7 +98,7 @@ reserva remota después de cancelar o agotar el intento.
    no responde y quedar listo tras prepararlo una vez, con la regla
    `nuvex-<uid>` y sin reemplazar el motor. Cancela también ese diálogo una vez
    y comprueba que no cambie nada.
-4. Abre el candidato en macOS 14 (por ejemplo, en una máquina virtual local):
+4. Abre el candidato en macOS 26 (por ejemplo, en una máquina virtual local):
    arranque, alta, panel, Ajustes y panel del código, en claro y oscuro.
 5. Revoca por separado notificaciones, Gmail, inicio automático y acceso a una
    entrada del Llavero. Cada caso debe mostrar una acción concreta sin ampliar

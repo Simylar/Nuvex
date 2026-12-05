@@ -4,7 +4,9 @@ cd "$(dirname "$0")"
 APP="Nuvex.app"
 ROOT="$(cd .. && pwd)"
 ENGINE_DIR="$ROOT/vendor/openfortivpn"
-OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+# macOS mínimo y OpenSSL fijado: ver scripts/plataforma.sh.
+source scripts/plataforma.sh
+OPENSSL_PREFIX="$(scripts/openssl.sh)"
 
 # SDK actual de las herramientas seleccionadas (xcode-select). SDKROOT lo sustituye.
 export SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
@@ -39,14 +41,14 @@ else
 fi
 
 # Motor: el ayudante verifica el hash exacto de openfortivpn y OpenSSL. Se
-# reutilizan los mismos bytes mientras no cambien su código ni OpenSSL, así
-# actualizar Nuvex no obliga a reinstalar el ayudante.
+# reutilizan los mismos bytes mientras no cambien su código, OpenSSL ni la
+# receta (macOS mínimo), así actualizar Nuvex no obliga a reinstalar el ayudante.
 MOTOR_CLAVE="$({
   git -C "$ROOT" rev-parse HEAD:vendor/openfortivpn 2>/dev/null || echo sin-git
   git -C "$ROOT" diff HEAD -- vendor/openfortivpn 2>/dev/null
   git -C "$ROOT" ls-files --others --exclude-standard -- vendor/openfortivpn 2>/dev/null
-  brew list --versions openssl@3
-  echo "motor-1"
+  echo "openssl-$OPENSSL_FIJADO $OPENSSL_SHA256 $RECETA_MOTOR"
+  echo "motor-2"
 } | shasum -a 256 | cut -c1-16)"
 MOTOR_CACHE="$ROOT/.build-cache/motor/$MOTOR_CLAVE"
 
@@ -62,14 +64,19 @@ elif [ -f "$MOTOR_CACHE/openfortivpn" ] && [ -f "$MOTOR_CACHE/libssl.3.dylib" ] 
   printf '==> Motor Fortinet sin cambios (%s)\n' "$MOTOR_CLAVE"
 else
   printf '==> Compilando motor Fortinet incluido\n'
-  if [ ! -f "$ENGINE_DIR/Makefile" ]; then
-    if [ ! -x "$ENGINE_DIR/configure" ]; then
-      (cd "$ENGINE_DIR" && ./autogen.sh)
-    fi
-    (cd "$ENGINE_DIR" && PKG_CONFIG_PATH="$OPENSSL_PREFIX/lib/pkgconfig" ./configure \
-      --enable-legacy-pppd --with-pppd=/usr/sbin/pppd)
+  # Se configura siempre de nuevo: una configuración anterior podría apuntar a
+  # otro OpenSSL o a otro macOS mínimo.
+  if [ -f "$ENGINE_DIR/Makefile" ]; then
+    make -C "$ENGINE_DIR" distclean >/dev/null 2>&1 || rm -f "$ENGINE_DIR/Makefile"
   fi
-  make -C "$ENGINE_DIR" -j4
+  if [ ! -x "$ENGINE_DIR/configure" ]; then
+    (cd "$ENGINE_DIR" && ./autogen.sh)
+  fi
+  (cd "$ENGINE_DIR" && MACOSX_DEPLOYMENT_TARGET="$MACOS_MINIMO" \
+    OPENSSL_CFLAGS="-I$OPENSSL_PREFIX/include" OPENSSL_LIBS="-L$OPENSSL_PREFIX/lib -lssl -lcrypto" \
+    CFLAGS="-O2 -mmacosx-version-min=$MACOS_MINIMO" LDFLAGS="-mmacosx-version-min=$MACOS_MINIMO" \
+    ./configure --enable-legacy-pppd --with-pppd=/usr/sbin/pppd)
+  MACOSX_DEPLOYMENT_TARGET="$MACOS_MINIMO" make -C "$ENGINE_DIR" -j4
   TEMP_MOTOR="$(mktemp -d "$ROOT/.build-cache/motor-XXXXXX")"
   cp "$ENGINE_DIR/openfortivpn" "$TEMP_MOTOR/openfortivpn"
   cp "$OPENSSL_PREFIX/lib/libssl.3.dylib" "$TEMP_MOTOR/libssl.3.dylib"
@@ -113,10 +120,11 @@ cp "$MOTOR_CACHE/openfortivpn" "$MOTOR_CACHE/libssl.3.dylib" "$MOTOR_CACHE/libcr
 # Sondeo del servidor: comprueba como el motor, con sus mismas bibliotecas de
 # OpenSSL, sin privilegios ni credenciales. No forma parte del ayudante.
 SONDEO="$APP/Contents/Resources/nuvex-sondeo"
-cc -O2 -Wall -Werror -mmacosx-version-min=14.0 -I"$OPENSSL_PREFIX/include" \
+cc -O2 -Wall -Werror "-mmacosx-version-min=$MACOS_MINIMO" -I"$OPENSSL_PREFIX/include" \
   "$ROOT/Nuvex/Sondeo/nuvex-sondeo.c" -L"$OPENSSL_PREFIX/lib" -lssl -lcrypto -o "$SONDEO"
 for biblioteca in libssl.3.dylib libcrypto.3.dylib; do
   ANTERIOR="$(otool -L "$SONDEO" | awk -v b="$biblioteca" 'index($1, b) {print $1; exit}')"
+  [ -n "$ANTERIOR" ] || { echo "El sondeo no enlaza con $biblioteca" >&2; exit 1; }
   install_name_tool -change "$ANTERIOR" "@loader_path/$biblioteca" "$SONDEO" 2>/dev/null
 done
 codesign --force --sign - "$SONDEO"
@@ -181,7 +189,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NuvexSDK</key><string>$(herramienta sdk)</string>
   <key>NuvexSwift</key><string>$(herramienta swift)</string>
   <key>CFBundleIconFile</key><string>Nuvex.icns</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>$MACOS_MINIMO</string>
   <key>LSUIElement</key><true/>
   <key>CFBundleURLTypes</key><array><dict>
     <key>CFBundleURLName</key><string>Nuvex</string>
@@ -215,6 +223,8 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null
 # Sparkle llega firmado por sus autores y se conserva tal cual. Sin --deep, la
 # firma de la app no toca el motor ni las bibliotecas, que quedan selladas
 # como recursos con su firma ad hoc estable.
+# Ningún binario puede exigir un macOS posterior al que declara la app.
+verificar_minimo_de_app "$APP" || { echo "La app no cumple su macOS mínimo ($MACOS_MINIMO)" >&2; exit 1; }
 codesign --force --sign "$FIRMA" "$APP"
 codesign --verify --strict "$APP"
 printf 'Lista: %s/%s · %s (%s) · firma: %s · motor: %s\n' "$(pwd)" "$APP" "$VERSION" "$BUILD_NUMBER" \

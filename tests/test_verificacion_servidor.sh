@@ -35,9 +35,20 @@ cc -O2 -Wall -Werror -I"$OPENSSL_PREFIX/include" "$ROOT/Nuvex/Sondeo/nuvex-sonde
  printf 'subjectAltName=DNS:localhost\n' > ext
  "$O" x509 -req -in srv.csr -CA raiz.pem -CAkey raiz.key -CAcreateserial -out srv.pem -days 2 -extfile ext 2>/dev/null)
 servidor() { # variable modo [cadena clave]; sin subprocesos, para poder detenerlo al salir
-  python3 -I "$ROOT/tests/servidor_tls_prueba.py" "$2" "${3:-$tmp/srv.pem}" "${4:-$tmp/srv.key}" > "$tmp/puerto-$1" 2>/dev/null &
-  SERVIDORES+=($!)
-  for _ in $(seq 1 50); do [ -s "$tmp/puerto-$1" ] && break; sleep 0.1; done
+  python3 -I "$ROOT/tests/servidor_tls_prueba.py" "$2" "${3:-$tmp/srv.pem}" "${4:-$tmp/srv.key}" \
+    > "$tmp/puerto-$1" 2> "$tmp/puerto-$1.err" &
+  local pid=$!
+  SERVIDORES+=("$pid")
+  # Hasta 60 s: en una máquina de CI recién creada, Python tarda en arrancar.
+  for _ in $(seq 1 600); do
+    [ -s "$tmp/puerto-$1" ] && break
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  if [ ! -s "$tmp/puerto-$1" ]; then
+    echo "no arrancó el servidor de prueba $1" >&2
+    sed -n '1,40p' "$tmp/puerto-$1.err" >&2
+  fi
   printf -v "$1" '%s' "$(head -1 "$tmp/puerto-$1")"
 }
 mkdir "$tmp/publica"

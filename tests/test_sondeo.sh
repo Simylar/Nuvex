@@ -70,8 +70,8 @@ servidor() { # variable modo cadena clave
   python3 -I "$ROOT/tests/servidor_tls_prueba.py" "$2" "$3" "$4" > "$salida" 2> "$salida.err" &
   local pid=$!
   SERVIDORES+=("$pid")
-  # Hasta 30 s: en una máquina de CI recién creada, Python tarda en arrancar.
-  for _ in $(seq 1 300); do
+  # Hasta 60 s: en una máquina de CI recién creada, Python tarda en arrancar.
+  for _ in $(seq 1 600); do
     [ -s "$salida" ] && break
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.1

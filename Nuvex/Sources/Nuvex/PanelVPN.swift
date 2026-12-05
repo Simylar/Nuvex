@@ -812,7 +812,11 @@ private struct AvisoPermiso: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Espacio.s) {
             Text("Nuvex se actualizó").font(Tipo.cuerpoEnfasis)
-            Text("macOS pedirá permiso una vez para usar tus contraseñas guardadas.")
+            // Un solo permiso cubre también la sesión de Google: vive en el
+            // mismo almacén cifrado que las contraseñas.
+            Text(Preferencias.shared.ajustes.correo.isEmpty
+                 ? "macOS pedirá permiso una vez para usar tus contraseñas guardadas."
+                 : "macOS pedirá permiso una vez para usar tus contraseñas y tu cuenta de Google.")
                 .font(Tipo.apoyo).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let error = salud.errorPermiso {

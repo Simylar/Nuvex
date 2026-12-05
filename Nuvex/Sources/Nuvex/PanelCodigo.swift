@@ -67,6 +67,10 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     /// La conexión no rechazó la lectura: lo decidido al volver de Google
     /// manda sobre lo que se pulsó antes de ir.
     static var lecturaPermitida: (@MainActor (_ perfilID: String) -> Bool)?
+    /// La sesión de Google se puede leer si macOS da permiso (un diálogo).
+    static var puedePermitirGmail: (@MainActor () -> Bool)?
+    /// Pide ese permiso y espera; verdadero si la sesión quedó legible.
+    static var permitirGmail: (@MainActor () async -> Bool)?
 
     /// Solicitudes abiertas, por conexión, para que `nuvex code` pueda responder.
     /// Cada cambio se anuncia con `.solicitudCodigoCambio`.
@@ -99,6 +103,8 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     @Published private(set) var avisoInicio: String?
     /// «Sesión recuperada.»: la búsqueda siguió sola tras volver de Google.
     @Published private(set) var reanudada: String?
+    /// macOS muestra el diálogo del permiso pedido desde esta ventana.
+    @Published private(set) var permitiendo = false
     /// Sin cuenta, se propone leer el código de Gmail.
     @Published private(set) var ofreceGmail = false
     /// El inicio pendiente viene de esa propuesta: al volver, la conexión
@@ -171,7 +177,7 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     static func muestra(nombre: String, codigo: String = "", correo: EstadoCorreo, automatico: Bool = false,
                         propuesto: Bool = false, habitual: Int? = nil, tardando: Bool = false,
                         resolverAqui: Bool? = nil, iniciando: Bool = false, ofrece: Bool = false,
-                        reanudada: String? = nil, aviso: String? = nil) -> SolicitudCodigo {
+                        reanudada: String? = nil, aviso: String? = nil, permitiendo: Bool = false) -> SolicitudCodigo {
         let solicitud = SolicitudCodigo(perfilID: "muestra", nombre: nombre, inicio: Date())
         solicitud.codigo = codigo
         solicitud.estadoCorreo = correo
@@ -184,6 +190,7 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
         solicitud.ofreceGmail = ofrece
         solicitud.reanudada = reanudada
         solicitud.avisoInicio = aviso
+        solicitud.permitiendo = permitiendo
         return solicitud
     }
     #endif
@@ -229,7 +236,11 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
             estadoCorreo = .noConfigurado
             ofreceGmail = Self.ofrecerGmail?(perfilID) ?? false
             return
-        case .problema(let problema): estadoCorreo = .problema(problema); return
+        case .problema(let problema):
+            // Sin datos personales: solo el tipo, para que el diagnóstico lo cuente.
+            Log.escribir("gmail estado=problema tipo=\(problema.codigoDiagnostico)")
+            estadoCorreo = .problema(problema)
+            return
         case .disponible(let nombre, let lectura): cuenta = nombre; tarea = lectura
         case .descubrir(let nombre, let lectura): cuenta = nombre; tarea = lectura; descubriendo = true
         }
@@ -285,6 +296,56 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     }
 
     // MARK: Resolver aquí
+
+    /// Problemas de la cuenta de Google que desaparecen cuando la sesión
+    /// vuelve a estar conectada, se resuelvan donde se resuelvan.
+    static func dependeDeLaCuenta(_ problema: ProblemaGmail) -> Bool {
+        switch problema {
+        case .llaveroNoDisponible, .sesionCaducada, .sinCuenta, .inicioPendiente, .sinPermiso, .clienteNoValido: return true
+        default: return false
+        }
+    }
+
+    /// La sesión de Google volvió a estar conectada (permiso concedido o
+    /// sesión iniciada desde cualquier sitio): las ventanas que esperaban por
+    /// ella siguen buscando solas. Las que esperan su propio inicio de sesión
+    /// o su propio permiso siguen con ese desenlace.
+    static func cuentaDisponible() {
+        for solicitud in abiertas.values where solicitud.continuacion != nil
+            && solicitud.inicioGoogle == nil && !solicitud.permitiendo {
+            guard case .problema(let problema) = solicitud.estadoCorreo, dependeDeLaCuenta(problema) else { continue }
+            solicitud.reintentarCorreo()
+        }
+    }
+
+    /// Falta el permiso de macOS para la sesión guardada y se puede dar aquí.
+    var permisoResuelve: Bool {
+        #if DEBUG
+        if let resolverEnMuestra { return resolverEnMuestra }
+        #endif
+        return Self.puedePermitirGmail?() ?? false
+    }
+
+    /// «Permitir…»: macOS muestra su diálogo y, si lo concede, la búsqueda
+    /// sigue sola en esta misma solicitud. El código se puede escribir
+    /// mientras tanto.
+    func permitirLectura() {
+        guard continuacion != nil, !permitiendo, let permitir = Self.permitirGmail else { return }
+        permitiendo = true
+        avisoInicio = nil
+        tareas.append(Task { [weak self] in
+            let concedido = await permitir()
+            guard let self, !Task.isCancelled else { return }
+            self.permitiendo = false
+            guard self.continuacion != nil else { return }
+            if concedido {
+                self.reintentarCorreo()
+            } else {
+                Log.escribir("gmail estado=permiso_no_concedido")
+                self.avisoInicio = "macOS no dio el permiso. Puedes volver a intentarlo o escribir el código."
+            }
+        })
+    }
 
     /// Problemas que se arreglan iniciando sesión en Google sin salir de la
     /// ventana: la sesión caducó, falta el permiso o aún no hay cuenta.
@@ -397,6 +458,7 @@ final class SolicitudCodigo: ObservableObject, Identifiable {
     /// Vuelve a buscar en el correo (tras iniciar sesión, activar la API…).
     func reintentarCorreo() {
         guard continuacion != nil else { return }
+        avisoInicio = nil
         envioAutomatico = nil
         codigoDelCorreo = nil
         empezarLectura()
@@ -619,7 +681,7 @@ struct PanelCodigoView: View {
                     Text("Código para «\(solicitud.nombre)»")
                         .font(Tipo.encabezado)
                         .accessibilityAddTraits(.isHeader)
-                    Text("El servidor pidió un código de verificación. Nuvex no lo guarda.")
+                    Text("El servidor pidió un código de verificación.")
                         .font(Tipo.apoyo)
                         .foregroundStyle(.secondary)
                 }
@@ -666,30 +728,20 @@ struct PanelCodigoView: View {
                 }
                 .font(Tipo.apoyo)
             }
-        case .buscando(let desde, let cuenta, let aviso):
-            VStack(alignment: .leading, spacing: Espacio.xs) {
+        case .buscando(let desde, _, let aviso):
+            if let aviso {
+                LineaEstado(tono: .neutro, simbolo: .progreso, texto: "\(aviso.titulo) · reintentando",
+                            detalle: "Si ya tienes el código, escríbelo.")
+            } else if solicitud.tardando, let habitual = solicitud.habitual {
+                LineaEstado(tono: .aviso, simbolo: .sistema("exclamationmark.triangle.fill"),
+                            texto: "Tarda más de lo habitual (suele llegar en \(habitual) s)",
+                            detalle: "Si ya lo tienes, escríbelo.")
+            } else {
                 TimelineView(.periodic(from: desde, by: 1)) { contexto in
                     let segundos = max(0, Int(contexto.date.timeIntervalSince(desde)))
-                    HStack(spacing: Espacio.s) {
-                        ProgressView().controlSize(.small)
-                        Text("\(solicitud.reanudada.map { "\($0) Buscando…" } ?? "Buscando en \(cuenta)…") \(segundos / 60):\(String(format: "%02d", segundos % 60))")
-                            .monospacedDigit()
-                    }
-                    .font(Tipo.apoyo)
-                    .foregroundStyle(.secondary)
-                }
-                if let aviso {
-                    Text("\(aviso.titulo). Reintentando…")
-                        .font(Tipo.apoyo)
-                } else if solicitud.tardando {
-                    Text("Está tardando más de lo habitual. Puedes escribirlo a mano.")
-                        .font(Tipo.apoyo)
-                        .foregroundStyle(Paleta.avisoTexto)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if let habitual = solicitud.habitual {
-                    Text("Suele llegar en \(habitual) s.")
-                        .font(Tipo.apoyo)
-                        .foregroundStyle(.secondary)
+                    LineaEstado(tono: .neutro, simbolo: .progreso,
+                                texto: "Buscando en Gmail · \(segundos / 60):\(String(format: "%02d", segundos % 60))",
+                                detalle: solicitud.reanudada ?? solicitud.habitual.map { "Suele llegar en \($0) s." })
                 }
             }
         case .encontrado(let remitente):
@@ -703,59 +755,72 @@ struct PanelCodigoView: View {
                 }
                 .font(Tipo.apoyo)
             } else if solicitud.envioAutomatico != nil {
-                VStack(spacing: Espacio.xs) {
-                    Label("Código recibido de \(remitente). Enviando…", systemImage: "checkmark.circle")
+                LineaEstado(tono: .exito, simbolo: .sistema("checkmark.circle.fill"),
+                            texto: "Código recibido de \(remitente). Conectando…") {
                     Button("Revisar") { solicitud.detenerEnvio() }
-                        .buttonStyle(.link)
+                        .accessibilityHint("Detiene el envío para revisar el código de «\(solicitud.nombre)»")
                 }
-                .font(Tipo.apoyo)
             } else {
-                Label("Código recibido de \(remitente)", systemImage: "checkmark.circle")
-                    .font(Tipo.apoyo)
+                LineaEstado(tono: .exito, simbolo: .sistema("checkmark.circle.fill"),
+                            texto: "Código recibido de \(remitente)")
             }
         case .sinResultado(let mensaje):
-            VStack(spacing: Espacio.xs) {
-                Label(mensaje, systemImage: "envelope.badge")
+            LineaEstado(tono: .aviso, simbolo: .sistema("envelope.badge"), texto: mensaje) {
                 Button("Volver a buscar") { solicitud.reintentarCorreo() }
-                    .buttonStyle(.link)
             }
-            .font(Tipo.apoyo)
         case .ambiguo(let mensaje):
-            Label(mensaje, systemImage: "questionmark.circle")
-                .font(Tipo.apoyo)
-                .fixedSize(horizontal: false, vertical: true)
-        case .problema(let problema) where solicitud.resuelveAqui(problema):
-            // Se arregla aquí: un botón, y la búsqueda sigue sola al volver.
-            VStack(spacing: Espacio.s) {
-                Label(textoResolverAqui(problema), systemImage: "exclamationmark.triangle")
-                    .font(Tipo.cuerpoEnfasis)
-                    .fixedSize(horizontal: false, vertical: true)
-                inicioGoogle(boton: "Iniciar sesión con Google…", principal: true)
+            LineaEstado(tono: .neutro, simbolo: .sistema("questionmark.circle"), texto: mensaje)
+        case .problema(.llaveroNoDisponible) where solicitud.permitiendo || solicitud.permisoResuelve:
+            // Falta el permiso de macOS para la sesión guardada: se da aquí
+            // y la búsqueda sigue sola.
+            if solicitud.permitiendo {
+                LineaEstado(tono: .neutro, simbolo: .progreso, texto: "Esperando tu permiso en macOS",
+                            detalle: "O escribe el código si ya lo tienes.")
+            } else {
+                LineaEstado(tono: .aviso, simbolo: .sistema("exclamationmark.triangle.fill"),
+                            texto: ProblemaGmail.llaveroNoDisponible.titulo,
+                            detalle: solicitud.avisoInicio ?? "O escribe el código si ya lo tienes.") {
+                    Button("Permitir…") { solicitud.permitirLectura() }
+                        .estiloBoton(.principal)
+                        .accessibilityHint("macOS pedirá permiso; después Nuvex sigue buscando el código de «\(solicitud.nombre)»")
+                }
             }
-            .font(Tipo.apoyo)
+        case .problema(let problema) where solicitud.inicioGoogle != nil || solicitud.resuelveAqui(problema):
+            // Se arregla aquí: un botón, y la búsqueda sigue sola al volver.
+            if solicitud.inicioGoogle != nil {
+                LineaEstado(tono: .neutro, simbolo: .progreso, texto: "Completa el inicio de sesión en el navegador")
+            } else {
+                LineaEstado(tono: .aviso, simbolo: .sistema("exclamationmark.triangle.fill"),
+                            texto: textoResolverAqui(problema),
+                            detalle: solicitud.avisoInicio ?? "Al volver, Nuvex sigue buscando.") {
+                    Button("Iniciar sesión…") { solicitud.iniciarSesionGoogle() }
+                        .estiloBoton(.principal)
+                        .accessibilityHint("Abre Google en el navegador; al volver, Nuvex sigue buscando el código de «\(solicitud.nombre)»")
+                }
+            }
         case .problema(let problema):
             VStack(spacing: Espacio.s) {
-                Label(tituloCorreo(problema), systemImage: "exclamationmark.triangle")
-                    .font(Tipo.cuerpoEnfasis)
-                Text("Puedes introducir el código manualmente.")
-                    .foregroundStyle(.secondary)
-                VStack(spacing: Espacio.xs) {
+                LineaEstado(tono: .aviso, simbolo: .sistema("exclamationmark.triangle.fill"),
+                            texto: tituloCorreo(problema), detalle: "Puedes escribir el código.") {
                     switch problema.accion {
                     case .conexion:
                         Button("Revisar conexión") { AppActual.abrirAjustes(pagina: .conexion(solicitud.perfilID)) }
                     case .cuentaGoogle:
-                        // Vuelve a la conexión al resolverlo; el código se puede seguir escribiendo aquí.
+                        // Al resolverlo en Ajustes, esta ventana sigue buscando sola.
                         Button("Abrir Cuenta de Google") { OrigenGmail.shared.configurar(desde: solicitud.perfilID) }
                     case .activarAPI:
-                        Button("Revisar acceso en Google…") { NSWorkspace.shared.open(ProblemaGmail.consolaGmailAPI) }
+                        Button("Revisar en Google…") { NSWorkspace.shared.open(ProblemaGmail.consolaGmailAPI) }
                     case .reintentar:
-                        EmptyView()
+                        Button("Volver a buscar") { solicitud.reintentarCorreo() }
                     }
-                    Button("Volver a buscar") { solicitud.reintentarCorreo() }
                 }
-                .buttonStyle(.link)
+                // Lo que se arregla fuera de Nuvex no avisa al terminar.
+                if problema.accion == .conexion || problema.accion == .activarAPI {
+                    Button("Volver a buscar") { solicitud.reintentarCorreo() }
+                        .buttonStyle(.link)
+                        .font(Tipo.apoyo)
+                }
             }
-            .font(Tipo.apoyo)
         }
     }
 
@@ -795,9 +860,9 @@ struct PanelCodigoView: View {
 
     private func textoResolverAqui(_ problema: ProblemaGmail) -> String {
         switch problema {
-        case .sinPermiso: "Google pidió que vuelvas a autorizar la lectura de Gmail."
-        case .sinCuenta: "Inicia sesión con Google para leer el código."
-        default: "Google pidió que vuelvas a iniciar sesión."
+        case .sinPermiso: "Google pidió que vuelvas a autorizar la lectura de Gmail"
+        case .sinCuenta: "Inicia sesión con Google para leer el código"
+        default: "Google pidió que vuelvas a iniciar sesión"
         }
     }
 
@@ -806,8 +871,79 @@ struct PanelCodigoView: View {
         case .apiDesactivada: "Gmail necesita configuración"
         case .clienteNoValido: "No se pudo usar la cuenta de Google"
         case .inicioPendiente: "Completa el inicio de sesión en el navegador"
-        case .llaveroNoDisponible: "Recupera el acceso al Llavero en Cuenta de Google"
         default: problema.titulo
         }
+    }
+}
+
+/// Estado de la búsqueda en un renglón: símbolo, texto, detalle opcional y, a
+/// la derecha, la única acción que lo resuelve.
+private struct LineaEstado<Accion: View>: View {
+    enum Tono { case neutro, aviso, exito }
+    enum Simbolo { case progreso, sistema(String) }
+
+    let tono: Tono
+    let simbolo: Simbolo
+    let texto: String
+    let detalle: String?
+    let accion: Accion
+
+    init(tono: Tono, simbolo: Simbolo, texto: String, detalle: String? = nil,
+         @ViewBuilder accion: () -> Accion) {
+        self.tono = tono
+        self.simbolo = simbolo
+        self.texto = texto
+        self.detalle = detalle
+        self.accion = accion()
+    }
+
+    var body: some View {
+        HStack(spacing: Espacio.m) {
+            Group {
+                switch simbolo {
+                case .progreso: ProgressView().controlSize(.small)
+                case .sistema(let nombre): Image(systemName: nombre).foregroundStyle(colorSimbolo)
+                }
+            }
+            .frame(width: 18)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Espacio.xxs) {
+                Text(texto).font(Tipo.apoyo).fontWeight(.medium)
+                if let detalle {
+                    Text(detalle).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            accion
+                .controlSize(.small)
+                .fixedSize()
+        }
+        .multilineTextAlignment(.leading)
+        .padding(Espacio.m)
+        .background(RoundedRectangle.nuvex(Radio.m).fill(fondo))
+    }
+
+    private var colorSimbolo: Color {
+        switch tono {
+        case .neutro: Paleta.textoSecundario
+        case .aviso: Paleta.aviso
+        case .exito: Paleta.exito
+        }
+    }
+
+    private var fondo: Color {
+        switch tono {
+        case .neutro: Paleta.relleno
+        case .aviso: Paleta.aviso.opacity(0.12)
+        case .exito: Paleta.exito.opacity(0.12)
+        }
+    }
+}
+
+extension LineaEstado where Accion == EmptyView {
+    init(tono: Tono, simbolo: Simbolo, texto: String, detalle: String? = nil) {
+        self.init(tono: tono, simbolo: simbolo, texto: texto, detalle: detalle) { EmptyView() }
     }
 }

@@ -331,6 +331,13 @@ enum Captura {
                     nombre: "codigo-resolver-reanudada-\(sufijo)", en: carpeta, oscuro: oscuro)
             guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .noConfigurado, ofrece: true)),
                     nombre: "codigo-ofrece-gmail-\(sufijo)", en: carpeta, oscuro: oscuro)
+            // «Permitir aquí mismo»: falta el permiso de macOS para la sesión.
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.llaveroNoDisponible),
+                                                        resolverAqui: true)),
+                    nombre: "codigo-permitir-\(sufijo)", en: carpeta, oscuro: oscuro)
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.llaveroNoDisponible),
+                                                        resolverAqui: true, permitiendo: true)),
+                    nombre: "codigo-permitiendo-\(sufijo)", en: carpeta, oscuro: oscuro)
         }
         guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.sinPermiso),
                                                     resolverAqui: true,

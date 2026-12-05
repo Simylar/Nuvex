@@ -38,7 +38,7 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
         switch self {
         case .sesionCaducada: return "La sesión de Google caducó"
         case .sinCuenta: return "No hay ninguna cuenta de Google conectada"
-        case .llaveroNoDisponible: return "No se pudo leer la cuenta del Llavero"
+        case .llaveroNoDisponible: return "Nuvex necesita tu permiso para leer Gmail"
         case .inicioPendiente: return "Falta completar el inicio de sesión"
         case .remitenteNoConfigurado: return "Falta el remitente del código"
         case .clienteNoValido: return "Google no aceptó la configuración importada"
@@ -74,7 +74,7 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
         case .sinCuenta:
             return "Conecta tu cuenta en Ajustes › Cuenta de Google para que Nuvex lea el código."
         case .llaveroNoDisponible:
-            return "Abre Ajustes › Cuenta de Google y pulsa Recuperar acceso. Desbloquea el Llavero o permite el acceso de Nuvex; no hace falta crear otra cuenta."
+            return "Pulsa Permitir… y acepta el aviso de macOS. Tu cuenta de Google se conserva; no hace falta volver a iniciar sesión."
         case .inicioPendiente:
             return "Completa el inicio de sesión en el navegador y vuelve a buscar el código."
         case .remitenteNoConfigurado:

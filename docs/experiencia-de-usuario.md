@@ -64,8 +64,8 @@ el botón repara; si faltan datos de la persona, va al campo exacto; y ningún
   **Comprobar**, sin diálogos; asistente sin preparar → **Preparar Codex** o
   **Preparar Claude Code** (habilidad y acceso), salvo si tiene una
   configuración ajena, que solo se muestra; sesión de Google caducada →
-  **Iniciar sesión con Google**; Llavero de la cuenta no disponible →
-  **Recuperar acceso…**; remitente vacío → **Añadir remitente…** con el campo
+  **Iniciar sesión con Google**; falta el permiso para leer la cuenta →
+  **Permitir…**; remitente vacío → **Añadir remitente…** con el campo
   enfocado. En «Todas las capacidades», cada fila solo tiene botón si algo
   falta, y es esa reparación.
 - **Panel**: el aviso de convivencia nombra las conexiones que comparten rutas o
@@ -170,6 +170,59 @@ el botón repara; si faltan datos de la persona, va al campo exacto; y ningún
   `alta-servidor-*` en claro y oscuro con resultados fijos. Pendiente de
   validación manual: escribir y pegar direcciones reales en la app, VoiceOver
   y el comportamiento con la red cambiando.
+
+## Ventana del código: que el código llegue solo — 4 de diciembre de 2026
+
+Se aplica la selección aprobada en la propuesta de la ventana del código (8 de
+10 cambios). Causa del fallo observado: la sesión de Google ya vivía en el
+almacén cifrado, pero se leía sin diálogo al arrancar y, tras una
+actualización, nadie la volvía a leer cuando el almacén se desbloqueaba
+(«Permitir…» del panel o la contraseña al conectar). La ventana mostraba
+entonces «Recupera el acceso al Llavero en Cuenta de Google» y un rodeo de
+cinco pasos con el plazo del código corriendo.
+
+- **Un solo permiso.** Cuando la clave del almacén queda disponible, la sesión
+  se relee en silencio. El aviso del panel dice «…tus contraseñas y tu cuenta
+  de Google» si alguna conexión lee Gmail.
+- **Antes de conectar.** Tras leer la contraseña y antes de llamar al
+  servidor, una conexión que lee Gmail comprueba la sesión y, si hace falta,
+  macOS pide el permiso ahí. Nunca en recuperaciones automáticas ni en
+  conexiones pedidas por un asistente o la Terminal; cancelar la conexión
+  mientras tanto evita el diálogo.
+- **Permitir aquí mismo.** Si aun así falta, el renglón dice «Nuvex necesita
+  tu permiso para leer Gmail» con **Permitir…**; si macOS no lo da, se explica
+  y se puede reintentar o escribir el código. Varias ventanas o conexiones
+  que lo piden a la vez comparten un solo diálogo; tras un rechazo hace falta
+  otra acción de la persona. Un desbloqueo que llega durante una lectura se
+  atiende al terminarla.
+- **Sigue buscando sola.** Las ventanas con un problema de la cuenta se
+  reanudan cuando la sesión vuelve a estar conectada, venga de donde venga.
+  «Volver a buscar» queda solo para lo que se arregla fuera de Nuvex (Gmail API,
+  remitente) y para «sin resultado».
+- **Queda anotado.** `gmail estado=problema tipo=…`,
+  `gmail estado=permiso_antes_de_conectar concedido=si|no`,
+  `gmail estado=permiso_no_concedido` y `cuenta de Google llavero codigo=…`,
+  sin datos personales.
+- **Estado en una línea.** Símbolo, texto, detalle y una sola acción a la
+  derecha, con fondo tenue según el tono (neutro, aviso, éxito).
+- **Palabras de persona.** El subtítulo es «El servidor pidió un código de
+  verificación.»; Ajustes usa **Permitir…** en lugar de «Recuperar acceso…».
+- No elegidos: Gmail al frente mientras busca y cuánto queda.
+
+Revisión de Codex: cuatro hallazgos medios (cancelación durante la espera,
+diálogos encadenados, diálogo en conexiones de asistentes, desbloqueo perdido
+durante una lectura), corregidos con pruebas. Límite conocido: si el diálogo
+de macOS ya está abierto, cancelar la conexión espera a que se responda.
+
+Verificación: pruebas de la cuenta (relectura al desbloquear, un permiso como
+mucho, permiso compartido, desbloqueo durante una lectura, almacén ilegible),
+de la ventana (permitir con éxito y con rechazo,
+doble clic, reanudación por la cuenta y no por problemas ajenos) e inspección
+de muestras en claro y oscuro. Validado en la Mac real con 3.5.0 (207): tras
+instalar, la sesión de Google no se pudo leer al arrancar (anotado en el
+registro) y un solo **Permitir…** del panel la recuperó sin más diálogos;
+General quedó en «Todo listo». Pendiente: la ventana del código en una
+conexión real, **Permitir…** dentro de la ventana y VoiceOver.
 
 ## Icono Hexa inteligente — 4 de diciembre de 2026
 

@@ -101,6 +101,7 @@ final class VPNModel: ObservableObject {
     private var desenlacesGoogle: AnyCancellable?
     private var iniciosGoogle: AnyCancellable?
     private var ofertasGmail: AnyCancellable?
+    private var cuentaGmailConectada: AnyCancellable?
     #if DEBUG
     /// Modelo con datos de ejemplo para capturas: no consulta el motor.
     var esMuestra = false
@@ -251,7 +252,11 @@ final class VPNModel: ObservableObject {
             guard !config.remitente.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return .problema(.remitenteNoConfigurado)
             }
-            if let problema = CuentaGoogle.shared.problemaParaLeerCorreo { return .problema(problema) }
+            // Mientras se relee la sesión, la búsqueda la espera en lugar de
+            // mostrar un problema que está a punto de resolverse.
+            if let problema = CuentaGoogle.shared.problemaParaLeerCorreo, !CuentaGoogle.shared.comprobandoLlavero {
+                return .problema(problema)
+            }
             return .disponible(cuenta: CuentaGoogle.shared.correo ?? "Gmail",
                               tarea: Task { await LectorGmail.esperar(config, desde: desde, alCambiar: alCambiar) })
         }
@@ -279,6 +284,13 @@ final class VPNModel: ObservableObject {
                 modificarCorreo: self?.memoriaCodigo.ajustes.enviarCorreoPapelera ?? false, pista: pista)
         }
         SolicitudCodigo.puedeIniciarGoogle = { CuentaGoogle.shared.listaParaIniciar }
+        SolicitudCodigo.puedePermitirGmail = { CuentaGoogle.shared.necesitaPermiso }
+        SolicitudCodigo.permitirGmail = { await CuentaGoogle.shared.permitirLectura() }
+        // `$estado` avisa antes del cambio: se reanuda cuando ya es visible.
+        cuentaGmailConectada = CuentaGoogle.shared.$estado.removeDuplicates().sink { estado in
+            guard case .conectada = estado else { return }
+            Task { @MainActor in SolicitudCodigo.cuentaDisponible() }
+        }
         SolicitudCodigo.cuentaGuardada = { CuentaGoogle.shared.correoGuardado }
         SolicitudCodigo.ofrecerGmail = { [weak self] id in
             guard let self, CuentaGoogle.shared.listaParaIniciar, CuentaGoogle.shared.correo == nil,
@@ -738,7 +750,9 @@ final class VPNModel: ObservableObject {
         }
     }
 
-    func conectar(_ vpn: VPNStatus) {
+    /// `desdeAsistente`: lo pidió un asistente o la Terminal (`nuvex`), que no
+    /// esperan diálogos nuevos de macOS antes de llamar al servidor.
+    func conectar(_ vpn: VPNStatus, desdeAsistente: Bool = false) {
         // Sin perfiles y vínculos cargados no se sabe para qué destino es la
         // contraseña guardada.
         guard configuracionCargada, errorCargaConfiguracion == nil,
@@ -782,7 +796,7 @@ final class VPNModel: ObservableObject {
             instalarAyudante(conectarDespues: vpn)
             return
         }
-        iniciarConexion(vpn)
+        iniciarConexion(vpn, desdeAsistente: desdeAsistente)
     }
 
     func prepararUsoCorreo(para id: String,
@@ -815,7 +829,7 @@ final class VPNModel: ObservableObject {
         registrarPeticionCodigo(id, pide: true)
     }
 
-    private func iniciarConexion(_ vpn: VPNStatus, automaticamente: Bool = false) {
+    private func iniciarConexion(_ vpn: VPNStatus, automaticamente: Bool = false, desdeAsistente: Bool = false) {
         guard estado(vpn) != .conectando else { return }
         intentosIniciados[vpn.id, default: 0] &+= 1
         let inicioIntento = Date()
@@ -838,6 +852,12 @@ final class VPNModel: ObservableObject {
         Task.detached(priority: .userInitiated) {
             let peticion = PeticionCodigoIntento()
             let resultado = await Self.conectarProceso(id: vpn.id, name: vpn.name, sinInteraccion: automaticamente,
+                antesDeConectar: { vigente in
+                    // Ni una recuperación automática ni un asistente abren
+                    // diálogos nuevos: la ventana del código ofrece Permitir….
+                    guard !automaticamente, !desdeAsistente else { return }
+                    await self.prepararLecturaCorreo(vpn.id, vigente: vigente)
+                },
                 alPedirCodigo: {
                     peticion.pidio = true
                     peticion.pedidoEn = Date()
@@ -854,6 +874,20 @@ final class VPNModel: ObservableObject {
                                               lecturaCorreo: peticion.lecturaCorreo)
             }
         }
+    }
+
+    /// Antes de llamar al servidor: si la conexión lee el código de Gmail y
+    /// la sesión de Google necesita el permiso de macOS, se pide ahora, con
+    /// el plazo del código aún sin correr. La contraseña recién leída suele
+    /// haberlo resuelto ya: entonces solo se espera la relectura silenciosa.
+    func prepararLecturaCorreo(_ id: String, cuenta: CuentaGoogle = .shared,
+                               vigente: @Sendable () -> Bool = { true }) async {
+        guard Preferencias.shared.ajustes.correo[id] != nil else { return }
+        await cuenta.esperarComprobacion()
+        // Cancelar la conexión mientras tanto evita el diálogo.
+        guard vigente(), cuenta.necesitaPermiso else { return }
+        let concedido = await cuenta.permitirLectura()
+        Log.escribir("gmail estado=permiso_antes_de_conectar concedido=\(concedido ? "si" : "no")")
     }
 
     func finalizarIntentoConexion(_ vpn: VPNStatus, inicioIntento: Date,

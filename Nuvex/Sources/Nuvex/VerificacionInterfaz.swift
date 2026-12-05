@@ -78,6 +78,7 @@ enum VerificacionInterfaz {
         var resolverComprobado = false
         Task {
             await comprobarResolverAqui()
+            await comprobarPermitirAqui()
             resolverComprobado = true
         }
         let limiteResolver = Date().addingTimeInterval(10)
@@ -190,6 +191,76 @@ enum VerificacionInterfaz {
             }
             precondition(completado && entrega?.codigo == (cancelar ? nil : muestra))
             precondition(SolicitudCodigo.abiertas[id] == nil && !ventana.isVisible)
+        }
+    }
+
+    /// «Permitir aquí mismo»: el permiso de macOS para la sesión de Google se
+    /// da desde la ventana y la búsqueda sigue sola; si macOS no lo da, se
+    /// explica y se puede reintentar. Una ventana que esperaba la cuenta sigue
+    /// sola cuando la sesión vuelve, se resuelva donde se resuelva.
+    private static func comprobarPermitirAqui() async {
+        let lector = SolicitudCodigo.lector, puede = SolicitudCodigo.puedePermitirGmail
+        let permitir = SolicitudCodigo.permitirGmail
+        defer {
+            SolicitudCodigo.lector = lector
+            SolicitudCodigo.puedePermitirGmail = puede
+            SolicitudCodigo.permitirGmail = permitir
+        }
+        let recibido = CodigoRecibido(codigo: "135790", remitente: "noreply@example.invalid", llegada: Date())
+        var legible = false, conceder = false, lecturas = 0, peticiones = 0
+        var problema = ProblemaGmail.llaveroNoDisponible
+        SolicitudCodigo.lector = { _, _, _ in
+            lecturas += 1
+            guard legible else { return .problema(problema) }
+            return .disponible(cuenta: "persona@example.invalid", tarea: Task { .codigo(recibido) })
+        }
+        SolicitudCodigo.puedePermitirGmail = { !legible }
+        SolicitudCodigo.permitirGmail = {
+            peticiones += 1
+            await Task.yield()
+            if conceder { legible = true }
+            return conceder
+        }
+        let permitida = await SolicitudCodigo.leerDeMuestra(perfilID: "permitir-aqui") { solicitud in
+            precondition(solicitud.estadoCorreo == .problema(.llaveroNoDisponible) && solicitud.permisoResuelve)
+            solicitud.permitirLectura()
+            solicitud.permitirLectura()
+            precondition(solicitud.permitiendo, "un segundo clic no abre otro diálogo")
+            Task { @MainActor in
+                while solicitud.permitiendo { await Task.yield() }
+                precondition(peticiones == 1 && lecturas == 1
+                             && solicitud.estadoCorreo == .problema(.llaveroNoDisponible)
+                             && solicitud.avisoInicio?.contains("macOS no dio el permiso") == true,
+                             "si macOS no da el permiso, se explica y no se busca")
+                conceder = true
+                solicitud.permitirLectura()
+            }
+        }
+        precondition(permitida?.codigo == "135790" && peticiones == 2 && lecturas == 2,
+                     "tras permitir, la búsqueda sigue sola y el código se envía")
+
+        // La cuenta vuelve por otro camino (Permitir… del panel, Ajustes):
+        // la ventana sigue buscando sin pulsar nada. Lo que no depende de la
+        // cuenta no se toca.
+        legible = false
+        lecturas = 0
+        let reanudada = await SolicitudCodigo.leerDeMuestra(perfilID: "cuenta-disponible") { solicitud in
+            precondition(solicitud.estadoCorreo == .problema(.llaveroNoDisponible))
+            legible = true
+            SolicitudCodigo.cuentaDisponible()
+            if case .buscando = solicitud.estadoCorreo {} else { preconditionFailure("debe seguir buscando sola") }
+        }
+        precondition(reanudada?.codigo == "135790" && lecturas == 2)
+        legible = false
+        lecturas = 0
+        problema = .apiDesactivada
+        _ = await SolicitudCodigo.leerDeMuestra(perfilID: "cuenta-ajena") { solicitud in
+            SolicitudCodigo.cuentaDisponible()
+            precondition(lecturas == 1 && solicitud.estadoCorreo == .problema(.apiDesactivada),
+                         "un problema ajeno a la cuenta no se reintenta solo")
+            precondition(!SolicitudCodigo.dependeDeLaCuenta(.apiDesactivada)
+                         && SolicitudCodigo.dependeDeLaCuenta(.sesionCaducada))
+            solicitud.cancelarMuestra()
         }
     }
 

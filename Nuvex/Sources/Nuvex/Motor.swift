@@ -31,6 +31,7 @@ extension VPNModel {
     /// Conecta vigilando la salida del ayudante. Cuando el servidor pide el
     /// código por correo, lo solicita y lo entrega por entrada estándar.
     nonisolated static func conectarProceso(id: String, name: String, sinInteraccion: Bool = false,
+        antesDeConectar: @escaping @Sendable (_ vigente: @escaping @Sendable () -> Bool) async -> Void = { _ in },
         alPedirCodigo: @escaping @MainActor @Sendable () -> Void = {},
         alEntregarCodigo: @escaping @MainActor @Sendable (EntregaCodigo) -> Void = { _ in }
     ) async -> Result<Void, ErrorVPN> {
@@ -46,6 +47,9 @@ extension VPNModel {
             IntentosConexion.retirar(id, acumulado: acumulado)
             return .failure(ErrorVPN(mensaje: error.localizedDescription))
         }
+        // Lo que necesite a la persona se resuelve aquí, antes de llamar al
+        // servidor: el plazo del código todavía no corre.
+        await antesDeConectar { !acumulado.detenidoPorPersona }
         if acumulado.detenidoPorPersona {
             IntentosConexion.retirar(id, acumulado: acumulado)
             return .failure(ErrorVPN(mensaje: "Conexión cancelada.", fallo: .canceladaPorPersona))

@@ -185,7 +185,7 @@ final class ControlRemoto {
             return .resultado(.tiempoAgotado, vpn: vpn.id, motivo: .tiempoAgotado,
                               titulo: "La petición terminó antes de iniciar la conexión")
         }
-        modelo.conectar(vpn)
+        modelo.conectar(vpn, desdeAsistente: true)
         if modelo.conexionEnCurso(vpn.id) { modelo.atribuirIntento(vpn.id, origen: cliente.origen) }
         guard modelo.conexionEnCurso(vpn.id) else {
             operaciones.liberar(ids)

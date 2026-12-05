@@ -198,7 +198,26 @@ final class CuentaGoogle: ObservableObject {
         self.abrirNavegador = abrirNavegador
         self.revocarToken = revocarToken
         recuperarDelLlavero(interactivo: false)
+        // La sesión vive en el almacén cifrado: cuando su clave queda
+        // disponible (Permitir… del panel o la contraseña al conectar), se
+        // vuelve a leer sin diálogos. Un solo permiso vale para todo.
+        observadorAlmacen = NotificationCenter.default.addObserver(
+            forName: AlmacenSecretos.cambioDisponibilidad, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.almacenDisponible() }
+        }
     }
+
+    nonisolated(unsafe) private var observadorAlmacen: NSObjectProtocol?
+    deinit { observadorAlmacen.map(NotificationCenter.default.removeObserver) }
+    /// Lectura en curso fuera del actor principal, para poder esperarla.
+    private var lecturaEnCurso: Task<Void, Never>?
+    /// La lectura en curso puede mostrar el diálogo de macOS.
+    private var lecturaInteractiva = false
+    /// El almacén se desbloqueó durante una lectura: al terminar se relee.
+    private var relecturaPendiente = false
+    /// Un único permiso compartido por todas las ventanas y conexiones que
+    /// lo piden a la vez: nunca se encadenan diálogos.
+    private var permisoEnCurso: Task<Bool, Never>?
 
     /// Solicita una lectura sin interacción al arrancar. El Llavero clásico
     /// puede exigir autorización en algunas versiones de macOS: la espera
@@ -214,16 +233,73 @@ final class CuentaGoogle: ObservableObject {
         let sesion = idSesion
         let lector = lectorSegundoPlano
         comprobandoLlavero = true
-        Task { [weak self] in
+        lecturaInteractiva = interactivo
+        lecturaEnCurso = Task { [weak self] in
             let lectura = await Task.detached(priority: .userInitiated) { lector(interactivo) }.value
             guard let self, self.idSesion == sesion else { return }
             self.comprobandoLlavero = false
+            self.lecturaEnCurso = nil
+            self.lecturaInteractiva = false
             self.aplicarLecturaLlavero(lectura)
+            // Un desbloqueo llegado mientras tanto no se pierde.
+            if self.relecturaPendiente {
+                self.relecturaPendiente = false
+                self.almacenDisponible()
+            }
         }
+    }
+
+    /// La clave del almacén acaba de quedar disponible: una sesión que no se
+    /// pudo leer por falta de permiso se relee en silencio. Si hay una
+    /// lectura en curso, se relee al terminar si sigue haciendo falta.
+    private func almacenDisponible() {
+        if comprobandoLlavero { relecturaPendiente = true; return }
+        guard necesitaPermiso else { return }
+        recuperarDelLlavero(interactivo: false)
+    }
+
+    /// La sesión guardada no se pudo leer porque macOS debe dar permiso. Un
+    /// almacén que no se puede descifrar no se arregla permitiendo.
+    var necesitaPermiso: Bool {
+        guard !comprobandoLlavero, !escribiendoLlavero, case .llaveroNoDisponible(let codigo) = estado else { return false }
+        return codigo != errSecDecode
+    }
+
+    /// Pide a macOS el permiso para leer la sesión guardada (un diálogo como
+    /// mucho) y espera el resultado. Verdadero si la sesión quedó legible.
+    /// Quien llega mientras otro lo pide recibe ese mismo resultado: tras
+    /// un rechazo hace falta otra acción de la persona para volver a pedirlo.
+    @discardableResult
+    func permitirLectura() async -> Bool {
+        if let permisoEnCurso { return await permisoEnCurso.value }
+        let tarea = Task { [weak self] () -> Bool in
+            guard let self else { return false }
+            // Si ya había un diálogo abierto (por ejemplo, desde Ajustes), su
+            // respuesta es la de la persona: no se abre otro.
+            let yaPreguntado = self.comprobandoLlavero && self.lecturaInteractiva
+            await self.esperarComprobacion()
+            if self.necesitaPermiso && !yaPreguntado {
+                self.recuperarDelLlavero(interactivo: true)
+                await self.esperarComprobacion()
+            }
+            if case .llaveroNoDisponible = self.estado { return false }
+            return !self.comprobandoLlavero
+        }
+        permisoEnCurso = tarea
+        let concedido = await tarea.value
+        if permisoEnCurso == tarea { permisoEnCurso = nil }
+        return concedido
+    }
+
+    /// Espera la lectura del Llavero en curso, si hay una.
+    func esperarComprobacion() async {
+        if let lectura = lecturaEnCurso { await lectura.value }
     }
 
     private func aplicarLecturaLlavero(_ lectura: (datos: Data?, estado: OSStatus)) {
         guard lectura.estado == errSecSuccess || lectura.estado == errSecItemNotFound else {
+            // Solo el código de macOS: nunca la cuenta ni el contenido.
+            Log.escribir("cuenta de Google llavero codigo=\(lectura.estado)")
             estado = .llaveroNoDisponible(lectura.estado)
             return
         }

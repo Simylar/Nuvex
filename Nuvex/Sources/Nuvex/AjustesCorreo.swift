@@ -424,7 +424,7 @@ struct AjustesCuentaGoogle: View {
         if cuenta.comprobandoLlavero { return "Leyendo la cuenta guardada en el Llavero." }
         switch cuenta.estado {
         case .sinCliente: return "Lee automáticamente los códigos de Gmail. Puedes configurarlo cuando quieras."
-        case .llaveroNoDisponible: return "Permite el acceso al Llavero para recuperar tu cuenta guardada."
+        case .llaveroNoDisponible: return "Nuvex necesita tu permiso para leer tu cuenta guardada. macOS lo pide una vez."
         case .desconectada: return "Inicia sesión con la cuenta de Gmail donde llegan los códigos."
         case .esperandoNavegador: return "Completa el inicio de sesión en el navegador."
         case .conectada: return "Sesión guardada · el acceso a Gmail se comprueba al leer"
@@ -459,7 +459,7 @@ struct AjustesCuentaGoogle: View {
             case .sinCliente:
                 EmptyView()
             case .llaveroNoDisponible:
-                Button("Recuperar acceso…") { cuenta.recuperarDelLlavero() }
+                Button("Permitir…") { cuenta.recuperarDelLlavero() }
                     .estiloBoton(.principal)
             case .desconectada, .caducada:
                 Button("Iniciar sesión con Google") {

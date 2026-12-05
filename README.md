@@ -72,8 +72,10 @@ El mismo apartado muestra el estado y las acciones para el ayudante, Gmail y
 cada contraseña. Los permisos del Llavero, administrador, avisos, inicio de
 sesión y Google los concede su sistema correspondiente. Una comprobación sin
 diálogos distingue una entrada ausente de un acceso que requiere intervención;
-no garantiza acceso permanente. Si no se pudo leer la cuenta de Google al
-arrancar, **Recuperar acceso…** vuelve a leerla sin volver a configurar Google.
+no garantiza acceso permanente. La sesión de Google vive en el mismo almacén
+cifrado que las contraseñas: el **Permitir…** que macOS pide tras actualizar la
+cubre también, y Nuvex la vuelve a leer sin más pasos. Si aun así falta, la
+ventana del código ofrece **Permitir…** y sigue buscando sola.
 
 General muestra primero hasta tres acciones pendientes de las funciones que
 utilizas, con un botón para resolver cada una. Al desplegar **Todas las

@@ -141,6 +141,54 @@ struct SecurityPreferencesChecks {
         precondition(ausente.problemaParaLeerCorreo == .sinCuenta)
         let corrupta = CuentaGoogle(lectorLlavero: { _ in (Data("invalido".utf8), errSecSuccess) })
         precondition(corrupta.estado == .llaveroNoDisponible(errSecDecode))
+        precondition(!corrupta.necesitaPermiso, "un almacén que no se descifra no se arregla permitiendo")
+        let corruptaPermitida = await corrupta.permitirLectura()
+        precondition(!corruptaPermitida)
+
+        // Un solo permiso: cuando la clave del almacén queda disponible
+        // (Permitir… del panel o la contraseña al conectar), la sesión se
+        // relee sin diálogos y sin pasar por Cuenta de Google.
+        let sesionFicticia = Data(#"{"clienteID":"prueba.apps.googleusercontent.com","secreto":"ficticio","tokenRenovacion":"ficticio","correo":"prueba@example.invalid"}"#.utf8)
+        var claveDisponible = false
+        var lecturasTrasPermiso: [Bool] = []
+        let trasPermiso = CuentaGoogle(lectorLlavero: { interactivo in
+            lecturasTrasPermiso.append(interactivo)
+            return claveDisponible ? (sesionFicticia, errSecSuccess) : (nil, errSecInteractionNotAllowed)
+        }, escritorLlavero: { _ in false }, borradorLlavero: { false })
+        precondition(trasPermiso.necesitaPermiso)
+        func esperarAvisos() async {
+            for _ in 0..<20 { try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        NotificationCenter.default.post(name: AlmacenSecretos.cambioDisponibilidad, object: nil)
+        await esperarAvisos()
+        precondition(lecturasTrasPermiso == [false, false] && trasPermiso.necesitaPermiso,
+                     "sin clave, el aviso relee en silencio y sigue faltando el permiso")
+        claveDisponible = true
+        NotificationCenter.default.post(name: AlmacenSecretos.cambioDisponibilidad, object: nil)
+        await esperarAvisos()
+        precondition(lecturasTrasPermiso == [false, false, false] && trasPermiso.estado == .conectada("prueba@example.invalid"),
+                     "con la clave disponible, la sesión vuelve sin ningún diálogo")
+        NotificationCenter.default.post(name: AlmacenSecretos.cambioDisponibilidad, object: nil)
+        await esperarAvisos()
+        precondition(lecturasTrasPermiso.count == 3, "una sesión ya legible no se vuelve a leer")
+
+        // «Permitir…» desde la ventana del código: una lectura con diálogo
+        // como mucho; si macOS no lo da, se puede volver a intentar.
+        var concede = false
+        var lecturasPermiso: [Bool] = []
+        let permiso = CuentaGoogle(lectorLlavero: { interactivo in
+            lecturasPermiso.append(interactivo)
+            guard interactivo else { return (nil, errSecInteractionNotAllowed) }
+            return concede ? (sesionFicticia, errSecSuccess) : (nil, errSecUserCanceled)
+        }, escritorLlavero: { _ in false }, borradorLlavero: { false })
+        let rechazado = await permiso.permitirLectura()
+        precondition(!rechazado && permiso.necesitaPermiso && lecturasPermiso == [false, true],
+                     "cancelar el diálogo deja volver a intentarlo")
+        concede = true
+        let concedido = await permiso.permitirLectura()
+        precondition(concedido && permiso.estado == .conectada("prueba@example.invalid") && lecturasPermiso == [false, true, true])
+        let otraVez = await permiso.permitirLectura()
+        precondition(otraVez && lecturasPermiso.count == 3, "con la sesión legible no se pide otro permiso")
         let clienteConservado = CuentaGoogle(lectorLlavero: { _ in
             (Data(#"{"clienteID":"prueba.apps.googleusercontent.com","secreto":"ficticio"}"#.utf8), errSecSuccess)
         }, escritorLlavero: { _ in true }, borradorLlavero: { false })
@@ -171,6 +219,7 @@ struct SecurityPreferencesChecks {
         try await comprobarOperacionGlobal()
         try await comprobarRespuestasGoogle()
         try await comprobarLecturaLlaveroEnSegundoPlano()
+        await comprobarPermisoCompartido()
         try await comprobarRenovacionCompartidaCaducada()
         try await comprobarCorreoUsado()
         try await comprobarCierrePermisosCorreo()
@@ -181,6 +230,72 @@ struct SecurityPreferencesChecks {
         let resultado = AccesoLlavero.comprobar(servicio: "nuvex.prueba.\(UUID().uuidString)", cuenta: "inexistente")
         precondition(resultado == .ausente, "una entrada inexistente debe leerse como ausente: \(resultado)")
         print("SecurityPreferences: migración, concurrencia, reapertura, revocación, recuperación y clasificación verificadas")
+    }
+
+    /// Lecturas del Llavero simuladas fuera del hilo principal.
+    private final class LecturasSimuladas: @unchecked Sendable {
+        private let cerrojo = NSLock()
+        private var registro: [Bool] = []
+        var claveDisponible = false
+        func anotar(_ interactiva: Bool) { cerrojo.lock(); registro.append(interactiva); cerrojo.unlock() }
+        var todas: [Bool] { cerrojo.lock(); defer { cerrojo.unlock() }; return registro }
+        var disponible: Bool { cerrojo.lock(); defer { cerrojo.unlock() }; return claveDisponible }
+        func abrir() { cerrojo.lock(); claveDisponible = true; cerrojo.unlock() }
+    }
+
+    /// Varias ventanas o conexiones que piden el permiso a la vez comparten un
+    /// solo diálogo, y un rechazo no abre otro sin una acción nueva. Un
+    /// desbloqueo del almacén que llega durante una lectura no se pierde.
+    @MainActor
+    private static func comprobarPermisoCompartido() async {
+        let datos = Data(#"{"clienteID":"prueba.apps.googleusercontent.com","secreto":"ficticio","tokenRenovacion":"ficticio","correo":"muestra@example.invalid"}"#.utf8)
+        let rechazo = LecturasSimuladas()
+        let cuenta = CuentaGoogle(lectorSegundoPlano: { interactiva in
+            rechazo.anotar(interactiva)
+            if interactiva { Thread.sleep(forTimeInterval: 0.05); return (nil, errSecUserCanceled) }
+            return (nil, errSecInteractionNotAllowed)
+        }, escritorLlavero: { _ in false }, borradorLlavero: { false })
+        await cuenta.esperarComprobacion()
+        precondition(cuenta.necesitaPermiso)
+        async let primera = cuenta.permitirLectura()
+        async let segunda = cuenta.permitirLectura()
+        let (a, b) = await (primera, segunda)
+        precondition(!a && !b && rechazo.todas == [false, true],
+                     "dos peticiones simultáneas comparten un solo diálogo y su rechazo")
+
+        // Ya había un diálogo abierto (desde Ajustes): quien pide el permiso
+        // mientras tanto recibe esa respuesta, sin otro diálogo.
+        let ajustes = LecturasSimuladas()
+        let desdeAjustes = CuentaGoogle(lectorSegundoPlano: { interactiva in
+            ajustes.anotar(interactiva)
+            if interactiva { Thread.sleep(forTimeInterval: 0.05); return (nil, errSecUserCanceled) }
+            return (nil, errSecInteractionNotAllowed)
+        }, escritorLlavero: { _ in false }, borradorLlavero: { false })
+        await desdeAjustes.esperarComprobacion()
+        desdeAjustes.recuperarDelLlavero(interactivo: true)
+        let trasAjustes = await desdeAjustes.permitirLectura()
+        precondition(!trasAjustes && ajustes.todas == [false, true], "no se encadena un segundo diálogo")
+
+        // El almacén se desbloquea mientras la lectura del arranque sigue en
+        // curso: al terminar se relee y la sesión vuelve.
+        let arranque = LecturasSimuladas()
+        let empezo = DispatchSemaphore(value: 0), seguir = DispatchSemaphore(value: 0)
+        let lenta = CuentaGoogle(lectorSegundoPlano: { interactiva in
+            arranque.anotar(interactiva)
+            if arranque.todas.count == 1 { empezo.signal(); seguir.wait(); return (nil, errSecInteractionNotAllowed) }
+            return arranque.disponible ? (datos, errSecSuccess) : (nil, errSecInteractionNotAllowed)
+        }, escritorLlavero: { _ in false }, borradorLlavero: { false })
+        let esperarInicio: @Sendable () -> Void = { empezo.wait() }
+        await Task.detached(operation: esperarInicio).value
+        arranque.abrir()
+        NotificationCenter.default.post(name: AlmacenSecretos.cambioDisponibilidad, object: nil)
+        for _ in 0..<20 { try? await Task.sleep(for: .milliseconds(5)) }
+        seguir.signal()
+        for _ in 0..<100 where lenta.estado != .conectada("muestra@example.invalid") {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        precondition(lenta.estado == .conectada("muestra@example.invalid") && arranque.todas == [false, false],
+                     "un desbloqueo durante la lectura se atiende al terminar, sin diálogos")
     }
 
     @MainActor

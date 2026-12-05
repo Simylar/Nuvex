@@ -81,6 +81,7 @@ def verificar(
     direccion_esperada: str | None = None,
     archivo: Path | None = None,
     directorio_archivos: Path | None = None,
+    minimo_sistema: str | None = None,
 ) -> None:
     try:
         raiz = ET.parse(ruta).getroot()
@@ -113,6 +114,14 @@ def verificar(
         esperado = canal or "estable"
         encontrado = canal_publicado or "estable"
         raise ValueError(f"canal incorrecto: se esperaba {esperado} y se encontró {encontrado}")
+
+    if minimo_sistema is not None:
+        # Sparkle no ofrece la versión a un macOS anterior a este mínimo.
+        declarado = item.findtext(f"{{{SPARKLE}}}minimumSystemVersion", "").strip()
+        if declarado != minimo_sistema:
+            raise ValueError(
+                f"la versión declara macOS {declarado or 'sin mínimo'} y su mínimo es {minimo_sistema}"
+            )
 
     enclosure = item.find("enclosure")
     if enclosure is None:
@@ -228,6 +237,7 @@ def main() -> int:
     parser.add_argument("--url-esperada")
     parser.add_argument("--archivo", type=Path)
     parser.add_argument("--directorio-archivos", type=Path)
+    parser.add_argument("--minimo-sistema")
     argumentos = parser.parse_args()
     try:
         verificar(
@@ -238,6 +248,7 @@ def main() -> int:
             argumentos.url_esperada,
             argumentos.archivo,
             argumentos.directorio_archivos,
+            argumentos.minimo_sistema,
         )
     except ValueError as error:
         print(f"appcast: {error}", file=sys.stderr)

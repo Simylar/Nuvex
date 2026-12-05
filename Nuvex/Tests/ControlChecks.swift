@@ -4,6 +4,16 @@ import Foundation
 /// Comprobaciones del protocolo y del socket de control con un servidor real.
 @main
 struct ControlChecks {
+    /// Los clientes de prueba no heredan el hogar real: reciben uno temporal.
+    static func entornoHijo() -> [String: String] {
+        let hogar = NSTemporaryDirectory() + "nvx-hogar-\(getpid())"
+        try? FileManager.default.createDirectory(atPath: hogar, withIntermediateDirectories: true)
+        var entorno = ProcessInfo.processInfo.environment
+        entorno["HOME"] = hogar
+        entorno["CFFIXED_USER_HOME"] = hogar
+        return entorno
+    }
+
     static func main() async throws {
         // Modo auxiliar: informa la disponibilidad que ve un proceso aislado.
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--sondear" {
@@ -169,6 +179,7 @@ struct ControlChecks {
         let salidaCliente = Pipe()
         procesoCliente.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
         procesoCliente.arguments = ["--cliente", ruta]
+        procesoCliente.environment = entornoHijo()
         procesoCliente.standardOutput = salidaCliente
         procesoCliente.standardError = salidaCliente
         try procesoCliente.run()
@@ -185,6 +196,7 @@ struct ControlChecks {
             aislado.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
             aislado.arguments = ["-p", "(version 1)(allow default)(deny network*)",
                                  CommandLine.arguments[0], "--sondear", ruta]
+            aislado.environment = entornoHijo()
             let salida = Pipe()
             aislado.standardOutput = salida
             try aislado.run()
@@ -232,12 +244,26 @@ struct ControlChecks {
 
         // El servidor puede restringirse al cliente oficial antes de atender
         // cualquier comando, aun cuando el proceso pertenezca al mismo usuario.
-        let restringido = ServidorSocket(ruta: ruta, autorizarCliente: { _ in false }) { _, _, _ in
+        let anotaciones = Anotaciones()
+        let restringido = ServidorSocket(ruta: ruta, registro: { anotaciones.agregar($0) },
+                                         autorizarCliente: { _ in false }) { _, _, _ in
             preconditionFailure("un cliente rechazado no debe llegar al manejador")
         }
         try restringido.iniciar()
+        // Comprobar si la app está abierta no es un cliente rechazado: el
+        // comando conecta y cierra sin pedir nada.
+        for _ in 0..<3 { precondition(ClienteControl.disponibilidad(ruta: ruta) == .abierta) }
+        usleep(300_000)
+        // Si el servidor lo atiende antes de que cierre, verá su pid y lo
+        // anotará con él: lo que no debe aparecer es un rechazo sin cliente.
+        precondition(anotaciones.todas.filter { $0.contains("(pid 0)") }.isEmpty,
+                     "un sondeo de disponibilidad no se anota como rechazo: \(anotaciones.todas)")
+        let previos = anotaciones.todas.filter { $0.contains("no autorizado") }.count
         let rechazado = try ClienteControl.enviar(Peticion(comando: .estado), ruta: ruta)
         precondition(rechazado.salida == .noPermitido)
+        let rechazos = anotaciones.todas.filter { $0.contains("no autorizado") }.dropFirst(previos)
+        precondition(rechazos.count == 1 && !rechazos.first!.contains("(pid 0)"),
+                     "un cliente real rechazado sí se anota, con su pid: \(Array(rechazos))")
         restringido.detener()
 
         // Un descriptor puede seguir abierto aunque el nodo del socket haya
@@ -264,4 +290,12 @@ struct ControlChecks {
 
         print("Control: comprobaciones superadas")
     }
+}
+
+/// Anotaciones del servidor, recogidas desde sus colas.
+final class Anotaciones: @unchecked Sendable {
+    private let cerrojo = NSLock()
+    private var lista: [String] = []
+    func agregar(_ texto: String) { cerrojo.lock(); lista.append(texto); cerrojo.unlock() }
+    var todas: [String] { cerrojo.lock(); defer { cerrojo.unlock() }; return lista }
 }

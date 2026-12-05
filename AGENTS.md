@@ -12,13 +12,13 @@
 - `Nuvex/Sources/Nuvex/`: app SwiftUI, ventanas AppKit y coordinación mediante `VPNModel`.
 - `NuvexControl` y `nuvex-cli`: contrato de automatización. Conserva la compatibilidad del protocolo.
 - `nuvexctl.sh`, `nuvexconfig.py` y el ayudante: configuración y operaciones privilegiadas acotadas.
-- Las contraseñas y la cuenta de Google viven en el Llavero; los perfiles no contienen secretos. Nunca incluyas contraseñas, códigos, tokens, datos personales o enlaces de acceso en mensajes, capturas o documentación.
+- Las contraseñas y la cuenta de Google se guardan cifradas en `AlmacenSecretos`, con la clave maestra en el Llavero; los perfiles no contienen secretos. Nunca incluyas contraseñas, códigos, tokens, datos personales o enlaces de acceso en mensajes, capturas o documentación.
 
 ## Principios de producto
 
 - Organiza las pantallas para añadir una conexión, conectarse y recuperarse de un problema. El primer uso entra directamente al formulario, sin tutorial obligatorio.
 - Pide servidor, usuario y contraseña. En altas desde la interfaz, el nombre vacío puede derivarse del servidor válido. No cambies nombres existentes ni normalices importaciones para ocultar errores.
-- Usa certificados del sistema por defecto. Las opciones de certificado, huella, grupo de acceso, rutas y DNS siguen accesibles en «Opciones del servidor»; despliega las opciones ya personalizadas. Nunca desactives TLS ni adivines la confianza de un servidor.
+- Usa certificados del sistema por defecto. Las opciones de certificado, huella, grupo de acceso, rutas y DNS siguen accesibles en «Opciones del servidor»; se presentan plegadas y su título indica si están personalizadas. Nunca desactives TLS ni adivines la confianza de un servidor.
 - La acción inicial **Conectar** guarda, prepara y conecta con una sola acción de la persona. macOS controla los diálogos de autorización necesarios. Espera el resultado concreto, sin segundo clic ni encadenar otra autorización después de un fallo. Reutiliza la contraseña guardada al corregir otros datos.
 - Distingue datos guardados, contraseña guardada, preparación del ayudante y túnel confirmado. La existencia de un perfil y el código cero de un proceso no bastan para declarar éxito.
 - Consume el resultado de la solicitud concreta de guardado. Conserva los datos ante errores y limpia una contraseña introducida cuando se confirme su guardado; no infieras resultados mediante mensajes globales o temporizadores de la vista.
@@ -41,6 +41,7 @@
 
 - Revisa el diff completo y evita archivos temporales o cambios ajenos.
 - Ejecuta las pruebas pertinentes; agrega regresiones cuando cambie el comportamiento. Comandos en `README.md`.
+- Las pruebas y las muestras de depuración se ejecutan en `EntornoNuvex` aislado: no toques el Llavero, el hogar, las preferencias ni procesos de la Mac real fuera de ese punto; `tests/test_entorno.sh` lo vigila.
 - `bash Nuvex/scripts/capturas.sh` genera muestras de depuración; sus servicios de cuenta y permisos usan datos ficticios. Las capturas no validan interacciones, VoiceOver, diálogos de macOS ni conexiones VPN reales.
 - `bash tests/test_interaccion.sh` comprueba eventos locales en una ventana de muestra, solo después de compilar correctamente. No es un recorrido humano ni valida VoiceOver.
 - Inspecciona las pantallas modificadas en ambas apariencias y tamaños mínimos. Distingue pruebas automáticas, inspección de renderizados y validación manual en `docs/experiencia-de-usuario.md`.

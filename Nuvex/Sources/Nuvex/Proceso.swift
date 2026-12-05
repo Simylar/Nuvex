@@ -10,10 +10,11 @@ enum Proceso {
     /// proceso (SIGTERM y, si no basta, SIGKILL) y se lanza un error.
     nonisolated static func ejecutar(_ ruta: String, args: [String], entorno: [String: String]? = nil,
                                      limite: TimeInterval?) throws -> Resultado {
+        EntornoNuvex.autorizarProceso(ruta, argumentos: args)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: ruta)
         p.arguments = args
-        if let entorno { p.environment = entorno }
+        if let entorno = EntornoNuvex.entornoProceso(entorno) { p.environment = entorno }
         p.standardInput = FileHandle.nullDevice
         let out = Pipe(), err = Pipe()
         p.standardOutput = out

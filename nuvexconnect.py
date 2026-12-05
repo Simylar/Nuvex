@@ -67,11 +67,15 @@ def connect(command, mode, source=sys.stdin, errors=sys.stderr):
 
 
 def main(args):
-    if len(args) != 3 or args[2] not in ("app", "terminal"):
-        print("Uso: nuvexconnect.py AYUDANTE PERFIL app|terminal", file=sys.stderr)
+    if len(args) not in (3, 4) or args[2] not in ("app", "terminal"):
+        print("Uso: nuvexconnect.py AYUDANTE PERFIL app|terminal [INTENTO]", file=sys.stderr)
         return 2
-    helper, profile, mode = args
-    return connect(["/usr/bin/sudo", "-n", helper, profile, "start"], mode)
+    helper, profile, mode = args[:3]
+    command = ["/usr/bin/sudo", "-n", helper, profile, "start"]
+    if len(args) == 4:
+        # El ayudante valida el identificador; aquí solo se reenvía.
+        command.append(args[3])
+    return connect(command, mode)
 
 
 if __name__ == "__main__":

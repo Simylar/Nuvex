@@ -87,8 +87,8 @@ reserva remota después de cancelar o agotar el intento.
    cambio del componente protegido.
 2. Actualiza una copia firmada de la versión de origen al candidato. La
    identidad de firma y el identificador deben permanecer iguales. El
-   diagnóstico normal no debe leer secretos; `--profundo` debe hacerlo solo con
-   la intervención que macOS exija.
+   diagnóstico normal no debe leer secretos; `--profundo` los lee sin mostrar
+   diálogos y explica si falta un permiso.
 3. Con el ayudante de la versión de origen ya preparado, actualiza y conecta.
    Si el ayudante generado no cambió (misma `HELPER_VERSION` y componentes),
    no debe aparecer el diálogo de administrador y la regla de sudo anterior
@@ -98,7 +98,7 @@ reserva remota después de cancelar o agotar el intento.
    no responde y quedar listo tras prepararlo una vez, con la regla
    `nuvex-<uid>` y sin reemplazar el motor. Cancela también ese diálogo una vez
    y comprueba que no cambie nada.
-4. Abre el candidato en macOS 14 (por ejemplo, en una máquina virtual local):
+4. Abre el candidato en macOS 26 (por ejemplo, en una máquina virtual local):
    arranque, alta, panel, Ajustes y panel del código, en claro y oscuro.
 5. Revoca por separado notificaciones, Gmail, inicio automático y acceso a una
    entrada del Llavero. Cada caso debe mostrar una acción concreta sin ampliar

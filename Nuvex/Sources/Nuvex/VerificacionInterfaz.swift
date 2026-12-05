@@ -10,6 +10,10 @@ enum VerificacionInterfaz {
     static func ejecutar() {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
+        let estilosEnGeneral: [VPNNotifications.Estilo] = [.noDisponible, .sinAutorizar, .desactivados,
+                                                           .alertas, .banners, .sinPresentacion].filter(\.requiereAccion)
+        precondition(estilosEnGeneral == [.sinAutorizar, .desactivados, .sinPresentacion],
+                     "General solo muestra el estilo de los avisos cuando el aviso no se vería")
         let modelo = VPNModel(muestra: ())
         precondition(modelo.conexionParaReabrir == "norte", "la reapertura debe priorizar el error visible")
         modelo.estados["pendiente"] = .conectando
@@ -17,7 +21,16 @@ enum VerificacionInterfaz {
                      "un intento recién guardado se muestra antes del siguiente sondeo")
         comprobarCancelacionDeRecuperacion(modelo)
         comprobarDesconexionConfirmada()
+        comprobarIconoDelModelo()
+        comprobarObservacionDelModelo()
+        comprobarCancelacionSinConfirmar()
+        comprobarEstadoDudoso()
+        comprobarAvisoConAccion()
+        comprobarComandoNuvex()
         comprobarUsoCorreoEnModelo()
+        comprobarAprendizajeCodigo()
+        comprobarPermisoEnDiagnostico()
+        comprobarMonitorRed()
         comprobarCaidasYReintentos()
         comprobarReconciliacionLlavero()
         comprobarConsultaFallidaConDatosPrevios()
@@ -49,6 +62,10 @@ enum VerificacionInterfaz {
         }
         ventana.orderOut(nil)
         comprobarAltaEnCurso()
+        comprobarDesplegable()
+        comprobarOpcionesPlegadas()
+        comprobarCabeceraAjustes(teclado: !sinFoco)
+        comprobarTarjetaCertificado()
         var origenComprobado = false
         Task {
             await comprobarOrigenCodigo()
@@ -59,6 +76,27 @@ enum VerificacionInterfaz {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
         precondition(origenComprobado, "la comprobación del origen del código debe terminar")
+        var resolverComprobado = false
+        Task {
+            await comprobarResolverAqui()
+            await comprobarPermitirAqui()
+            resolverComprobado = true
+        }
+        let limiteResolver = Date().addingTimeInterval(10)
+        while !resolverComprobado && Date() < limiteResolver {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        precondition(resolverComprobado, "la comprobación de «Resolver aquí» debe terminar")
+        var lectorComprobado = false
+        Task {
+            await comprobarLectorGmail()
+            lectorComprobado = true
+        }
+        let limiteLector = Date().addingTimeInterval(15)
+        while !lectorComprobado && Date() < limiteLector {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        precondition(lectorComprobado, "la comprobación del lector de Gmail debe terminar")
         if sinFoco {
             print("Componentes de interfaz: modelo, alta y origen del código comprobados; foco y teclado omitidos en GitHub Actions")
             return
@@ -157,6 +195,299 @@ enum VerificacionInterfaz {
         }
     }
 
+    /// «Permitir aquí mismo»: el permiso de macOS para la sesión de Google se
+    /// da desde la ventana y la búsqueda sigue sola; si macOS no lo da, se
+    /// explica y se puede reintentar. Una ventana que esperaba la cuenta sigue
+    /// sola cuando la sesión vuelve, se resuelva donde se resuelva.
+    private static func comprobarPermitirAqui() async {
+        let lector = SolicitudCodigo.lector, puede = SolicitudCodigo.puedePermitirGmail
+        let permitir = SolicitudCodigo.permitirGmail
+        defer {
+            SolicitudCodigo.lector = lector
+            SolicitudCodigo.puedePermitirGmail = puede
+            SolicitudCodigo.permitirGmail = permitir
+        }
+        let recibido = CodigoRecibido(codigo: "135790", remitente: "noreply@example.invalid", llegada: Date())
+        var legible = false, conceder = false, lecturas = 0, peticiones = 0
+        var problema = ProblemaGmail.llaveroNoDisponible
+        SolicitudCodigo.lector = { _, _, _ in
+            lecturas += 1
+            guard legible else { return .problema(problema) }
+            return .disponible(cuenta: "persona@example.invalid", tarea: Task { .codigo(recibido) })
+        }
+        SolicitudCodigo.puedePermitirGmail = { !legible }
+        SolicitudCodigo.permitirGmail = {
+            peticiones += 1
+            await Task.yield()
+            if conceder { legible = true }
+            return conceder
+        }
+        let permitida = await SolicitudCodigo.leerDeMuestra(perfilID: "permitir-aqui") { solicitud in
+            precondition(solicitud.estadoCorreo == .problema(.llaveroNoDisponible) && solicitud.permisoResuelve)
+            solicitud.permitirLectura()
+            solicitud.permitirLectura()
+            precondition(solicitud.permitiendo, "un segundo clic no abre otro diálogo")
+            Task { @MainActor in
+                while solicitud.permitiendo { await Task.yield() }
+                precondition(peticiones == 1 && lecturas == 1
+                             && solicitud.estadoCorreo == .problema(.llaveroNoDisponible)
+                             && solicitud.avisoInicio?.contains("macOS no dio el permiso") == true,
+                             "si macOS no da el permiso, se explica y no se busca")
+                conceder = true
+                solicitud.permitirLectura()
+            }
+        }
+        precondition(permitida?.codigo == "135790" && peticiones == 2 && lecturas == 2,
+                     "tras permitir, la búsqueda sigue sola y el código se envía")
+
+        // La cuenta vuelve por otro camino (Permitir… del panel, Ajustes):
+        // la ventana sigue buscando sin pulsar nada. Lo que no depende de la
+        // cuenta no se toca.
+        legible = false
+        lecturas = 0
+        let reanudada = await SolicitudCodigo.leerDeMuestra(perfilID: "cuenta-disponible") { solicitud in
+            precondition(solicitud.estadoCorreo == .problema(.llaveroNoDisponible))
+            legible = true
+            SolicitudCodigo.cuentaDisponible()
+            if case .buscando = solicitud.estadoCorreo {} else { preconditionFailure("debe seguir buscando sola") }
+        }
+        precondition(reanudada?.codigo == "135790" && lecturas == 2)
+        legible = false
+        lecturas = 0
+        problema = .apiDesactivada
+        _ = await SolicitudCodigo.leerDeMuestra(perfilID: "cuenta-ajena") { solicitud in
+            SolicitudCodigo.cuentaDisponible()
+            precondition(lecturas == 1 && solicitud.estadoCorreo == .problema(.apiDesactivada),
+                         "un problema ajeno a la cuenta no se reintenta solo")
+            precondition(!SolicitudCodigo.dependeDeLaCuenta(.apiDesactivada)
+                         && SolicitudCodigo.dependeDeLaCuenta(.sesionCaducada))
+            solicitud.cancelarMuestra()
+        }
+    }
+
+    /// «Resolver aquí»: Google se arregla desde la ventana del código y la
+    /// búsqueda sigue sola en la misma solicitud. Un desenlace ajeno,
+    /// cancelado, fallido o tardío no busca ni conecta nada.
+    private static func comprobarResolverAqui() async {
+        let lector = SolicitudCodigo.lector, iniciar = SolicitudCodigo.iniciarGoogle
+        let puede = SolicitudCodigo.puedeIniciarGoogle, guardada = SolicitudCodigo.cuentaGuardada
+        let ofrecer = SolicitudCodigo.ofrecerGmail, activar = SolicitudCodigo.alActivarLectura
+        let permitida = SolicitudCodigo.lecturaPermitida, rechazar = SolicitudCodigo.alRechazarLectura
+        defer {
+            SolicitudCodigo.alRechazarLectura = rechazar
+            SolicitudCodigo.lecturaPermitida = permitida
+            SolicitudCodigo.lector = lector
+            SolicitudCodigo.iniciarGoogle = iniciar
+            SolicitudCodigo.puedeIniciarGoogle = puede
+            SolicitudCodigo.cuentaGuardada = guardada
+            SolicitudCodigo.ofrecerGmail = ofrecer
+            SolicitudCodigo.alActivarLectura = activar
+        }
+        let recibido = CodigoRecibido(codigo: "246810", remitente: "noreply@example.invalid", llegada: Date())
+        var sesionValida = false, sinLectura = false, lecturas = 0
+        var pistas: [String?] = [], intentos: [UUID] = [], abrirFalla = false
+        SolicitudCodigo.lector = { _, _, _ in
+            lecturas += 1
+            if sinLectura { return .noConfigurado }
+            if !sesionValida { return .problema(.sesionCaducada) }
+            return .disponible(cuenta: "persona@example.invalid", tarea: Task { .codigo(recibido) })
+        }
+        SolicitudCodigo.puedeIniciarGoogle = { true }
+        SolicitudCodigo.cuentaGuardada = { "persona@example.invalid" }
+        SolicitudCodigo.iniciarGoogle = { pista in
+            guard !abrirFalla else { return nil }
+            pistas.append(pista)
+            intentos.append(UUID())
+            return intentos.last
+        }
+        func buscando(_ solicitud: SolicitudCodigo) -> Bool {
+            if case .buscando = solicitud.estadoCorreo { return true }
+            return false
+        }
+
+        // Sesión caducada: un clic, la misma cuenta propuesta y la búsqueda
+        // sigue sola al volver, sin otro Conectar.
+        let recuperada = await SolicitudCodigo.leerDeMuestra(perfilID: "resolver-aqui") { solicitud in
+            precondition(solicitud.estadoCorreo == .problema(.sesionCaducada) && solicitud.resuelveAqui(.sesionCaducada))
+            precondition(!solicitud.resuelveAqui(.apiDesactivada), "lo que no se arregla iniciando sesión sigue en Ajustes")
+            solicitud.iniciarSesionGoogle()
+            solicitud.iniciarSesionGoogle()
+            precondition(intentos.count == 1 && solicitud.inicioGoogle == intentos[0]
+                         && pistas == ["persona@example.invalid"], "un segundo clic no abre otro inicio")
+            SolicitudCodigo.recibirDesenlace(.init(intento: UUID(), resultado: .autorizado))
+            precondition(solicitud.inicioGoogle != nil && solicitud.estadoCorreo == .problema(.sesionCaducada),
+                         "el inicio de otra ventana o de Ajustes no cambia esta")
+            SolicitudCodigo.recibirDesenlace(.init(intento: intentos[0], resultado: .cancelado))
+            precondition(solicitud.inicioGoogle == nil && solicitud.avisoInicio != nil
+                         && solicitud.estadoCorreo == .problema(.sesionCaducada) && lecturas == 1,
+                         "cancelar en Google no vuelve a buscar")
+            solicitud.iniciarSesionGoogle()
+            SolicitudCodigo.recibirDesenlace(.init(intento: intentos[1], resultado: .fallido))
+            precondition(solicitud.inicioGoogle == nil && solicitud.avisoInicio != nil && lecturas == 1)
+            abrirFalla = true
+            solicitud.iniciarSesionGoogle()
+            precondition(solicitud.inicioGoogle == nil && solicitud.avisoInicio?.contains("No se pudo abrir") == true)
+            abrirFalla = false
+            // Un inicio desde Ajustes sustituye al de la ventana sin desenlace:
+            // deja de esperarlo. El fin de un inicio (nil) no basta para eso.
+            solicitud.iniciarSesionGoogle()
+            SolicitudCodigo.inicioEnCurso(nil)
+            precondition(solicitud.inicioGoogle != nil)
+            SolicitudCodigo.inicioEnCurso(solicitud.inicioGoogle)
+            precondition(solicitud.inicioGoogle != nil)
+            SolicitudCodigo.inicioEnCurso(UUID())
+            precondition(solicitud.inicioGoogle == nil && solicitud.avisoInicio?.contains("otro inicio") == true)
+            solicitud.iniciarSesionGoogle()
+            sesionValida = true
+            SolicitudCodigo.recibirDesenlace(.init(intento: intentos.last!, resultado: .autorizado))
+            precondition(buscando(solicitud) && solicitud.reanudada == "Sesión recuperada." && solicitud.avisoInicio == nil)
+        }
+        precondition(recuperada?.codigo == "246810", "la misma solicitud recibe el código")
+
+        // Si la solicitud terminó mientras tanto, volver de Google no busca
+        // ni reconecta: la VPN solo se conecta con un nuevo Conectar.
+        sesionValida = false
+        var tardio: UUID?
+        let terminada = await SolicitudCodigo.leerDeMuestra(perfilID: "resolver-tardio") { solicitud in
+            solicitud.iniciarSesionGoogle()
+            tardio = solicitud.inicioGoogle
+            solicitud.cancelarMuestra()
+        }
+        precondition(terminada == nil)
+        let antes = lecturas
+        sesionValida = true
+        SolicitudCodigo.recibirDesenlace(.init(intento: tardio!, resultado: .autorizado))
+        precondition(lecturas == antes, "una solicitud terminada no vuelve a buscar")
+
+        // Sin cuenta: «Leerlo de Gmail…» inicia sesión y activa la lectura de
+        // esta conexión; si no se puede guardar, no busca y lo explica.
+        sinLectura = true
+        SolicitudCodigo.ofrecerGmail = { _ in sinLectura }
+        var guardar = false
+        SolicitudCodigo.alActivarLectura = { _ in
+            guard guardar else { return false }
+            sinLectura = false
+            return true
+        }
+        let sinGuardar = await SolicitudCodigo.leerDeMuestra(perfilID: "ofrece-sin-guardar") { solicitud in
+            precondition(solicitud.estadoCorreo == .noConfigurado && solicitud.ofreceGmail)
+            solicitud.iniciarSesionGoogle()
+            SolicitudCodigo.recibirDesenlace(.init(intento: solicitud.inicioGoogle!, resultado: .autorizado))
+            precondition(!buscando(solicitud) && solicitud.avisoInicio != nil, "sin guardar la lectura no se busca")
+            solicitud.cancelarMuestra()
+        }
+        precondition(sinGuardar == nil)
+        guardar = true
+        let ofrecida = await SolicitudCodigo.leerDeMuestra(perfilID: "ofrece-gmail") { solicitud in
+            solicitud.iniciarSesionGoogle()
+            SolicitudCodigo.recibirDesenlace(.init(intento: solicitud.inicioGoogle!, resultado: .autorizado))
+            precondition(!sinLectura && buscando(solicitud) && solicitud.reanudada == "Gmail conectado." && !solicitud.ofreceGmail)
+        }
+        precondition(ofrecida?.codigo == "246810")
+        // «Prefiero escribirlo yo» mientras Google seguía abierto manda.
+        sinLectura = true
+        var rechazo = false
+        SolicitudCodigo.lecturaPermitida = { _ in !rechazo }
+        let rechazoDurante = await SolicitudCodigo.leerDeMuestra(perfilID: "ofrece-rechazo-durante") { solicitud in
+            solicitud.iniciarSesionGoogle()
+            rechazo = true
+            SolicitudCodigo.recibirDesenlace(.init(intento: solicitud.inicioGoogle!, resultado: .autorizado))
+            precondition(sinLectura && !buscando(solicitud) && !solicitud.ofreceGmail && solicitud.avisoInicio != nil,
+                         "una decisión posterior no se pisa al volver de Google")
+            solicitud.cancelarMuestra()
+        }
+        precondition(rechazoDurante == nil)
+
+        // La ventana se cerró (tiempo agotado, Cancelar) mientras se iniciaba
+        // sesión: autorizar activa igualmente la lectura que la persona
+        // eligió, sin buscar ni reconectar. Cancelar, otro inicio posterior o
+        // un rechazo entretanto no la activan.
+        rechazo = false
+        var activadas: [String] = []
+        SolicitudCodigo.alActivarLectura = { id in activadas.append(id); return true }
+        func cerradaDuranteGoogle(_ id: String) async -> UUID {
+            var intento: UUID?
+            let cerrada = await SolicitudCodigo.leerDeMuestra(perfilID: id) { solicitud in
+                solicitud.iniciarSesionGoogle()
+                intento = solicitud.inicioGoogle
+                solicitud.cancelarMuestra()
+            }
+            precondition(cerrada == nil && intento != nil)
+            return intento!
+        }
+        let autorizada = await cerradaDuranteGoogle("cerrada-autoriza")
+        let lecturasAntes = lecturas
+        SolicitudCodigo.recibirDesenlace(.init(intento: autorizada, resultado: .autorizado))
+        SolicitudCodigo.recibirDesenlace(.init(intento: autorizada, resultado: .autorizado))
+        precondition(activadas == ["cerrada-autoriza"] && lecturas == lecturasAntes,
+                     "la decisión se aplica una vez, sin volver a buscar")
+        let cancelada = await cerradaDuranteGoogle("cerrada-cancela")
+        SolicitudCodigo.recibirDesenlace(.init(intento: cancelada, resultado: .cancelado))
+        let sustituida = await cerradaDuranteGoogle("cerrada-sustituida")
+        SolicitudCodigo.inicioEnCurso(UUID())
+        SolicitudCodigo.recibirDesenlace(.init(intento: sustituida, resultado: .autorizado))
+        let rechazadaDespues = await cerradaDuranteGoogle("cerrada-rechazada")
+        rechazo = true
+        SolicitudCodigo.recibirDesenlace(.init(intento: rechazadaDespues, resultado: .autorizado))
+        precondition(activadas == ["cerrada-autoriza"], "solo un inicio autorizado y vigente activa la lectura")
+        rechazo = false
+        // «Resolver aquí» con la sesión caducada no cambia la conexión.
+        sinLectura = false
+        sesionValida = false
+        let caducadaCerrada = await cerradaDuranteGoogle("cerrada-caducada")
+        SolicitudCodigo.recibirDesenlace(.init(intento: caducadaCerrada, resultado: .autorizado))
+        precondition(activadas == ["cerrada-autoriza"])
+        SolicitudCodigo.alActivarLectura = { _ in true }
+
+        // «No, lo escribo yo» lo recuerda en la conexión y retira la oferta;
+        // mientras Google está abierto no se ofrece.
+        sinLectura = true
+        SolicitudCodigo.ofrecerGmail = { _ in sinLectura }
+        var rechazadas: [String] = [], guardaRechazo = false
+        SolicitudCodigo.alRechazarLectura = { id in rechazadas.append(id); return guardaRechazo }
+        let declinada = await SolicitudCodigo.leerDeMuestra(perfilID: "ofrece-declina") { solicitud in
+            solicitud.iniciarSesionGoogle()
+            solicitud.rechazarOfertaGmail()
+            precondition(rechazadas.isEmpty && solicitud.ofreceGmail, "con Google abierto se espera su desenlace")
+            SolicitudCodigo.recibirDesenlace(.init(intento: solicitud.inicioGoogle!, resultado: .cancelado))
+            // Sin poder guardarlo (ajustes de solo lectura), la oferta sigue y se explica.
+            solicitud.rechazarOfertaGmail()
+            precondition(solicitud.ofreceGmail && solicitud.avisoInicio?.contains("No se pudo guardar") == true)
+            rechazadas.removeAll()
+            guardaRechazo = true
+            solicitud.rechazarOfertaGmail()
+            precondition(rechazadas == ["ofrece-declina"] && !solicitud.ofreceGmail && solicitud.avisoInicio == nil)
+            solicitud.codigo = "135790"
+            solicitud.enviar()
+        }
+        precondition(declinada?.codigo == "135790", "se sigue escribiendo el código a mano")
+        SolicitudCodigo.lecturaPermitida = permitida
+        // La oferta sigue a la cuenta: aparece cuando el Llavero termina sin
+        // cuenta y desaparece al conectar una, sin buscar por su cuenta.
+        var disponible = false
+        SolicitudCodigo.ofrecerGmail = { _ in disponible }
+        let seguida = await SolicitudCodigo.leerDeMuestra(perfilID: "ofrece-sigue-cuenta") { solicitud in
+            precondition(!solicitud.ofreceGmail)
+            disponible = true
+            let antes = lecturas
+            SolicitudCodigo.actualizarOfertas()
+            precondition(solicitud.ofreceGmail && lecturas == antes)
+            disponible = false
+            SolicitudCodigo.actualizarOfertas()
+            precondition(!solicitud.ofreceGmail && solicitud.estadoCorreo == .noConfigurado && lecturas == antes)
+            solicitud.cancelarMuestra()
+        }
+        precondition(seguida == nil)
+        // Rechazada la lectura, no se ofrece.
+        sinLectura = true
+        SolicitudCodigo.ofrecerGmail = { _ in false }
+        let rechazada = await SolicitudCodigo.leerDeMuestra(perfilID: "ofrece-rechazada") { solicitud in
+            precondition(!solicitud.ofreceGmail)
+            solicitud.cancelarMuestra()
+        }
+        precondition(rechazada == nil)
+    }
+
     private static func comprobarOrigenCodigo() async {
         let mensaje = MensajeCodigoGmail(id: "abc123", sesion: UUID())
         let recibido = CodigoRecibido(codigo: "123456", remitente: "muestra@example.invalid", mensaje: mensaje)
@@ -174,6 +505,630 @@ enum VerificacionInterfaz {
             else if modo < 3 { precondition(entrega != nil && entrega?.mensaje == nil) }
             else { precondition(entrega == nil) }
         }
+
+        // Una conexión que no lee Gmail: el código se propone, nunca se envía
+        // solo, y aceptar leerlo activa la lectura para las próximas veces.
+        let detectar = SolicitudCodigo.alDetectarCorreo, activar = SolicitudCodigo.alActivarLectura
+        let rechazar = SolicitudCodigo.alRechazarLectura
+        defer {
+            SolicitudCodigo.alDetectarCorreo = detectar
+            SolicitudCodigo.alActivarLectura = activar
+            SolicitudCodigo.alRechazarLectura = rechazar
+        }
+        let llegada = Date().addingTimeInterval(3)
+        let propuesto = CodigoRecibido(codigo: "123456", remitente: ConfigCorreo.fortinet.remitente,
+                                       mensaje: mensaje, llegada: llegada)
+        for modo in 0...4 {
+            var detectados: [(String, Int?)] = []
+            var activaciones = 0, rechazos = 0
+            SolicitudCodigo.alDetectarCorreo = { _, remitente, segundos in detectados.append((remitente, segundos)) }
+            SolicitudCodigo.alActivarLectura = { _ in activaciones += 1; return true }
+            SolicitudCodigo.alRechazarLectura = { _ in rechazos += 1; return true }
+            let entrega = await SolicitudCodigo.proponerDeMuestra(propuesto) { solicitud in
+                precondition(solicitud.propuestoDelCorreo && solicitud.codigo == "123456" && solicitud.envioAutomatico == nil)
+                precondition(solicitud.leerSiempre, "leer los próximos códigos se ofrece marcado")
+                switch modo {
+                case 0: solicitud.enviar()
+                case 1: solicitud.leerSiempre = false; solicitud.enviar()
+                case 2: solicitud.codigo = "654321"; solicitud.enviar()
+                case 3: solicitud.leerSiempre = false; solicitud.codigo = "654321"; solicitud.enviar()
+                default: solicitud.cancelar()
+                }
+            }
+            precondition(detectados.count == 1 && detectados[0].0 == ConfigCorreo.fortinet.remitente
+                         && (detectados[0].1 ?? -1) >= 2, "se recuerda que el código llegó por correo")
+            switch modo {
+            case 0: precondition(activaciones == 1 && rechazos == 0 && entrega?.codigo == "123456" && entrega?.mensaje == mensaje)
+            case 1: precondition(activaciones == 0 && rechazos == 1 && entrega?.codigo == "123456" && entrega?.mensaje == nil,
+                                 "sin aceptar la lectura, el correo no sigue sus reglas y no se vuelve a proponer")
+            case 2: precondition(activaciones == 0 && rechazos == 0 && entrega?.codigo == "654321" && entrega?.mensaje == nil)
+            case 3: precondition(activaciones == 0 && rechazos == 1 && entrega?.codigo == "654321",
+                                 "desmarcar se recuerda aunque se envíe otro código")
+            default: precondition(activaciones == 0 && rechazos == 0 && entrega == nil)
+            }
+        }
+        // Si no se pudo guardar la lectura, el código se usa igual, sin el correo.
+        SolicitudCodigo.alActivarLectura = { _ in false }
+        let sinGuardar = await SolicitudCodigo.proponerDeMuestra(propuesto) { $0.enviar() }
+        precondition(sinGuardar?.codigo == "123456" && sinGuardar?.mensaje == nil)
+    }
+
+    /// Lo que pidió el servidor al conectar decide si se muestra la sección del código.
+    /// Gmail simulado: peticiones que recibió y respuestas por mensaje.
+    private actor GmailSimulado {
+        var peticiones: [URL] = []
+        var fallosPendientes: Int
+        let fallo: (estado: Int, cuerpo: Data)
+        let filtrados: [String], recientes: [String]
+        let mensajes: [String: (remitente: String, asunto: String)]
+        let borrados: Set<String>
+        /// Recibidos hace una hora, antes de cualquier intento de la prueba.
+        let antiguos: Set<String>
+        /// Como Gmail: más peticiones simultáneas que estas reciben un 429.
+        let limiteSimultaneas: Int?
+        /// Búsquedas con filtro que aún no ven el correo: llega en un sondeo posterior.
+        var busquedasSinCorreo: Int
+        /// `Retry-After` que acompaña al 429 por saturación.
+        let retryAfter: String?
+        /// Respuesta fija a toda petición de cabeceras (p. ej. un permiso retirado).
+        let falloCabeceras: (estado: Int, cuerpo: Data)?
+        /// Respuesta fija a las cabeceras de mensajes concretos, con su plazo.
+        let cabecerasFijas: [String: (estado: Int, retryAfter: String?)]
+        var enCurso = 0
+        var maximoSimultaneas = 0
+
+        init(filtrados: [String], recientes: [String], mensajes: [String: (remitente: String, asunto: String)],
+             borrados: Set<String> = [], antiguos: Set<String> = [], limiteSimultaneas: Int? = nil,
+             busquedasSinCorreo: Int = 0, retryAfter: String? = nil, falloCabeceras: (Int, Data)? = nil,
+             cabecerasFijas: [String: (estado: Int, retryAfter: String?)] = [:],
+             fallos: Int = 0, fallo: (Int, Data) = (503, Data())) {
+            self.busquedasSinCorreo = busquedasSinCorreo
+            self.retryAfter = retryAfter
+            self.falloCabeceras = falloCabeceras
+            self.cabecerasFijas = cabecerasFijas
+            self.filtrados = filtrados
+            self.recientes = recientes
+            self.mensajes = mensajes
+            self.borrados = borrados
+            self.antiguos = antiguos
+            self.limiteSimultaneas = limiteSimultaneas
+            self.fallosPendientes = fallos
+            self.fallo = fallo
+        }
+
+        func responderConEspera(_ url: URL) async -> (estado: Int, cuerpo: Data, retryAfter: String?) {
+            if url.query?.contains("format=metadata") == true, let fija = cabecerasFijas[url.lastPathComponent] {
+                peticiones.append(url)
+                return (fija.estado, Data(), fija.retryAfter)
+            }
+            let (estado, cuerpo) = await responder(url)
+            return (estado, cuerpo, estado == 429 ? retryAfter : nil)
+        }
+
+        func responder(_ url: URL) async -> (estado: Int, cuerpo: Data) {
+            peticiones.append(url)
+            if let falloCabeceras, url.query?.contains("format=metadata") == true { return falloCabeceras }
+            if fallosPendientes > 0 { fallosPendientes -= 1; return fallo }
+            // Solo cuentan las cabeceras: las dos listas iniciales van juntas.
+            let deCabeceras = url.query?.contains("format=metadata") == true
+            if deCabeceras { enCurso += 1 }
+            maximoSimultaneas = max(maximoSimultaneas, enCurso)
+            let saturado = deCabeceras && (limiteSimultaneas.map { enCurso > $0 } ?? false)
+            try? await Task.sleep(for: .milliseconds(20))
+            if deCabeceras { enCurso -= 1 }
+            if saturado {
+                let error: [String: Any] = ["code": 429, "errors": [["reason": "rateLimitExceeded"]]]
+                return (429, try! JSONSerialization.data(withJSONObject: ["error": error]))
+            }
+            func json(_ objeto: Any) -> (estado: Int, cuerpo: Data) {
+                (200, try! JSONSerialization.data(withJSONObject: objeto))
+            }
+            let partes = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let id = url.lastPathComponent
+            if id == "messages" {
+                let filtrada = partes?.queryItems?.contains { $0.name == "q" } == true
+                if filtrada, busquedasSinCorreo > 0 { busquedasSinCorreo -= 1; return json(["messages": []]) }
+                return json(["messages": (filtrada ? filtrados : recientes).map { ["id": $0] }])
+            }
+            guard !borrados.contains(id), let mensaje = mensajes[id] else { return (404, Data()) }
+            let recibido = Date().addingTimeInterval(antiguos.contains(id) ? -3_600 : 0)
+            return json(["internalDate": String(Int(recibido.timeIntervalSince1970 * 1000)),
+                         "payload": ["headers": [["name": "From", "value": mensaje.remitente],
+                                                 ["name": "Subject", "value": mensaje.asunto]]]])
+        }
+
+        /// Mensajes cuyo contenido completo se descargó.
+        var completos: Set<String> {
+            Set(peticiones.filter { $0.query?.contains("format=full") == true }.map(\.lastPathComponent))
+        }
+
+        /// Peticiones de cabeceras recibidas.
+        var cabeceras: Int { peticiones.filter { $0.query?.contains("format=metadata") == true }.count }
+        /// Mensajes cuyas cabeceras se pidieron, en orden.
+        var consultadas: [String] {
+            peticiones.filter { $0.query?.contains("format=metadata") == true }.map(\.lastPathComponent)
+        }
+    }
+
+    /// El sondeo real contra un Gmail simulado: correos recién llegados que la
+    /// búsqueda aún no indexa, mensajes ajenos y borrados, fallos pasajeros y
+    /// definitivos. Sin red, Llavero ni cuenta de Google.
+    private static func comprobarLectorGmail() async {
+        let abiertas = LectorGmail.solicitudesAbiertas
+        defer {
+            LectorGmail.simulacion = nil
+            LectorGmail.solicitudesAbiertas = abiertas
+        }
+        LectorGmail.solicitudesAbiertas = { [] }
+        func usar(_ gmail: GmailSimulado, sesion: UUID = UUID(), cuenta: String? = nil) {
+            LectorGmail.simulacion = .init(sesion: sesion, cuenta: cuenta) { url in await gmail.responderConEspera(url) }
+        }
+        func unico(_ nombre: String) -> String { "\(nombre)-\(UUID().uuidString.prefix(8))" }
+
+        // El correo aún no aparece en la búsqueda con filtro: se encuentra
+        // entre los recientes. Los ajenos se descartan por sus cabeceras, sin
+        // descargar su contenido, y uno borrado entre medias no detiene nada.
+        let remitente = "codigos-\(UUID().uuidString.prefix(6))@vpn.example.invalid"
+        let config = ConfigCorreo(remitente: remitente, asunto: "AuthCode", espera: 15)
+        let (ajeno, borrado, propio) = (unico("ajeno"), unico("borrado"), unico("propio"))
+        let recientes = GmailSimulado(
+            filtrados: [], recientes: [ajeno, borrado, propio],
+            mensajes: [ajeno: ("Otra <otra@example.invalid>", "AuthCode: 111111"),
+                       borrado: ("Fortinet <\(remitente)>", "AuthCode: 222222"),
+                       propio: ("Fortinet <\(remitente)>", "AuthCode: 043051")],
+            borrados: [borrado])
+        usar(recientes)
+        let inicio = Date()
+        let encontrado = await LectorGmail.esperar(config, desde: inicio)
+        guard case .codigo(let leido) = encontrado, leido.codigo == "043051", leido.remitente == remitente else {
+            preconditionFailure("el correo reciente se lee desde el primer sondeo: \(encontrado)")
+        }
+        precondition(Date().timeIntervalSince(inicio) < 2, "sin esperar a que Gmail lo indexe")
+        let completos = await recientes.completos
+        precondition(completos == [propio], "solo se descarga el contenido del correo que coincide")
+
+        // Un fallo pasajero se avisa y se recupera en el mismo intento.
+        let propio2 = unico("propio")
+        let pasajero = GmailSimulado(filtrados: [propio2], recientes: [],
+                                     mensajes: [propio2: ("Fortinet <\(remitente)>", "AuthCode: 765432")], fallos: 1)
+        usar(pasajero)
+        var avisos: [ProblemaGmail?] = []
+        let recuperado = await LectorGmail.esperar(config, desde: Date()) { avisos.append($0) }
+        if case .codigo(let recibido) = recuperado { precondition(recibido.codigo == "765432") }
+        else { preconditionFailure("un fallo pasajero no termina la búsqueda: \(recuperado)") }
+        precondition(avisos == [.servidor(503), nil], "se avisa del fallo y de la recuperación")
+
+        // Un fallo definitivo termina en seguida y explica qué falta.
+        let error: [String: Any] = ["code": 403, "errors": [["reason": "insufficientPermissions"]]]
+        let permiso = try! JSONSerialization.data(withJSONObject: ["error": error])
+        let definitivo = GmailSimulado(filtrados: [], recientes: [], mensajes: [:], fallos: 2, fallo: (403, permiso))
+        usar(definitivo)
+        let antes = Date()
+        let sinPermiso = await LectorGmail.esperar(ConfigCorreo(remitente: "otro-\(remitente)", espera: 15), desde: Date())
+        precondition(sinPermiso == .problema(.sinPermiso) && Date().timeIntervalSince(antes) < 2)
+
+        // Como en un buzón real: dos correos ajenos recién llegados y el resto
+        // antiguo. Las cabeceras se piden en lotes que Gmail no frena; antes
+        // de entregar el código se revisan todas, cada una una sola vez.
+        let nuevosAjenos = (0..<2).map { _ in unico("nuevo") }
+        let antiguos = (0..<23).map { _ in unico("antiguo") }
+        var buzon: [String: (remitente: String, asunto: String)] = [:]
+        for id in nuevosAjenos + antiguos { buzon[id] = ("Boletín <boletin@example.invalid>", "Novedades") }
+        func conCodigo(_ id: String, _ codigo: String) -> [String: (remitente: String, asunto: String)] {
+            buzon.merging([id: ("Fortinet <\(remitente)>", "AuthCode: \(codigo)")]) { _, nuevo in nuevo }
+        }
+        func unaVez(_ ids: [String]) -> Bool { Set(ids).count == ids.count }
+        let cuenta = UUID()
+        let propio3 = unico("propio")
+        let ordenado = GmailSimulado(filtrados: [propio3], recientes: nuevosAjenos + antiguos,
+                                     mensajes: conCodigo(propio3, "314159"), antiguos: Set(antiguos),
+                                     limiteSimultaneas: LectorGmail.cabecerasPorLote)
+        usar(ordenado, sesion: cuenta)
+        var avisosLote: [ProblemaGmail?] = []
+        let rapido = Date()
+        let enLote = await LectorGmail.esperar(config, desde: Date()) { avisosLote.append($0) }
+        guard case .codigo(let deLote) = enLote, deLote.codigo == "314159" else {
+            preconditionFailure("el código se lee en el primer sondeo: \(enLote)")
+        }
+        precondition(avisosLote.isEmpty && Date().timeIntervalSince(rapido) < 2, "Gmail no frena a Nuvex")
+        let (simultaneas, pedidas) = (await ordenado.maximoSimultaneas, await ordenado.consultadas)
+        precondition(simultaneas <= LectorGmail.cabecerasPorLote, "nunca más peticiones a la vez que un lote")
+        precondition(pedidas.count == 25 && unaVez(pedidas), "todas revisadas una vez: \(pedidas.count)")
+
+        // La conexión siguiente con la misma cuenta no vuelve a pedir las
+        // cabeceras que ya conoce.
+        let propio4 = unico("propio")
+        let siguiente = GmailSimulado(filtrados: [propio4], recientes: nuevosAjenos + antiguos,
+                                      mensajes: conCodigo(propio4, "271828"), antiguos: Set(antiguos))
+        usar(siguiente, sesion: cuenta)
+        let segunda = await LectorGmail.esperar(config, desde: Date())
+        if case .codigo(let otra) = segunda { precondition(otra.codigo == "271828") }
+        else { preconditionFailure("la segunda conexión también lee su código: \(segunda)") }
+        let repetidas = await siguiente.cabeceras
+        precondition(repetidas == 0, "las cabeceras conocidas no se piden otra vez: \(repetidas)")
+
+        // Un código aún sin indexar detrás de un correo antiguo ya conocido
+        // (Gmail no lo listó en orden): solo se pide la suya y se lee.
+        let propio6 = unico("propio")
+        let parcial = GmailSimulado(filtrados: [], recientes: [antiguos[0], propio6],
+                                    mensajes: conCodigo(propio6, "112358"), antiguos: Set(antiguos))
+        usar(parcial, sesion: cuenta)
+        let sinIndexar = await LectorGmail.esperar(config, desde: Date())
+        if case .codigo(let leido) = sinIndexar { precondition(leido.codigo == "112358") }
+        else { preconditionFailure("el código sin indexar se lee con la caché parcial: \(sinIndexar)") }
+        let soloSuya = await parcial.consultadas
+        precondition(soloSuya == [propio6], "solo se pide la cabecera nueva: \(soloSuya)")
+
+        // Tras reiniciar Nuvex, el correo cuyo código ya se entregó sigue
+        // dentro del margen de 30 s de la búsqueda: no se descarga ni se
+        // propone otra vez, aunque la sesión sea otra y la cuenta se escriba
+        // con otras mayúsculas. Los ajustes guardan solo una huella.
+        let persona = "persona-\(UUID().uuidString.prefix(6))@example.invalid"
+        let usadoAntes = unico("usado")
+        let primero = GmailSimulado(filtrados: [usadoAntes], recientes: [],
+                                    mensajes: [usadoAntes: ("Fortinet <\(remitente)>", "AuthCode: 161803")])
+        usar(primero, cuenta: persona)
+        guard case .codigo(let antesDeReiniciar) = await LectorGmail.esperar(config, desde: Date()),
+              antesDeReiniciar.codigo == "161803" else { preconditionFailure("el primer código se lee") }
+        let guardadas = Preferencias.shared.ajustes.reservasGmail
+        precondition(guardadas?.contiene(cuenta: persona, mensaje: usadoAntes) == true, "la reserva se guarda")
+        let enDisco = String(decoding: try! JSONEncoder().encode(Preferencias.shared.ajustes), as: UTF8.self)
+        precondition(!enDisco.contains(usadoAntes) && !enDisco.contains("161803") && !enDisco.contains(persona),
+                     "los ajustes no guardan el mensaje, el código ni la cuenta")
+        LectorGmail.reiniciarDeMuestra()
+        let nuevo = unico("nuevo")
+        let reiniciado = GmailSimulado(filtrados: [usadoAntes, nuevo], recientes: [usadoAntes, nuevo],
+                                       mensajes: [usadoAntes: ("Fortinet <\(remitente)>", "AuthCode: 161803"),
+                                                  nuevo: ("Fortinet <\(remitente)>", "AuthCode: 141421")])
+        usar(reiniciado, cuenta: persona.uppercased())
+        let trasReiniciar = await LectorGmail.esperar(config, desde: Date())
+        guard case .codigo(let leidoTras) = trasReiniciar, leidoTras.codigo == "141421" else {
+            preconditionFailure("tras reiniciar se usa solo el correo nuevo: \(trasReiniciar)")
+        }
+        let descargados = await reiniciado.completos
+        precondition(descargados == [nuevo], "el correo ya usado no se vuelve a descargar: \(descargados)")
+
+        // La reserva es de esa cuenta: el mismo identificador en otra cuenta
+        // es otro mensaje y se lee.
+        LectorGmail.reiniciarDeMuestra()
+        let otraCuenta = GmailSimulado(filtrados: [usadoAntes], recientes: [],
+                                       mensajes: [usadoAntes: ("Fortinet <\(remitente)>", "AuthCode: 173205")])
+        usar(otraCuenta, cuenta: "otra-\(persona)")
+        let deOtra = await LectorGmail.esperar(config, desde: Date())
+        guard case .codigo(let leidoOtra) = deOtra, leidoOtra.codigo == "173205" else {
+            preconditionFailure("otra cuenta no hereda las reservas: \(deOtra)")
+        }
+
+        // Mientras no hay código, cada sondeo pide un lote y se detiene en el
+        // primer correo antiguo.
+        let vacio = GmailSimulado(filtrados: [], recientes: nuevosAjenos + antiguos, mensajes: buzon,
+                                  antiguos: Set(antiguos))
+        usar(vacio)
+        // Remitente propio: una espera cancelada cuenta como intento anterior.
+        let configVacia = ConfigCorreo(remitente: "vacio-\(remitente)", asunto: "AuthCode", espera: 15)
+        let esperaVacia = Task { await LectorGmail.esperar(configVacia, desde: Date()) }
+        try? await Task.sleep(for: .milliseconds(500))
+        let unLote = await vacio.consultadas
+        esperaVacia.cancel()
+        _ = await esperaVacia.value
+        precondition(unLote.count == LectorGmail.cabecerasPorLote,
+                     "sin código, un lote por sondeo: \(unLote.count)")
+
+        // El código llega en un sondeo posterior: ninguna cabecera se pide
+        // dos veces y solo se descarga el correo del código.
+        let propio7 = unico("propio")
+        let tardio = GmailSimulado(filtrados: [propio7], recientes: nuevosAjenos + antiguos,
+                                   mensajes: conCodigo(propio7, "132134"), antiguos: Set(antiguos),
+                                   busquedasSinCorreo: 1)
+        usar(tardio)
+        let antesSegundo = Date()
+        let enSegundo = await LectorGmail.esperar(config, desde: Date())
+        if case .codigo(let leido) = enSegundo { precondition(leido.codigo == "132134") }
+        else { preconditionFailure("el código del segundo sondeo se lee: \(enSegundo)") }
+        let trasSegundo = Date().timeIntervalSince(antesSegundo)
+        precondition(trasSegundo < 2, "mientras suele llegar, se consulta cada segundo: \(trasSegundo)")
+        let tramos = [0, 19.9, 20, 29.9, 30, 89.9, 90, 200].map { SoporteGmail.pausaSinCorreo(segundosTranscurridos: $0) }
+        precondition(tramos == [1, 1, 3, 3, 5, 5, 8, 8], "cada segundo los primeros 20 s; después, menos: \(tramos)")
+        let entreSondeos = await tardio.consultadas
+        precondition(unaVez(entreSondeos), "ninguna cabecera se pide dos veces: \(entreSondeos.count)")
+        let descargadosTardio = await tardio.completos
+        precondition(descargadosTardio == [propio7], "solo se descarga el correo del código")
+
+        // Otro código detrás del primer correo antiguo (Gmail no listó en
+        // orden): se revisa antes de entregar, y con dos códigos no se elige.
+        // Remitente propio: un resultado ambiguo cuenta como intento anterior.
+        let (propioA, propioB) = (unico("propio"), unico("propio"))
+        let remitenteOrden = "orden-\(remitente)"
+        let desordenado = GmailSimulado(
+            filtrados: [propioA], recientes: Array(antiguos.prefix(5)) + [propioB],
+            mensajes: buzon.merging([propioA: ("Fortinet <\(remitenteOrden)>", "AuthCode: 100001"),
+                                     propioB: ("Fortinet <\(remitenteOrden)>", "AuthCode: 200002")]) { _, nuevo in nuevo },
+            antiguos: Set(antiguos))
+        usar(desordenado)
+        let dosCodigos = await LectorGmail.esperar(
+            ConfigCorreo(remitente: remitenteOrden, asunto: "AuthCode", espera: 15), desde: Date())
+        guard case .ambiguo(.variosCodigos) = dosCodigos else {
+            preconditionFailure("con otro código sin revisar no se entrega ninguno: \(dosCodigos)")
+        }
+
+        // Si esa revisión final no se completa, tampoco se entrega el código:
+        // se avisa y se reintenta.
+        let (propioC, inaccesible) = (unico("propio"), unico("caido"))
+        let remitenteFinal = "final-\(remitente)"
+        let sinCompletar = GmailSimulado(
+            filtrados: [propioC], recientes: Array(antiguos.prefix(5)) + [inaccesible],
+            mensajes: buzon.merging([propioC: ("Fortinet <\(remitenteFinal)>", "AuthCode: 300003")]) { _, nuevo in nuevo },
+            antiguos: Set(antiguos), cabecerasFijas: [inaccesible: (503, nil)])
+        usar(sinCompletar)
+        var avisosFinal: [ProblemaGmail?] = []
+        let esperaFinal = Task {
+            await LectorGmail.esperar(ConfigCorreo(remitente: remitenteFinal, asunto: "AuthCode", espera: 15),
+                                      desde: Date()) { avisosFinal.append($0) }
+        }
+        let topeFinal = Date().addingTimeInterval(3)
+        while avisosFinal.isEmpty, Date() < topeFinal { try? await Task.sleep(for: .milliseconds(20)) }
+        esperaFinal.cancel()
+        let incompleta = await esperaFinal.value
+        if case .codigo = incompleta { preconditionFailure("sin completar la revisión no se entrega el código") }
+        precondition(avisosFinal.first == .some(.servidor(503)), "se avisa del fallo: \(avisosFinal)")
+
+        // Gmail frena parte de un lote: se repiten esas cabeceras una a una y
+        // el código se lee en el mismo sondeo, sin avisar.
+        let propio8 = unico("propio")
+        let frenado = GmailSimulado(filtrados: [propio8], recientes: nuevosAjenos + antiguos.prefix(3),
+                                    mensajes: conCodigo(propio8, "161803"), antiguos: Set(antiguos),
+                                    limiteSimultaneas: 1)
+        usar(frenado)
+        var avisosFreno: [ProblemaGmail?] = []
+        let antesFreno = Date()
+        let sinEsperar = await LectorGmail.esperar(config, desde: Date()) { avisosFreno.append($0) }
+        guard case .codigo(let trasFreno) = sinEsperar, trasFreno.codigo == "161803" else {
+            preconditionFailure("un freno pasajero no detiene la lectura: \(sinEsperar)")
+        }
+        precondition(avisosFreno.isEmpty && Date().timeIntervalSince(antesFreno) < 2, "sin esperar al reintento")
+
+        // Si el freno persiste, un reciente sin revisar podría llevar otro
+        // código: no se entrega el de la búsqueda; se avisa y se reintenta.
+        let (propio9, otroPropio) = (unico("propio"), unico("propio"))
+        let soloFreno = GmailSimulado(
+            filtrados: [propio9], recientes: [otroPropio] + nuevosAjenos + antiguos,
+            mensajes: conCodigo(propio9, "577215").merging([otroPropio: ("Fortinet <\(remitente)>", "AuthCode: 141421")]) { a, _ in a },
+            antiguos: Set(antiguos), limiteSimultaneas: 0)
+        usar(soloFreno)
+        var avisosSolo: [ProblemaGmail?] = []
+        let espera = Task { await LectorGmail.esperar(config, desde: Date()) { avisosSolo.append($0) } }
+        let tope = Date().addingTimeInterval(3)
+        while avisosSolo.isEmpty, Date() < tope { try? await Task.sleep(for: .milliseconds(20)) }
+        espera.cancel()
+        let conFreno = await espera.value
+        if case .codigo = conFreno { preconditionFailure("con recientes sin revisar no se entrega un código") }
+        precondition(avisosSolo.first == .some(.limite), "el freno de Gmail se avisa: \(avisosSolo)")
+        let descargadosFreno = await soloFreno.completos
+        precondition(descargadosFreno.isEmpty, "nada se descarga mientras falte revisar")
+
+        // Si Gmail pide esperar, no se repite al momento: lo decide la espera
+        // general del sondeo.
+        let propio10 = unico("propio")
+        let conPlazo = GmailSimulado(filtrados: [propio10], recientes: nuevosAjenos + antiguos,
+                                     mensajes: conCodigo(propio10, "236067"), antiguos: Set(antiguos),
+                                     limiteSimultaneas: 1, retryAfter: "1")
+        usar(conPlazo)
+        var avisosPlazo: [ProblemaGmail?] = []
+        let esperaPlazo = Task { await LectorGmail.esperar(config, desde: Date()) { avisosPlazo.append($0) } }
+        let topePlazo = Date().addingTimeInterval(3)
+        while avisosPlazo.isEmpty, Date() < topePlazo { try? await Task.sleep(for: .milliseconds(20)) }
+        let pedidasConPlazo = await conPlazo.cabeceras
+        esperaPlazo.cancel()
+        _ = await esperaPlazo.value
+        precondition(avisosPlazo.first == .some(.limite) && pedidasConPlazo == LectorGmail.cabecerasPorLote,
+                     "con Retry-After no se repite al momento: \(pedidasConPlazo)")
+
+        // Un error de servidor y un freno con plazo en el mismo lote: manda
+        // el plazo de Gmail, no el primer error.
+        let (caido, conEspera) = (unico("caido"), unico("frenado"))
+        let mixto = GmailSimulado(filtrados: [], recientes: [caido, conEspera], mensajes: [:],
+                                  cabecerasFijas: [caido: (503, nil), conEspera: (429, "2")])
+        usar(mixto)
+        var avisosMixtos: [ProblemaGmail?] = []
+        let esperaMixta = Task { await LectorGmail.esperar(config, desde: Date()) { avisosMixtos.append($0) } }
+        let topeMixto = Date().addingTimeInterval(3)
+        while avisosMixtos.isEmpty, Date() < topeMixto { try? await Task.sleep(for: .milliseconds(20)) }
+        esperaMixta.cancel()
+        _ = await esperaMixta.value
+        precondition(avisosMixtos.first == .some(.limite), "manda el plazo más largo: \(avisosMixtos)")
+
+        // Un permiso retirado al leer cabeceras termina en seguida, sin
+        // reintentar ni entregar el código de la búsqueda.
+        let propio11 = unico("propio")
+        let sinPermisoCabeceras = GmailSimulado(filtrados: [propio11], recientes: nuevosAjenos,
+                                                mensajes: conCodigo(propio11, "662607"), falloCabeceras: (403, permiso))
+        usar(sinPermisoCabeceras)
+        let antesPermiso = Date()
+        let retirado = await LectorGmail.esperar(config, desde: Date())
+        precondition(retirado == .problema(.sinPermiso) && Date().timeIntervalSince(antesPermiso) < 1,
+                     "un permiso retirado no se reintenta: \(retirado)")
+        let pedidasSinPermiso = await sinPermisoCabeceras.cabeceras
+        precondition(pedidasSinPermiso == nuevosAjenos.count, "sin repetir cabeceras: \(pedidasSinPermiso)")
+    }
+
+    /// macOS avisa de cambios internos de la ruta sin que cambie la red
+    /// (observado: parejas cada 25–35 s con la misma Wi‑Fi). Solo un cambio
+    /// real invalida la consulta de estado en curso.
+    private static func comprobarMonitorRed() {
+        final class Avisos: @unchecked Sendable {
+            private let cerrojo = NSLock()
+            private var lista: [(Bool, Bool)] = []
+            func agregar(_ aviso: (Bool, Bool)) { cerrojo.lock(); lista.append(aviso); cerrojo.unlock() }
+            var todos: [(Bool, Bool)] { cerrojo.lock(); defer { cerrojo.unlock() }; return lista }
+        }
+        let avisos = Avisos()
+        let monitor = MonitorRed { avisos.agregar(($0, $1)) }
+        var wifi = FirmaRed(disponible: true, interfaces: ["en0/wifi"], puertas: ["puerta-a"],
+                            ipv4: true, ipv6: true, dns: true, cara: false, limitada: false)
+        monitor.recibir(wifi)
+        monitor.recibir(wifi)
+        monitor.recibir(wifi)
+        precondition(avisos.todos.count == 1, "los avisos sin cambios no son un cambio de red")
+        var otraRed = wifi
+        otraRed.puertas = ["puerta-b"]
+        monitor.recibir(otraRed)
+        var conTunel = otraRed
+        conTunel.interfaces.append("ppp0/other")
+        monitor.recibir(conTunel)
+        precondition(avisos.todos.count == 3, "otra red o un túnel nuevo sí lo son")
+        // Lo observado en la Mac: solo cambia la calidad del enlace Wi‑Fi.
+        let base = "satisfied (Path is satisfied), interface: en0[802.11], ipv4, ipv6, dns, uses wifi"
+        precondition(FirmaRed.sinCalidadEnlace(base + ", LQM: good") == FirmaRed.sinCalidadEnlace(base + ", LQM: moderate"),
+                     "la calidad del enlace no distingue una red de otra")
+        precondition(FirmaRed.sinCalidadEnlace(base + ", LQM: good")
+                     != FirmaRed.sinCalidadEnlace(base.replacingOccurrences(of: "en0[802.11]", with: "en7[ethernet]") + ", LQM: good"),
+                     "otro cambio descrito por macOS sí cuenta")
+        var descrita = conTunel
+        descrita.descripcion = FirmaRed.sinCalidadEnlace(base + ", LQM: good")
+        monitor.recibir(descrita)
+        descrita.descripcion = FirmaRed.sinCalidadEnlace(base + ", LQM: moderate")
+        monitor.recibir(descrita)
+        precondition(avisos.todos.count == 4, "un cambio de calidad del enlace no es un cambio de red")
+        wifi.disponible = false
+        monitor.recibir(wifi)
+        wifi.disponible = true
+        monitor.recibir(wifi)
+        precondition(avisos.todos.count == 6)
+        let ultimos = avisos.todos.suffix(2)
+        precondition(ultimos.first! == (false, false) && ultimos.last! == (true, true),
+                     "perder la red y recuperarla se avisa, y la vuelta cuenta como recuperada")
+    }
+
+    /// Tras actualizar, el diagnóstico avisa del permiso pendiente de las
+    /// contraseñas y ofrece Permitir…, en lugar de decir que todo está listo
+    /// mientras conectar desde Terminal se detiene por el Llavero.
+    private static func comprobarPermisoEnDiagnostico() {
+        let pendiente = ControlRemoto.permisoContrasenas(requierePermiso: true, ilegible: false)
+        precondition(pendiente.0 == .contrasenas && !pendiente.1.ok && pendiente.2 == .permitirContrasenas,
+                     "un permiso pendiente es un fallo con Permitir…")
+        precondition(pendiente.1.detalle.contains("Permitir…"), "explica cómo resolverlo")
+        let concedido = ControlRemoto.permisoContrasenas(requierePermiso: false, ilegible: false)
+        precondition(concedido.1.ok && concedido.2 == nil, "sin permiso pendiente no hay nada que hacer")
+        let ilegible = ControlRemoto.permisoContrasenas(requierePermiso: false, ilegible: true)
+        precondition(!ilegible.1.ok && ilegible.2 == nil,
+                     "un archivo ilegible no se arregla con Permitir…; General ofrece empezar de nuevo")
+        precondition(ReparacionDiagnostico.permitirContrasenas.titulo == "Permitir…")
+        // Una contraseña que aún pide permiso por su cuenta (Llavero de 3.x)
+        // se detecta igual que al conectar desde Terminal.
+        precondition(ControlRemoto.pidePermisoContrasena(.requiereInteraccion)
+                     && ControlRemoto.pidePermisoContrasena(.cancelado))
+        precondition(!ControlRemoto.pidePermisoContrasena(.disponible) && !ControlRemoto.pidePermisoContrasena(nil))
+    }
+
+    private static func comprobarAprendizajeCodigo() {
+        let id = "codigo-muestra"
+        let servidor = "vpn.example.invalid:10443"
+        let carpeta = FileManager.default.temporaryDirectory.appendingPathComponent("nuvex-codigo-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: carpeta) }
+        let memoria = Preferencias(url: carpeta.appendingPathComponent("ajustes.json"))
+        let modelo = VPNModel(sinArrancar: ())
+        modelo.esMuestra = true
+        modelo.memoriaCodigo = memoria
+        modelo.profiles = [VPNProfile(id: id, name: "Muestra", server: servidor, username: "persona", trust: "system",
+                                      realm: "", manageRoutes: true, manageDNS: true, enabled: true)]
+        func estado(_ conectada: Bool) -> VPNStatus {
+            VPNStatus(id: id, name: "Muestra", connected: conectada, pid: 0, ip: "", iface: "",
+                      networks: [], enabled: true, configured: true, helperReady: true)
+        }
+        func empezar() -> (Date, UsoCorreoGmail) {
+            let inicio = Date()
+            modelo.inicioConexion[id] = inicio
+            modelo.estados[id] = .conectando
+            return (inicio, modelo.prepararUsoCorreo(para: id) { _ in })
+        }
+        /// Un intento completo; `confirmar`: una consulta ve el túnel activo.
+        func intento(_ resultado: Result<Void, ErrorVPN>, pidio: Bool, confirmar: Bool = true,
+                     lectura: LecturaCorreoIntento? = nil) {
+            let (inicio, uso) = empezar()
+            if pidio { modelo.registrarPeticionCodigo(id, intento: inicio) }
+            modelo.finalizarIntentoConexion(estado(false), inicioIntento: inicio, resultado: resultado, usoCorreo: uso,
+                                            pidioCodigo: pidio, lecturaCorreo: lectura)
+            if confirmar, case .success = resultado { modelo.aplicarEstadosConsultados([estado(true)], consultasCorreo: [:]) }
+        }
+        func seccion() -> SeccionCodigo { memoria.ajustes.seccionCodigo(de: id, servidor: servidor) }
+        precondition(seccion() == .oculta, "antes del primer Conectar no se muestra")
+        intento(.failure(ErrorVPN(mensaje: "rechazada")), pidio: false)
+        precondition(seccion() == .oculta, "un fallo sin código no enseña nada")
+        intento(.success(()), pidio: true)
+        precondition(seccion() == .pideCodigo)
+        intento(.failure(ErrorVPN(mensaje: "rechazada")), pidio: false)
+        precondition(seccion() == .pideCodigo, "un fallo no borra lo aprendido")
+        // Sin código, pero sin túnel confirmado: no se aprende todavía.
+        intento(.success(()), pidio: false, confirmar: false)
+        precondition(seccion() == .pideCodigo, "el código cero del proceso no basta")
+        modelo.aplicarEstadosConsultados([estado(false)], consultasCorreo: [:])
+        precondition(seccion() == .pideCodigo)
+        // Un intento reemplazado no cambia lo aprendido por el vigente.
+        let (anterior, usoAnterior) = empezar()
+        let (vigente, _) = empezar()
+        _ = vigente
+        modelo.registrarPeticionCodigo(id, intento: anterior)
+        modelo.finalizarIntentoConexion(estado(false), inicioIntento: anterior, resultado: .success(()),
+                                        usoCorreo: usoAnterior, pidioCodigo: false)
+        modelo.aplicarEstadosConsultados([estado(true)], consultasCorreo: [:])
+        precondition(seccion() == .pideCodigo, "un intento sustituido no enseña nada")
+        // Confirmado sin código: la sección desaparece.
+        intento(.success(()), pidio: false)
+        precondition(seccion() == .oculta, "la última conexión sin código oculta la sección")
+        // Al cambiar de servidor no se sabe qué pide el nuevo.
+        intento(.success(()), pidio: true)
+        precondition(memoria.ajustes.seccionCodigo(de: id, servidor: "otra.example.invalid") == .oculta)
+
+        // «Funcionó hoy» y «Suele llegar en N s» solo tras un túnel confirmado
+        // por el intento vigente que usó el código leído de Gmail.
+        func leida() -> Date? { memoria.ajustes.ultimaLectura(de: id, servidor: servidor) }
+        let leido = LecturaCorreoIntento(segundos: 4)
+        intento(.failure(ErrorVPN(mensaje: "código rechazado")), pidio: true, lectura: leido)
+        precondition(leida() == nil, "un código rechazado no cuenta como lectura correcta")
+        intento(.success(()), pidio: true, confirmar: false, lectura: leido)
+        precondition(leida() == nil, "el código cero del proceso no basta")
+        modelo.aplicarEstadosConsultados([estado(false)], consultasCorreo: [:])
+        precondition(leida() == nil, "sin túnel en la consulta no se registra")
+        let (sustituido, usoSustituido) = empezar()
+        modelo.registrarPeticionCodigo(id, intento: sustituido)
+        modelo.finalizarIntentoConexion(estado(false), inicioIntento: sustituido, resultado: .success(()),
+                                        usoCorreo: usoSustituido, pidioCodigo: true, lecturaCorreo: leido)
+        _ = empezar()
+        modelo.aplicarEstadosConsultados([estado(true)], consultasCorreo: [:])
+        precondition(leida() == nil, "un intento sustituido no registra la lectura")
+        intento(.success(()), pidio: true, lectura: leido)
+        precondition(leida() != nil && memoria.ajustes.segundosHabituales(de: id, servidor: servidor) == 4)
+        let primera = leida()
+        intento(.success(()), pidio: true)
+        precondition(leida() == primera, "escribir el código a mano no cuenta como lectura de Gmail")
+        // Cancelado mientras se confirmaba el túnel: aunque la consulta lo vea
+        // activo antes de detenerlo, no cuenta como lectura correcta.
+        let (cancelado, usoCancelado) = empezar()
+        modelo.registrarPeticionCodigo(id, intento: cancelado)
+        let acumulado = Acumulador()
+        IntentosConexion.preparar(id)
+        IntentosConexion.registrar(id, proceso: nil, acumulado: acumulado)
+        modelo.finalizarIntentoConexion(estado(false), inicioIntento: cancelado, resultado: .success(()),
+                                        usoCorreo: usoCancelado, pidioCodigo: true,
+                                        lecturaCorreo: LecturaCorreoIntento(segundos: 30))
+        precondition(modelo.conexionEnCurso(id), "el túnel aún se está confirmando")
+        modelo.cancelarConexion(id)
+        IntentosConexion.retirar(id, acumulado: acumulado)
+        modelo.aplicarEstadosConsultados([estado(true)], consultasCorreo: [:])
+        precondition(leida() == primera && memoria.ajustes.segundosHabituales(de: id, servidor: servidor) == 4,
+                     "un intento cancelado no cuenta como lectura")
+        // El proceso ya terminó y la detención sigue en marcha cuando la
+        // consulta ve el túnel: tampoco cuenta.
+        let (detenido, usoDetenido) = empezar()
+        modelo.registrarPeticionCodigo(id, intento: detenido)
+        modelo.finalizarIntentoConexion(estado(false), inicioIntento: detenido, resultado: .success(()),
+                                        usoCorreo: usoDetenido, pidioCodigo: true,
+                                        lecturaCorreo: LecturaCorreoIntento(segundos: 30))
+        modelo.marcarCancelacionEnCurso(id, conDetencion: true)
+        modelo.aplicarEstadosConsultados([estado(true)], consultasCorreo: [:])
+        precondition(leida() == primera && memoria.ajustes.segundosHabituales(de: id, servidor: servidor) == 4,
+                     "una cancelación en marcha no cuenta como lectura")
+        modelo.marcarDesconectandoDeMuestra(id, false)
     }
 
     private static func comprobarCaidasYReintentos() {
@@ -317,6 +1272,7 @@ enum VerificacionInterfaz {
         modelo.profiles = [perfil]
         modelo.passwordStatuses[perfil.id] = .saved
         func espera() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        modelo.esperaComprobacionVisible = 0.02
         modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
         precondition(modelo.estadoEfectivo(modelo.vpns[0]) == .conectada(desde: nil))
 
@@ -325,9 +1281,13 @@ enum VerificacionInterfaz {
         let terminadas = modelo.consultasTerminadas
         modelo.marcarReconciliacionPendiente()
         modelo.actualizarDisponibilidadRed(true)
-        precondition(modelo.estadoEfectivo(modelo.vpns[0]) == .sinComprobar(.comprobando),
-                     "tras despertar, el estado anterior no se presenta como actual")
-        precondition(modelo.estadoEfectivo(modelo.vpns[0]).accion == .ninguna)
+        // Desconectar otra VPN también cambia la red: mientras la consulta
+        // llega a tiempo, la fila conserva su estado y su botón, sin «?».
+        precondition(modelo.reconciliando && modelo.estadoEfectivo(modelo.vpns[0]) == .conectada(desde: nil)
+                     && modelo.estadoEfectivo(modelo.vpns[0]).accion == .desconectar,
+                     "un cambio de red breve no hace parpadear las demás filas")
+        precondition(modelo.estadoEfectivo(modelo.vpns[0], sinPlazo: true) == .sinComprobar(.comprobando),
+                     "Terminal no recibe el estado anterior como actual durante el plazo visual")
         let objetivo = modelo.siguienteConsulta
         modelo.aplicarRespuesta(anterior, .success([estado(false)]))
         precondition(modelo.vpns[0].connected && modelo.desconexiones.isEmpty && avisos == 0,
@@ -336,6 +1296,9 @@ enum VerificacionInterfaz {
         espera()
         precondition(modelo.consultasTerminadas - terminadas <= 2,
                      "varios avisos de red seguidos se agrupan en una sola consulta nueva")
+        precondition(modelo.estadoEfectivo(modelo.vpns[0]) == .sinComprobar(.comprobando)
+                     && modelo.estadoEfectivo(modelo.vpns[0]).accion == .ninguna,
+                     "si la comprobación tarda, el estado anterior ya no se presenta como actual")
 
         // 2. La consulta nueva falla: sigue pendiente de comprobar, sin caída.
         modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .failure(.respuestaNoValida("tiempo agotado")))
@@ -345,7 +1308,23 @@ enum VerificacionInterfaz {
 
         // 3. Una respuesta válida de la generación vigente confirma el estado.
         modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
-        precondition(!modelo.reconciliando && modelo.estadoEfectivo(modelo.vpns[0]) == .conectada(desde: nil))
+        precondition(!modelo.reconciliando && !modelo.comprobacionVisible
+                     && modelo.estadoEfectivo(modelo.vpns[0]) == .conectada(desde: nil))
+        // Un temporizador de un episodio anterior no muestra la comprobación
+        // de uno nuevo antes de su propio plazo.
+        modelo.esperaComprobacionVisible = 0.3
+        let anteriorEpisodio = modelo.comenzarConsulta()!
+        modelo.marcarReconciliacionPendiente()
+        modelo.aplicarRespuesta(anteriorEpisodio, .success([estado(true)]))
+        modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
+        precondition(!modelo.reconciliando)
+        modelo.esperaComprobacionVisible = 5
+        modelo.marcarReconciliacionPendiente()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        precondition(modelo.reconciliando && !modelo.comprobacionVisible,
+                     "el temporizador del episodio anterior no activa el nuevo")
+        modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
+        modelo.esperaComprobacionVisible = 0.02
 
         // 4. Orden inverso: la anterior llega antes del cambio y sí se aplica;
         //    después, el cambio vuelve a exigir una consulta nueva.
@@ -393,12 +1372,14 @@ enum VerificacionInterfaz {
             let navegador: Caja<URL?>
         }
         final class Caja<T> { var valor: T; init(_ v: T) { valor = v } }
-        func escenario(_ nombre: String) -> Escenario {
+        func escenario(_ nombre: String,
+                       escritor: @escaping @MainActor (Data) async -> Bool = { _ in true }) -> Escenario {
             let navegador = Caja<URL?>(nil)
             let cuenta = CuentaGoogle(lectorLlavero: { _ in (cliente, errSecSuccess) },
-                escritorLlavero: { _ in true }, borradorLlavero: { true },
+                escritorLlavero: escritor, borradorLlavero: { true },
                 pedirTokens: { _ in ["refresh_token": "ficticio", "access_token": "ficticio", "expires_in": 3600] },
-                abrirNavegador: { navegador.valor = $0; return true }, revocarToken: { _ in nil })
+                abrirNavegador: { navegador.valor = $0; return true }, revocarToken: { _ in nil },
+                clienteNuvex: nil)
             let origen = OrigenGmail(desenlaces: cuenta.$desenlace.eraseToAnyPublisher())
             let paginas = Caja<[PaginaAjustes]>([]), guardados = Caja<Set<String>>(["a", "b"])
             let preferencias = Preferencias(url: carpeta.appendingPathComponent("\(nombre).json"))
@@ -470,6 +1451,48 @@ enum VerificacionInterfaz {
         cancelada.cuenta.cancelarInicio()
         precondition(cancelada.preferencias.ajustes.correo.isEmpty && cancelada.paginas.last == .conexion("a"))
 
+        // Cancelar mientras se guarda la sesión: se deshace antes de anunciarlo
+        // y vuelve a A sin lectura ni cuenta conectada.
+        let pendienteEscritura = Caja<CheckedContinuation<Bool, Never>?>(nil)
+        let escritos = Caja<[Data]>([])
+        let guardando = escenario("guardando", escritor: { datos in
+            escritos.valor.append(datos)
+            return await withCheckedContinuation { pendienteEscritura.valor = $0 }
+        })
+        guardando.origen.configurar(desde: "a")
+        guardando.origen.vincular(intento: guardando.cuenta.iniciarSesion())
+        let limiteEscritura = Date().addingTimeInterval(5)
+        while guardando.navegador.valor == nil && Date() < limiteEscritura { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        guard let url = guardando.navegador.valor,
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let redireccion = items.first(where: { $0.name == "redirect_uri" })?.value,
+              let estado = items.first(where: { $0.name == "state" })?.value,
+              let destino = URL(string: "\(redireccion)/?code=muestra&state=\(estado)") else {
+            preconditionFailure("el inicio de sesión simulado debe abrir la autorización")
+        }
+        URLSession.shared.dataTask(with: destino).resume()
+        while pendienteEscritura.valor == nil && Date() < limiteEscritura { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        precondition(pendienteEscritura.valor != nil && guardando.cuenta.escribiendoLlavero)
+        let desenlacePrevio = guardando.cuenta.desenlace
+        guardando.cuenta.cancelarInicio()
+        precondition(guardando.cuenta.desenlace == desenlacePrevio, "la cancelación espera a la escritura")
+        pendienteEscritura.valor?.resume(returning: true)
+        pendienteEscritura.valor = nil
+        // Otra pulsación mientras se restaura la cuenta anterior.
+        while pendienteEscritura.valor == nil && Date() < limiteEscritura { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        precondition(escritos.valor.count == 2)
+        guardando.cuenta.cancelarInicio()
+        precondition(guardando.cuenta.desenlace == desenlacePrevio, "la reversión termina antes de anunciar la cancelación")
+        pendienteEscritura.valor?.resume(returning: true)
+        while guardando.cuenta.desenlace == desenlacePrevio && Date() < limiteEscritura {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        precondition(guardando.cuenta.desenlace?.resultado == .cancelado && escritos.valor.count == 2
+                     && escritos.valor.last.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })?["tokenRenovacion"] == nil
+                     && guardando.cuenta.correo == nil,
+                     "cancelar durante la escritura restaura la cuenta anterior")
+        precondition(guardando.preferencias.ajustes.correo.isEmpty && guardando.paginas.last == .conexion("a"))
+
         // Volver sin activar y autorizar después: el resultado tardío no activa nada.
         let abandonada = escenario("abandonada")
         abandonada.origen.configurar(desde: "a")
@@ -504,7 +1527,7 @@ enum VerificacionInterfaz {
             VPNStatus(id: perfil.id, name: perfil.name, connected: conectada, pid: conectada ? 9 : 0, ip: "", iface: "",
                       networks: [], enabled: true, configured: true, helperReady: true)
         }
-        enum Nueva { case valida, fallida, pendiente, caida, sinTunel }
+        enum Nueva { case valida, fallida, pendiente, caida, sinTunel, cancelando }
         /// Conecta y, en la primera espera, observa el túnel y cambia la red
         /// antes de que Terminal reciba la respuesta. `nueva`: qué hace la
         /// consulta posterior, que llega en la tercera espera.
@@ -526,6 +1549,7 @@ enum VerificacionInterfaz {
                 ahora = ahora.addingTimeInterval(Double(duracion.components.seconds)
                                                  + Double(duracion.components.attoseconds) / 1e18)
                 tic += 1
+                if tic == 1, nueva == .cancelando { modelo.marcarCancelacionEnCurso(perfil.id) }
                 if tic == 1, nueva != .sinTunel {
                     modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
                     if cambioDeRed { modelo.marcarReconciliacionPendiente() }
@@ -537,7 +1561,7 @@ enum VerificacionInterfaz {
                     switch nueva {
                     case .valida: modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
                     case .fallida: modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .failure(.respuestaNoValida("muestra")))
-                    case .pendiente, .caida, .sinTunel: break
+                    case .pendiente, .caida, .sinTunel, .cancelando: break
                     }
                 }
             }
@@ -576,6 +1600,12 @@ enum VerificacionInterfaz {
                      && caida.0.conexiones?.first?.estado == .caida && caida.avisos == 0 && caida.tic == 3
                      && caida.0.detalle?.contains("sigue intentándolo") != true,
                      "dos consultas vigentes sin túnel informan la caída sin esperar al límite ni anunciar éxito")
+
+        // Se pidió cancelar y un sondeo ve el túnel antes de que acabe la
+        // detención: nunca es un éxito ni produce aviso.
+        let cancelando = recorrido(cambioDeRed: false, nueva: .cancelando)
+        precondition(!cancelando.0.ok && cancelando.avisos == 0 && !conectada(cancelando.0),
+                     "una cancelación en curso no puede responder «conectada»")
 
         let enCurso = recorrido(cambioDeRed: false, nueva: .sinTunel)
         precondition(!enCurso.0.ok && enCurso.0.motivo == .tiempoAgotado && enCurso.0.estado == .conectando
@@ -658,6 +1688,20 @@ enum VerificacionInterfaz {
         }
         precondition(deteniendo.ok && deteniendo.conexiones?.first?.estado == .desconectada)
         modelo.marcarDesconectandoDeMuestra(perfil.id, false)
+
+        // 5. Terminal espera una conexión mientras se desconecta en la Mac: el
+        //    túnel aún activo no es un éxito de su solicitud.
+        modelo.aplicarRespuesta(modelo.comenzarConsulta()!, .success([estado(true)]))
+        modelo.marcarDesconectandoDeMuestra(perfil.id, true)
+        control.dormir = { _ in ahora = ahora.addingTimeInterval(0.3) }
+        var espera: Mensaje?
+        Task { @MainActor in
+            espera = await control.esperarConexion(estado(true), segundos: 5, enviar: { _ in }, alConectar: {})
+        }
+        while espera == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+        precondition(espera?.ok == false && espera?.motivo == .operacionEnCurso,
+                     "mientras se desconecta, Terminal no recibe «conectada»")
+        modelo.marcarDesconectandoDeMuestra(perfil.id, false)
     }
 
     /// Una contraseña escrita para otro servidor no se usa al conectar ni al
@@ -680,7 +1724,7 @@ enum VerificacionInterfaz {
         precondition(!modelo.conexionEnCurso(perfil.id) && modelo.estado(id: perfil.id) == .error(.credencialDeOtroDestino),
                      "no se envía la contraseña guardada a otro servidor")
         modelo.descartarAviso(perfil.id)
-        modelo.desconexiones[perfil.id] = Date()
+        modelo.simularCaida(perfil.id)
         modelo.actualizarDisponibilidadRed(true)
         modelo.procesarTransiciones([vpn])
         precondition(modelo.recuperando.isEmpty, "la recuperación tampoco usa una contraseña de otro destino")
@@ -689,9 +1733,7 @@ enum VerificacionInterfaz {
     }
 
     private static func comprobarReconciliacionLlavero() {
-        let dominio = "NuvexVerificacionLlavero.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: dominio)!
-        defer { defaults.removePersistentDomain(forName: dominio) }
+        let defaults = EntornoNuvex.preferenciasDePrueba("NuvexVerificacionLlavero.\(UUID().uuidString)")
         defaults.set(true, forKey: ChequeoActualizacion.claveLlaveroPendiente)
         let migracion = Migraciones.Resultado(versionNueva: false, anterior: nil, copia: nil)
         let chequeo = ChequeoActualizacion(migracion: migracion, defaults: defaults)
@@ -785,7 +1827,7 @@ enum VerificacionInterfaz {
         modelo.profiles = [perfil]
         modelo.vpns = muestra.vpns.filter { $0.id == perfil.id }
         modelo.passwordStatuses[perfil.id] = .saved
-        modelo.desconexiones[perfil.id] = Date()
+        modelo.simularCaida(perfil.id)
         modelo.actualizarDisponibilidadRed(true)
         precondition(modelo.recuperando.isEmpty,
                      "al volver la red se reconcilia el estado antes de programar una recuperación")
@@ -802,12 +1844,305 @@ enum VerificacionInterfaz {
                      "recuperar la red no debe reconectar después de una cancelación explícita")
     }
 
+    /// Una cancelación cuya detención no se confirmó nunca se oculta: con el
+    /// túnel caído queda en la fila; con el túnel activo, en el aviso general y
+    /// para la solicitud remota que esperaba ese intento.
+    private static func comprobarCancelacionSinConfirmar() {
+        let sinConfirmar = ErrorVPN(mensaje: Fallo.cancelacionSinConfirmar.detalle, fallo: .cancelacionSinConfirmar)
+        func json(_ conectada: Bool) -> String {
+            #"[{"id":"oficina","name":"Oficina","connected":\#(conectada),"pid":\#(conectada ? 42 : 0),"ip":"","iface":"","networks":[],"enabled":true,"configured":true,"helperReady":true}]"#
+        }
+        for conectada in [false, true] {
+            for obsoleto in [false, true] {
+                let modelo = VPNModel(muestra: ())
+                let vpn = try! JSONDecoder().decode([VPNStatus].self, from: Data(json(conectada).utf8))[0]
+                modelo.vpns = [vpn]
+                let inicio = Date()
+                modelo.inicioConexion[vpn.id] = obsoleto ? nil : inicio
+                modelo.estados[vpn.id] = .conectando
+                let uso = modelo.prepararUsoCorreo(para: vpn.id) { _ in preconditionFailure("intento cancelado") }
+                modelo.finalizarIntentoConexion(vpn, inicioIntento: inicio, resultado: .failure(sinConfirmar),
+                                                usoCorreo: uso, automaticamente: true)
+                precondition(modelo.cancelacionesSinConfirmar.contains(vpn.id),
+                             "la cancelación sin confirmar se registra también si el intento quedó obsoleto")
+                precondition(modelo.ultimoError?.contains(Fallo.cancelacionSinConfirmar.titulo) == true)
+                precondition(!modelo.canceladas.contains(vpn.id), "no se anuncia como cancelada")
+                precondition(modelo.inicioConexion[vpn.id] == nil && !modelo.conexionEnCurso(vpn.id))
+                if conectada {
+                    precondition(modelo.estado(vpn) == .conectada, "la fila muestra el estado real del túnel")
+                } else {
+                    precondition(modelo.estado(vpn) == .error(.cancelacionSinConfirmar))
+                }
+            }
+        }
+        // El resultado tardío del intento no resuelve una detención aparte
+        // que sigue en marcha; sin ella, sí.
+        for conDetencion in [true, false] {
+            let modelo = VPNModel(muestra: ())
+            let vpn = try! JSONDecoder().decode([VPNStatus].self, from: Data(json(true).utf8))[0]
+            modelo.vpns = [vpn]
+            let inicio = Date()
+            modelo.inicioConexion[vpn.id] = inicio
+            modelo.estados[vpn.id] = .conectando
+            let uso = modelo.prepararUsoCorreo(para: vpn.id) { _ in }
+            modelo.marcarCancelacionEnCurso(vpn.id, conDetencion: conDetencion)
+            modelo.finalizarIntentoConexion(vpn, inicioIntento: inicio, resultado: .success(()), usoCorreo: uso)
+            precondition(modelo.cancelando.contains(vpn.id) == conDetencion,
+                         "solo el resultado de su propio stop resuelve la cancelación")
+        }
+
+        // Una desconexión confirmada después retira el aviso pendiente.
+        let modelo = VPNModel(muestra: ())
+        modelo.vpns = try! JSONDecoder().decode([VPNStatus].self, from: Data(json(true).utf8))
+        modelo.registrarCancelacionSinConfirmar("oficina")
+        precondition(modelo.aplicarDesconexionConfirmada("oficina", consulta: .init(salida: json(false), error: "", codigo: 0)))
+        precondition(modelo.cancelacionesSinConfirmar.isEmpty)
+    }
+
+    /// Tras una cancelación sin confirmar, consultar el túnel resuelve la
+    /// fila: sin túnel vuelve a «Desconectada»; con túnel, se ve conectada
+    /// para desconectarla. Una consulta fallida deja «Comprobar».
+    private static func comprobarEstadoDudoso() {
+        func json(_ conectada: Bool) -> String {
+            #"[{"id":"oficina","name":"Oficina","connected":\#(conectada),"pid":\#(conectada ? 42 : 0),"ip":"","iface":"","networks":[],"enabled":true,"configured":true,"helperReady":true}]"#
+        }
+        func modelo() -> VPNModel {
+            let modelo = VPNModel(muestra: ())
+            modelo.vpns = try! JSONDecoder().decode([VPNStatus].self, from: Data(json(false).utf8))
+            modelo.registrarCancelacionSinConfirmar("oficina")
+            precondition(modelo.estadoEfectivo(modelo.vpns[0]).accion == .comprobar, "no se ofrece «Descartar»")
+            return modelo
+        }
+        let detenida = modelo()
+        precondition(detenida.resolverEstadoDudoso("oficina", consulta: .init(salida: json(false), error: "", codigo: 0)))
+        precondition(detenida.estado(detenida.vpns[0]) == .desconectada && detenida.ultimoError == nil
+                     && detenida.cancelacionesSinConfirmar.isEmpty)
+        precondition(detenida.canceladas.contains("oficina"), "Terminal recibe la cancelación confirmada")
+        let anterior = modelo()
+        precondition(!anterior.resolverEstadoDudoso("oficina", consulta: .init(salida: json(false), error: "", codigo: 0), intento: 7),
+                     "la consulta de otro intento no resuelve este fallo")
+        precondition(anterior.estadoEfectivo(anterior.vpns[0]).accion == .comprobar)
+        let activa = modelo()
+        precondition(activa.resolverEstadoDudoso("oficina", consulta: .init(salida: json(true), error: "", codigo: 0)))
+        precondition(activa.estado(activa.vpns[0]) == .conectada && activa.estadoEfectivo(activa.vpns[0]).accion == .desconectar,
+                     "con el túnel activo se ofrece Desconectar")
+        precondition(activa.cancelacionesSinConfirmar.contains("oficina"), "Terminal sigue sabiendo que no se canceló")
+        precondition(activa.ultimoError == nil)
+        let sinRespuesta = modelo()
+        precondition(!sinRespuesta.resolverEstadoDudoso("oficina", consulta: .init(salida: "", error: "fallo", codigo: 1)))
+        precondition(sinRespuesta.estadoEfectivo(sinRespuesta.vpns[0]).accion == .comprobar, "sigue en duda")
+        precondition(!sinRespuesta.resolverEstadoDudoso("oficina", consulta: nil))
+    }
+
+    /// El aviso general lleva la acción que lo resuelve; otro error la retira.
+    private static func comprobarAvisoConAccion() {
+        let modelo = VPNModel(muestra: ())
+        modelo.avisar("No se pudo instalar el ayudante.", accion: .prepararAyudante)
+        precondition(modelo.accionAviso == .prepararAyudante)
+        modelo.ultimoError = "Otro problema."
+        precondition(modelo.accionAviso == nil, "un error nuevo no hereda la acción anterior")
+        modelo.avisar("x", accion: .comprobarEstado)
+        modelo.ultimoError = nil
+        precondition(modelo.accionAviso == nil)
+    }
+
+    /// Solo un enlace a un paquete de Nuvex es de Nuvex; el reemplazo es atómico.
+    private static func comprobarComandoNuvex() {
+        let archivos = FileManager.default
+        let raiz = archivos.temporaryDirectory.appendingPathComponent("nuvex-comando-\(UUID().uuidString)")
+        defer { try? archivos.removeItem(at: raiz) }
+        func paquete(_ nombre: String, identificador: String) -> String {
+            let contenido = raiz.appendingPathComponent("\(nombre).app/Contents")
+            let bin = contenido.appendingPathComponent("Resources/bin")
+            try! archivos.createDirectory(at: bin, withIntermediateDirectories: true)
+            let plist = ["CFBundleIdentifier": identificador, "CFBundlePackageType": "APPL"]
+            try! PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+                .write(to: contenido.appendingPathComponent("Info.plist"))
+            let ejecutable = bin.appendingPathComponent("nuvex")
+            try! Data("#!/bin/sh\n".utf8).write(to: ejecutable)
+            try! archivos.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ejecutable.path)
+            return ejecutable.path
+        }
+        let id = EntornoNuvex.identificadorPublicado
+        let esta = paquete("Nuvex", identificador: id)
+        let otra = paquete("Nuvex Desarrollo", identificador: id)
+        let ajena = paquete("Otra", identificador: "com.ejemplo.otra")
+        typealias I = IntegracionAsistentes
+        precondition(I.clasificarDestino(esta, incluido: esta, identificador: id) == .instalado)
+        precondition(I.clasificarDestino(otra, incluido: esta, identificador: id) == .otraCopia(otra))
+        precondition(I.clasificarDestino(ajena, incluido: esta, identificador: id) == .ajeno,
+                     "un paquete de otra app no es una copia de Nuvex aunque tenga bin/nuvex")
+        let borrada = raiz.appendingPathComponent("Nuvex Vieja.app/Contents/Resources/bin/nuvex").path
+        precondition(I.clasificarDestino(borrada, incluido: esta, identificador: id) == .huerfano(borrada))
+        let borradaAjena = raiz.appendingPathComponent("Otra Vieja.app/Contents/Resources/bin/nuvex").path
+        precondition(I.clasificarDestino(borradaAjena, incluido: esta, identificador: id) == .ajeno)
+        precondition(I.clasificarDestino("/usr/local/bin/nuvex", incluido: esta, identificador: id) == .ajeno)
+        precondition(I.clasificarDestino("Nuvex.app/Contents/Resources/bin/nuvex", incluido: esta, identificador: id) == .ajeno,
+                     "un destino relativo no se reemplaza")
+        // Reemplazo atómico: el enlace existe antes y después, sin restos.
+        let carpeta = raiz.appendingPathComponent("bin")
+        let enlace = carpeta.appendingPathComponent("nuvex")
+        try! I.enlazar(enlace, a: URL(fileURLWithPath: otra), reemplazando: nil)
+        precondition(try! archivos.destinationOfSymbolicLink(atPath: enlace.path) == otra)
+        precondition((try? I.enlazar(enlace, a: URL(fileURLWithPath: esta), reemplazando: nil)) == nil,
+                     "crear un comando ausente no pisa lo que apareció entretanto")
+        precondition((try? I.enlazar(enlace, a: URL(fileURLWithPath: esta), reemplazando: ajena)) == nil,
+                     "si el enlace cambió desde que se identificó, no se sustituye")
+        precondition(try! archivos.destinationOfSymbolicLink(atPath: enlace.path) == otra)
+        try! I.enlazar(enlace, a: URL(fileURLWithPath: esta), reemplazando: otra)
+        precondition(try! archivos.destinationOfSymbolicLink(atPath: enlace.path) == esta)
+        precondition(try! archivos.contentsOfDirectory(atPath: carpeta.path) == ["nuvex"], "no quedan enlaces temporales")
+    }
+
+    /// Las operaciones viven en extensiones de `VPNModel` (VPNModel+*.swift),
+    /// pero el estado sigue publicado por el modelo: cada cambio hecho por
+    /// ellas avisa a las vistas que lo observan.
+    private static func comprobarObservacionDelModelo() {
+        let m = VPNModel(muestra: ())
+        var avisos = 0
+        let suscripcion = m.objectWillChange.sink { avisos += 1 }
+        func avisa(_ motivo: String, _ cambio: () -> Void) {
+            let antes = avisos
+            cambio()
+            precondition(avisos > antes, "las vistas se enteran: \(motivo)")
+        }
+        avisa("aviso general") { m.avisar("Prueba", accion: .comprobarEstado) }
+        precondition(m.accionAviso == .comprobarEstado, "el aviso conserva su acción")
+        avisa("desconexión en curso") { m.marcarDesconectandoDeMuestra("oficina", true) }
+        precondition(m.desconectando.contains("oficina"))
+        avisa("desconexión atascada") { m.marcarDesconexionAtascadaDeMuestra("oficina") }
+        avisa("caída") { m.simularCaida("prepa") }
+        avisa("consulta fallida") { m.simularSinComprobar(desde: Date()) }
+        avisa("caídas vistas") { m.marcarCaidasVistas() }
+        avisa("aviso descartado") { m.descartarAviso("norte") }
+        precondition(m.estados["norte"] == nil, "descartar retira el error de la fila")
+        suscripcion.cancel()
+    }
+
+    /// Lo que el modelo le dice al icono: caídas vistas y caducadas, plazo
+    /// de «sin comprobar», desconexión atascada con su reintento, bloqueos y
+    /// quién conectó o desconectó.
+    private static func comprobarIconoDelModelo() {
+        func estado(_ id: String, conectada: Bool = false, ayudante: Bool = true) -> VPNStatus {
+            VPNStatus(id: id, name: id.capitalized, connected: conectada, pid: conectada ? 1 : 0, ip: "", iface: "",
+                      networks: [], enabled: true, configured: true, helperReady: ayudante)
+        }
+        let cuenta = CuentaGoogle.shared
+        func icono(_ m: VPNModel, permiso: Bool = false, ahora: Date = Date()) -> IconoBarra.Estado {
+            IconoBarra.estado(m.entradaIcono(ahora: ahora, requierePermiso: permiso, cuenta: cuenta))
+        }
+        let m = VPNModel(muestra: ())
+        // La muestra trae una caída de «Laboratorio» a las 10:31 de hoy: sin
+        // retirarla, el resultado dependería de la hora a la que se ejecuta.
+        m.descartarAviso("lab")
+        m.vpns = [estado("a", conectada: true), estado("b")]
+        m.estados = [:]
+        precondition(icono(m) == .conectado, "una conectada: núcleo verde")
+        precondition(icono(m, permiso: true) == .init(nucleo: .verde, esquina: .atencion),
+                     "macOS espera tu permiso: «!» sin perder el verde")
+
+        // Avisos que se calman: abrir el panel cuenta como visto.
+        let hace = Date().addingTimeInterval(-600)
+        m.simularCaida("b", fecha: hace)
+        precondition(icono(m).esquina == .atencion, "una caída sin ver avisa")
+        m.marcarCaidasVistas()
+        precondition(icono(m) == .conectado, "la caída vista no avisa")
+        precondition(m.estadoEfectivo(m.vpns[1]).accion == .reconectar, "la fila conserva Reconectar")
+        m.simularCaida("b", fecha: Date())
+        precondition(icono(m).esquina == .atencion, "una caída nueva vuelve a avisar")
+        precondition(!m.caidas.haySinVer(ahora: Date().addingTimeInterval(SeguimientoCaidas.vigencia + 1)),
+                     "a las 12 horas la caída deja de avisar")
+        m.descartarAviso("b")
+
+        // Sin comprobar no es una caída: «?» el primer minuto, «!» después.
+        m.simularSinComprobar(desde: Date())
+        precondition(icono(m) == .init(nucleo: .gris, esquina: .duda), "sin comprobar: núcleo gris con «?»")
+        precondition(!m.requiereAtencion, "un fallo pasajero no pide atención")
+        m.simularSinComprobar(desde: Date().addingTimeInterval(-61))
+        precondition(icono(m) == .init(nucleo: .gris, esquina: .atencion), "más de un minuto: «!»")
+        m.errorConsulta = nil
+        m.falloConsulta = nil
+        precondition(m.sinComprobarDesde == nil, "una consulta válida reinicia el plazo")
+        m.simularSinComprobar(desde: Date(), ayudante: true)
+        precondition(icono(m).esquina == .atencion, "si el ayudante no responde, «!» enseguida")
+        m.errorConsulta = nil
+        m.falloConsulta = nil
+
+        // Desconexión que no termina: plazo, Reintentar y resultado.
+        m.plazoDesconexion = 0.05
+        let a = m.vpns[0]
+        guard let primero = m.comenzarDesconexion(a) else { preconditionFailure("la desconexión empieza") }
+        precondition(m.comenzarDesconexion(a) == nil, "una pulsación duplicada no lanza otra desconexión")
+        precondition(icono(m) == .init(nucleo: .gris), "desconectando la última: gris, sin aviso")
+        let limite = Date().addingTimeInterval(2)
+        while !m.desconexionesAtascadas.contains("a") && Date() < limite {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        precondition(m.estadoEfectivo(a) == .desconexionSinConfirmar, "pasado el plazo, la desconexión no está confirmada")
+        precondition(m.estadoEfectivo(a).accion == .reintentarDesconexion
+                     && m.estadoEfectivo(a).descripcion() == "No se pudo confirmar la desconexión")
+        precondition(icono(m) == .init(nucleo: .gris, esquina: .atencion), "atascada: gris con «!»")
+        guard let segundo = m.comenzarDesconexion(a) else { preconditionFailure("una atascada admite Reintentar") }
+        precondition(segundo == primero + 1 && m.desconexionesAtascadas.isEmpty)
+        m.terminarDesconexion(a, intento: primero, resultado: nil, consulta: nil)
+        precondition(m.desconectando.contains("a") && m.desconexionesAtascadas.isEmpty,
+                     "el fallo del intento anterior no pisa el reintento")
+        m.terminarDesconexion(a, intento: segundo, resultado: nil, consulta: nil)
+        precondition(m.desconexionesAtascadas.contains("a") && !m.desconectando.contains("a"),
+                     "un reintento fallido sigue sin confirmar")
+        let detenida = #"[{"id":"a","name":"A","connected":false,"pid":0,"ip":"","iface":"","networks":[],"enabled":true,"configured":true,"helperReady":true},{"id":"b","name":"B","connected":false,"pid":0,"ip":"","iface":"","networks":[],"enabled":true,"configured":true,"helperReady":true}]"#
+        guard let tercero = m.comenzarDesconexion(a) else { preconditionFailure("se puede reintentar otra vez") }
+        m.terminarDesconexion(a, intento: tercero, resultado: nil, consulta: .init(salida: detenida, error: "", codigo: 0))
+        precondition(m.desconexionesAtascadas.isEmpty && !m.desconectando.contains("a")
+                     && m.estado(id: "a") == .desconectada, "confirmada, desaparece el aviso")
+        precondition(icono(m) == .desconectado)
+
+        // Un resultado tardío de un intento ya resuelto no pisa lo posterior.
+        m.vpns = [estado("a", conectada: true), estado("b")]
+        m.terminarDesconexion(a, intento: segundo, resultado: nil,
+                              consulta: .init(salida: detenida, error: "", codigo: 0))
+        precondition(m.vpns[0].connected && m.desconexionesAtascadas.isEmpty,
+                     "la confirmación tardía no desconecta una conexión nueva")
+        guard let cuarto = m.comenzarDesconexion(m.vpns[0]) else { preconditionFailure("nueva desconexión") }
+        precondition(cuarto > tercero, "numeración única: un plazo viejo no reconoce la nueva desconexión")
+        // Un sondeo que ve el túnel detenido resuelve la atascada aunque su
+        // orden siga en curso, sin contarla como caída.
+        m.marcarDesconexionAtascadaDeMuestra("a")
+        m.aplicarRespuesta(m.comenzarConsulta()!, .success([estado("a"), estado("b")]))
+        precondition(m.desconexionesAtascadas.isEmpty && !m.desconectando.contains("a") && m.desconexiones.isEmpty,
+                     "el sondeo confirma la desconexión atascada")
+        m.terminarDesconexion(m.vpns[0], intento: cuarto, resultado: nil, consulta: nil)
+        precondition(m.desconexionesAtascadas.isEmpty, "el fallo tardío de esa orden ya no cuenta")
+
+        // Quién conectó o desconectó.
+        m.vpns = [estado("a", conectada: true), estado("b")]
+        m.registrarAutoria("a", .conecto, origen: "Codex")
+        let fila = m.estadoEfectivo(m.vpns[0]).descripcion(autoria: m.autorias["a"])
+        precondition(fila == "Conectada por Codex", "la fila dice quién la conectó: \(fila)")
+        m.registrarAutoria("a", .conecto, origen: "Terminal")
+        precondition(m.autorias["a"] == nil, "Terminal es la propia persona: no se anota")
+        m.registrarAutoria("b", .desconecto, origen: "Claude Code", fecha: Date().addingTimeInterval(-180))
+        let cerrada = m.estadoEfectivo(m.vpns[1]).descripcion(autoria: m.autorias["b"])
+        precondition(cerrada == "Desconectada por Claude Code · hace 3 min", "quién la desconectó: \(cerrada)")
+        precondition(m.estadoEfectivo(m.vpns[1]).descripcion(ahora: Date().addingTimeInterval(3600),
+                                                             autoria: m.autorias["b"]) == "Desconectada",
+                     "a la hora vuelve a «Desconectada»")
+        precondition(icono(m) == .conectado, "quién desconectó no avisa en el icono")
+        _ = m.comenzarDesconexion(m.vpns[0])
+        precondition(m.autorias["a"] == nil, "desconectar tú borra quién la conectó")
+
+        // El ayudante sin autorizar es un bloqueo, como en el panel.
+        precondition(!m.profiles.isEmpty)
+        m.vpns = [estado("a", ayudante: false)]
+        precondition(icono(m).esquina == .atencion, "ayudante sin autorizar: «!»")
+    }
+
     private static func comprobarDesconexionConfirmada() {
         let modelo = VPNModel(muestra: ())
         let id = "oficina"
         modelo.inicioConexion[id] = Date()
         modelo.estados[id] = .conectando
-        modelo.desconexiones[id] = Date()
+        modelo.simularCaida(id)
         let salida = #"[{"id":"oficina","name":"Oficina","connected":false,"pid":0,"ip":"","iface":"","networks":[],"enabled":true,"configured":true,"helperReady":true}]"#
         precondition(!modelo.aplicarDesconexionConfirmada(id, consulta: nil))
         precondition(!modelo.aplicarDesconexionConfirmada(id,
@@ -889,6 +2224,232 @@ enum VerificacionInterfaz {
         pulsar("\r", codigo: 36)
         precondition(esperar { cierres == 1 }, "Retorno debe cerrar la confirmación")
         print("Alta: formulario visible al conectar, error con Revisar datos y confirmación comprobados con eventos locales")
+    }
+
+    /// El título de un desplegable lo abre y lo cierra, no solo la flecha.
+    /// La tarjeta del certificado: confiar usa la huella mostrada, y «Usar
+    /// esta huella» solo actúa si la de la organización coincide.
+    private static func comprobarTarjetaCertificado() {
+        let huella = String(repeating: "7f3a91c2", count: 8)
+        let ficha = FichaCertificado(tipo: .propio, explicacion: "Es el certificado de fábrica de FortiGate.",
+                                     emitidoPor: "Fortinet (certificado de fábrica)", validoHasta: "enero de 2056",
+                                     huella: huella)
+        func pulsar(_ titulo: String, inicial: String?) -> (confiadas: [String], boton: NSRect) {
+            var confiadas: [String] = []
+            let host = NSHostingView(rootView: Form {
+                Section {
+                    TarjetaCertificado(ficha: ficha, alConfiar: { confiadas.append($0) },
+                                       huellaOrganizacionInicial: inicial)
+                }
+            }.formularioNuvex())
+            let ventana = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 720),
+                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            ventana.isReleasedWhenClosed = false
+            ventana.contentView = host
+            ventana.makeKeyAndOrderFront(nil)
+            defer { ventana.orderOut(nil) }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            // El botón de la tarjeta, el control más alto bajo su texto (los
+            // detalles van debajo): se pulsa con eventos locales en su centro,
+            // como lo haría el ratón. Se busca por su anillo de foco, que
+            // existe aunque esté desactivado.
+            let botones = descendientes(host)
+                .filter { String(describing: type(of: $0)) == "_FocusRingView" }
+                .map { $0.convert($0.bounds, to: nil) }
+                .filter { $0.height >= 18 && $0.height <= 34 && $0.width < host.bounds.width * 0.6 }
+            guard let marco = botones.max(by: { $0.minY < $1.minY }) else {
+                preconditionFailure("la tarjeta debe mostrar «\(titulo)»")
+            }
+            let punto = NSPoint(x: marco.midX, y: marco.midY)
+            for tipo in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let evento = NSEvent.mouseEvent(with: tipo, location: punto, modifierFlags: [], timestamp: 0,
+                                                windowNumber: ventana.windowNumber, context: nil,
+                                                eventNumber: 0, clickCount: 1, pressure: tipo == .leftMouseDown ? 1 : 0)!
+                ventana.sendEvent(evento)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            return (confiadas, marco)
+        }
+        precondition(pulsar("Confiar en este servidor", inicial: nil).confiadas == [huella],
+                     "confiar debe usar la huella del certificado mostrado")
+        let coincide = pulsar("Usar esta huella", inicial: huella.uppercased())
+        precondition(coincide.confiadas == [huella],
+                     "una huella de la organización que coincide se usa tal cual la guarda Nuvex")
+        // El mismo botón, en el mismo sitio, desactivado: pulsarlo no confía.
+        let distinta = pulsar("Usar esta huella", inicial: String(repeating: "0", count: 64))
+        precondition(distinta.boton == coincide.boton, "la pulsación debe caer en «Usar esta huella»")
+        precondition(distinta.confiadas.isEmpty, "una huella que no coincide no se puede usar")
+    }
+
+    private static func comprobarDesplegable() {
+        final class Estado: ObservableObject { @Published var abierto = false }
+        struct Prueba: View {
+            @ObservedObject var estado: Estado
+            var body: some View {
+                Form {
+                    Section {
+                        Desplegable("Avanzado de muestra", abierto: $estado.abierto) { Text("Fila interior") }
+                    }
+                }
+                .formularioNuvex()
+            }
+        }
+        let estado = Estado()
+        let host = NSHostingView(rootView: Prueba(estado: estado))
+        let ventana = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 240),
+                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        ventana.isReleasedWhenClosed = false
+        ventana.contentView = host
+        ventana.makeKeyAndOrderFront(nil)
+        defer { ventana.orderOut(nil) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+
+        // La fila del desplegable ocupa el ancho de la sección; la flecha es su
+        // único control enfocable, a la izquierda.
+        let vistas = descendientes(host)
+        let enfocables = vistas.filter { String(describing: type(of: $0)) == "KeyViewProxy" }
+        precondition(enfocables.count == 1, "el desplegable debe seguir teniendo un solo control enfocable")
+        guard let fila = vistas.map({ $0.convert($0.bounds, to: nil) })
+            .filter({ $0.width > host.bounds.width * 0.8 && $0.height >= 24 && $0.height < 80 })
+            .min(by: { $0.height < $1.height }) else {
+            preconditionFailure("la fila del desplegable debe estar a la vista")
+        }
+        // En el extremo derecho del título, lejos de la flecha.
+        let punto = NSPoint(x: fila.maxX - 40, y: fila.midY)
+        func pulsar() {
+            for tipo in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let evento = NSEvent.mouseEvent(with: tipo, location: punto, modifierFlags: [], timestamp: 0,
+                                                windowNumber: ventana.windowNumber, context: nil,
+                                                eventNumber: 0, clickCount: 1, pressure: tipo == .leftMouseDown ? 1 : 0)!
+                ventana.sendEvent(evento)
+            }
+        }
+        func esperar(_ condicion: () -> Bool) -> Bool {
+            let limite = Date().addingTimeInterval(2)
+            while Date() < limite {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                if condicion() { return true }
+            }
+            return false
+        }
+        pulsar()
+        precondition(esperar { estado.abierto }, "pulsar el título debe abrir el desplegable")
+        pulsar()
+        precondition(esperar { !estado.abierto }, "pulsar el título otra vez debe cerrarlo")
+        print("Desplegable: el título abre y cierra con un clic local")
+    }
+
+    /// «Opciones del servidor» empieza plegada aunque esté personalizada; el
+    /// título lo indica. Solo un aviso que pide revisarlas la abre.
+    private static func comprobarOpcionesPlegadas() {
+        final class Aviso: ObservableObject { @Published var solicitud = 0 }
+        struct Prueba: View {
+            @State var perfil: VPNProfile
+            @ObservedObject var aviso: Aviso
+            var body: some View {
+                Form { OpcionesServidor(perfil: $perfil, solicitud: aviso.solicitud) }.formularioNuvex()
+            }
+        }
+        let perfil = VPNProfile(id: "plegada", name: "Plegada", server: "vpn.example.invalid", username: "muestra",
+                                trust: "sha256:" + String(repeating: "a", count: 64), realm: "grupo",
+                                manageRoutes: true, manageDNS: true, enabled: true)
+        /// Abre la vista y dice si el grupo de acceso se ve tras cada paso.
+        func abrir(solicitudInicial: Int, pasos: [(Aviso) -> Void] = []) -> [Bool] {
+            let aviso = Aviso()
+            aviso.solicitud = solicitudInicial
+            let host = NSHostingView(rootView: Prueba(perfil: perfil, aviso: aviso))
+            let ventana = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 480),
+                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            ventana.isReleasedWhenClosed = false
+            ventana.contentView = host
+            ventana.orderFront(nil)
+            defer { ventana.orderOut(nil) }
+            func visible() -> Bool {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+                return descendientes(host).contains {
+                    ($0 as? NSTextField)?.stringValue == "grupo" && !$0.isHiddenOrHasHiddenAncestor
+                }
+            }
+            var resultados = [visible()]
+            for paso in pasos {
+                paso(aviso)
+                resultados.append(visible())
+            }
+            return resultados
+        }
+        precondition(abrir(solicitudInicial: 0, pasos: [{ $0.solicitud += 1 }]) == [false, true],
+                     "las opciones personalizadas empiezan plegadas y un aviso posterior las abre")
+        precondition(abrir(solicitudInicial: 1) == [true],
+                     "un aviso que pide revisar las opciones las abre al aparecer")
+    }
+
+    /// La cabecera de Ajustes no cambia de altura ni de sitio al pasar de
+    /// General a sus páginas (Diagnóstico) o a una conexión: el botón para
+    /// volver está siempre y solo se activa en las páginas de General.
+    private static func comprobarCabeceraAjustes(teclado: Bool) {
+        let modelo = VPNModel(muestra: ())
+        let borradores = BorradoresAjustes()
+        let controlador = NSHostingController(rootView: ConfigurationView(modelo: modelo, borradores: borradores))
+        controlador.sceneBridgingOptions = [.toolbars, .title]
+        let ventana = NSWindow(contentViewController: controlador)
+        ventana.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
+        ventana.setContentSize(NSSize(width: 820, height: 640))
+        ventana.isReleasedWhenClosed = false
+        ventana.makeKeyAndOrderFront(nil)
+        defer { ventana.orderOut(nil) }
+        func esperar() { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
+        esperar()
+        precondition(ventana.toolbarStyle == .unified, "Ajustes debe usar la barra de una fila")
+        /// Altura útil bajo la barra y botones para volver que hay en ella.
+        func medir(_ pagina: PaginaAjustes) -> (alto: CGFloat, volver: Int) {
+            borradores.seleccion = pagina
+            esperar()
+            let volver = (ventana.toolbar?.items ?? []).filter { $0.toolTip == "Volver a General" }.count
+            return (ventana.contentLayoutRect.height, volver)
+        }
+        /// Pulsa el botón con eventos locales y devuelve la página resultante;
+        /// un botón desactivado no cambia de página.
+        func pulsarVolver(desde pagina: PaginaAjustes) -> PaginaAjustes? {
+            borradores.seleccion = pagina
+            esperar()
+            guard let vista = ventana.toolbar?.items.first(where: { $0.toolTip == "Volver a General" })?.view else {
+                preconditionFailure("el botón para volver debe estar en la barra")
+            }
+            let centro = vista.convert(NSPoint(x: vista.bounds.midX, y: vista.bounds.midY), to: nil)
+            for tipo in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let evento = NSEvent.mouseEvent(with: tipo, location: centro, modifierFlags: [], timestamp: 0,
+                                                windowNumber: ventana.windowNumber, context: nil,
+                                                eventNumber: 0, clickCount: 1, pressure: tipo == .leftMouseDown ? 1 : 0)!
+                ventana.sendEvent(evento)
+            }
+            esperar()
+            return borradores.seleccion
+        }
+        let conexionID = modelo.profiles[0].id
+        let paginas: [PaginaAjustes] = [.general, .diagnostico, .conexion(conexionID), .ayudante]
+        let medidas = paginas.map(medir)
+        precondition(Set(medidas.map(\.alto)).count == 1,
+                     "la barra de Ajustes debe conservar su altura al cambiar de página: \(medidas.map(\.alto))")
+        precondition(medidas.allSatisfy { $0.volver == 1 },
+                     "el botón para volver debe estar una vez en todas las páginas de Ajustes")
+        precondition(pulsarVolver(desde: .conexion(conexionID)) == .conexion(conexionID),
+                     "volver a General está desactivado en las conexiones")
+        precondition(pulsarVolver(desde: .ayudante) == .general, "el botón vuelve a General desde Ayudante")
+        guard teclado else { return }
+        // ⌘[ es el atajo del botón: solo actúa cuando el botón está activo.
+        func volverConTeclado(desde pagina: PaginaAjustes) -> PaginaAjustes? {
+            borradores.seleccion = pagina
+            esperar()
+            let evento = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: ventana.windowNumber, context: nil, characters: "[",
+                charactersIgnoringModifiers: "[", isARepeat: false, keyCode: 33)!
+            _ = ventana.performKeyEquivalent(with: evento)
+            esperar()
+            return borradores.seleccion
+        }
+        precondition(volverConTeclado(desde: .diagnostico) == .general, "⌘[ vuelve a General desde Diagnóstico")
+        precondition(volverConTeclado(desde: .conexion(conexionID)) == .conexion(conexionID),
+                     "volver a General está desactivado fuera de sus páginas")
     }
 
     private static func descendientes(_ vista: NSView) -> [NSView] {

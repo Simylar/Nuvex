@@ -6,13 +6,13 @@ enum SecurityPreferences {
     static let authorizedKey = "touchIDPrimerUsoCompletado"
     private static let legacyPrefix = "confirmarConexion."
 
-    static func needsInitialConfirmation(defaults: UserDefaults = .standard) -> Bool {
+    static func needsInitialConfirmation(defaults: UserDefaults = EntornoNuvex.defaults) -> Bool {
         (defaults.object(forKey: confirmationKey) as? Bool ?? true) &&
             !defaults.bool(forKey: authorizedKey)
     }
 
-    static func migrate(defaults: UserDefaults = .standard,
-                        existingHelper: Bool = FileManager.default.fileExists(
+    static func migrate(defaults: UserDefaults = EntornoNuvex.defaults,
+                        existingHelper: Bool = !EntornoNuvex.aislado && FileManager.default.fileExists(
                             atPath: "/Library/PrivilegedHelperTools/Nuvex/helper-\(getuid())")) {
         let legacy = defaults.dictionaryRepresentation().compactMapValues { $0 as? Bool }
             .filter { $0.key.hasPrefix(legacyPrefix) }
@@ -26,7 +26,7 @@ enum SecurityPreferences {
         for key in legacy.keys { defaults.removeObject(forKey: key) }
     }
 
-    static func markInitialUseAuthorized(defaults: UserDefaults = .standard) {
+    static func markInitialUseAuthorized(defaults: UserDefaults = EntornoNuvex.defaults) {
         defaults.set(true, forKey: authorizedKey)
     }
 }
@@ -40,7 +40,7 @@ final class ConfirmacionInicial {
     private var tarea: (id: UUID, valor: Task<Void, Error>)?
     private var generacion = 0
 
-    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    init(defaults: UserDefaults = EntornoNuvex.defaults) { self.defaults = defaults }
 
     func confirmar(autenticar: @escaping @Sendable () async throws -> Void) async throws {
         guard SecurityPreferences.needsInitialConfirmation(defaults: defaults) else { return }

@@ -270,6 +270,19 @@ struct ConfiguracionChecks {
         estado.correo = [perfil.id: .fortinet]
         precondition(estado.pendientes.map(\.id) == ["gmail"])
         precondition(estado.pendientes.first?.destino == .cuentaGoogle)
+        // Cada problema de la cuenta lleva la acción que lo resuelve.
+        estado.problemaCuenta = .sesionCaducada
+        precondition(estado.pendientes.first?.destino == .iniciarSesionGoogle)
+        estado.problemaCuenta = .llaveroNoDisponible
+        precondition(estado.pendientes.first?.destino == .recuperarCuentaGoogle)
+        // Una cuenta dañada no se arregla con «Permitir…»: lleva a configurarla de nuevo.
+        estado.problemaCuenta = .cuentaDanada
+        precondition(estado.pendientes.first.map { ($0.destino, $0.accion) } ?? (.cuentaGoogle, "")
+                     == (.cuentaGoogle, "Configurar de nuevo…"))
+        estado.problemaCuenta = .sinCuenta
+        estado.correo = [perfil.id: ConfigCorreo(remitente: " ")]
+        precondition(estado.pendientes.first { $0.id == "remitente.\(perfil.id)" }?.destino == .campo(perfil.id, .remitente))
+        estado.correo = [perfil.id: .fortinet]
         estado.problemaCuenta = nil
         estado.accesos = [perfil.id: .requiereInteraccion]
         precondition(estado.pendientes.first?.destino == .contrasenas(perfil.id))
@@ -278,10 +291,16 @@ struct ConfiguracionChecks {
         precondition(estado.pendientes.first?.destino == .confirmacionInicial)
         estado.confirmacionPendiente = false
         estado.ayudanteListo = nil
-        precondition(estado.pendientes.first?.detalle.contains("no pudo comprobarse") == true)
+        // Sin poder consultarlo, primero se comprueba sin diálogos; solo se
+        // prepara (con autorización de macOS) si se confirmó que hace falta.
+        precondition(estado.pendientes.first?.destino == .comprobarAyudante)
+        precondition(estado.pendientes.first?.accion == "Comprobar")
+        estado.ayudanteListo = false
+        precondition(estado.pendientes.first?.destino == .prepararAyudante)
+        precondition(estado.pendientes.first?.accion == "Preparar ayudante…")
         estado.ayudanteListo = true
         estado.accesos = [perfil.id: .ausente]
-        precondition(estado.pendientes.first?.destino == .conexion(perfil.id), "prevalece la lectura efectiva sobre metadatos guardados")
+        precondition(estado.pendientes.first?.destino == .campo(perfil.id, .contrasena), "prevalece la lectura efectiva sobre metadatos guardados")
         estado.accesos = [perfil.id: .disponible]
         // Contraseña de otro destino: se pide de nuevo, agrupada en Conectar.
         estado.credencialesDeOtroDestino = [perfil.id]
@@ -294,6 +313,23 @@ struct ConfiguracionChecks {
         agrupado.automatizacionSolicitada = true; agrupado.comandoListo = false
         agrupado.ayudanteListo = false
         precondition(agrupado.pendientes.map(\.tarea) == [.conectar, .codigos, .automatizar])
+
+        // Un solo estado de salud: «Todo listo» o el problema más importante.
+        precondition(EstadoSalud.calcular(almacenIlegible: false, requierePermiso: false, pendientes: []).listo)
+        let tras = EstadoSalud.calcular(almacenIlegible: false, requierePermiso: true, pendientes: agrupado.pendientes)
+        precondition(tras.problema?.accion == .permitirContrasenas && tras.problema?.boton == "Permitir…",
+                     "tras actualizar, el permiso de las contraseñas va primero")
+        precondition(tras.problema?.titulo == "Falta tu permiso para usar las contraseñas")
+        let roto = EstadoSalud.calcular(almacenIlegible: true, requierePermiso: true, pendientes: agrupado.pendientes)
+        precondition(roto.problema?.accion == .empezarDeNuevo, "un almacén ilegible prevalece sobre el permiso")
+        let primero = EstadoSalud.calcular(almacenIlegible: false, requierePermiso: false, pendientes: agrupado.pendientes)
+        precondition(primero.problema?.accion == .pendiente(agrupado.pendientes[0].destino))
+        var porLlavero = estado
+        porLlavero.accesos = [perfil.id: .requiereInteraccion]
+        porLlavero.ayudanteListo = false
+        let sinRepetir = EstadoSalud.calcular(almacenIlegible: false, requierePermiso: false, pendientes: porLlavero.pendientes)
+        precondition(sinRepetir.problema?.accion == .pendiente(.prepararAyudante),
+                     "el acceso pendiente por contraseña cede ante otro problema real")
         var desactivado = perfil
         desactivado.enabled = false
         estado.perfiles = [desactivado]
@@ -305,6 +341,24 @@ struct ConfiguracionChecks {
         estado.comandoListo = false
         estado.agentes = ["codex": false]
         precondition(Set(estado.pendientes.map(\.id)) == ["comando", "agente.codex"])
+        // Un asistente se prepara en el sitio; uno con configuración ajena, no.
+        precondition(estado.pendientes.first { $0.id == "agente.codex" }?.destino == .prepararIntegracion("codex"))
+        estado.agentesAjenos = ["codex"]
+        precondition(estado.pendientes.first { $0.id == "agente.codex" }?.destino == .automatizacion)
+        estado.agentesAjenos = []
+        // El comando se repara con un clic; lo ajeno solo se muestra.
+        estado.agentes = [:]
+        func comando(_ estado: EstadoCapacidades) -> PendienteCapacidad? { estado.pendientes.first { $0.id == "comando" } }
+        estado.comando = .otraCopia
+        precondition(comando(estado)?.destino == .repararComando && comando(estado)?.accion == "Reparar comando")
+        estado.comando = .ausente
+        precondition(comando(estado)?.destino == .repararComando && comando(estado)?.accion == "Instalar comando")
+        estado.comando = .ajeno
+        precondition(comando(estado)?.destino == .mostrarComando, "un archivo ajeno nunca se reemplaza")
+        estado.comando = .instalado
+        precondition(comando(estado) == nil)
+        estado.comando = nil; estado.comandoListo = nil
+        precondition(comando(estado) == nil, "sin comprobar no se anuncia un problema")
         try comprobarPlanCredenciales(base: base)
         print("Configuración: restauración, recuperación, permisos conservados, resultados de importación, acciones pendientes y credenciales por destino comprobados")
     }

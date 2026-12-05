@@ -54,6 +54,15 @@ jobs:
           security list-keychains -d user -s "$LLAVERO" $(security list-keychains -d user | tr -d '"')
           security find-identity -p codesigning "$LLAVERO" | grep -q "Nuvex Release"
 
+      - name: Cliente de Google de Nuvex
+        env:
+          CLIENTE_GOOGLE_JSON: ${{ secrets.NUVEX_CLIENTE_GOOGLE_JSON }}
+        run: |
+          [ -n "$CLIENTE_GOOGLE_JSON" ] || { echo "Falta el secreto NUVEX_CLIENTE_GOOGLE_JSON" >&2; exit 1; }
+          umask 077
+          printf '%s' "$CLIENTE_GOOGLE_JSON" > "$RUNNER_TEMP/cliente-google.json"
+          echo "NUVEX_CLIENTE_GOOGLE=$RUNNER_TEMP/cliente-google.json" >> "$GITHUB_ENV"
+
       - name: Compilar para preparar las bibliotecas de prueba
         run: NUVEX_CANAL=publicada Nuvex/build.sh
 
@@ -77,4 +86,6 @@ jobs:
         if: always()
         env:
           LLAVERO: ${{ runner.temp }}/nuvex-firma.keychain-db
-        run: security delete-keychain "$LLAVERO" 2>/dev/null || true
+        run: |
+          security delete-keychain "$LLAVERO" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/cliente-google.json"

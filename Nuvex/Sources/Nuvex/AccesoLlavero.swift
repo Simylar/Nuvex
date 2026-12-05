@@ -21,9 +21,10 @@ enum AccesoLlavero: Equatable, Sendable {
         switch self {
         case .disponible: return "Acceso comprobado ahora"
         case .ausente: return "No hay contraseña guardada"
-        case .requiereInteraccion: return "Requiere desbloquear el Llavero o revisar el acceso"
-        case .cancelado: return "Lectura cancelada"
-        case .fallo(let codigo): return "No se pudo comprobar (código \(codigo))"
+        case .requiereInteraccion: return "Desbloquea el Llavero o permite el acceso de Nuvex"
+        case .cancelado: return "Cancelaste la comprobación"
+        // El código de macOS queda en el registro al comprobar.
+        case .fallo: return "No se pudo comprobar"
         }
     }
 
@@ -37,6 +38,8 @@ enum AccesoLlavero: Equatable, Sendable {
             kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var dato: CFTypeRef?
-        return AccesoLlavero(codigo: SecItemCopyMatching(consulta as CFDictionary, &dato))
+        let acceso = AccesoLlavero(codigo: LlaveroSistema.copiar(consulta, &dato))
+        if case .fallo(let codigo) = acceso { Log.escribir("llavero comprobar servicio=\(servicio) codigo=\(codigo)") }
+        return acceso
     }
 }

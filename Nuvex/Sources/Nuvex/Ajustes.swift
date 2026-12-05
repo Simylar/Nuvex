@@ -1,13 +1,26 @@
 import AppKit
 import SwiftUI
 
+/// Páginas de Ajustes. La barra lateral muestra las conexiones, «Códigos por
+/// correo» (`cuentaGoogle`), Automatización y General; el resto son páginas de
+/// General y, mientras se ven, General sigue marcada en la barra lateral.
 enum PaginaAjustes: Hashable {
     case general
     case actualizacion
     case automatizacion
     case cuentaGoogle
     case ayudante
+    case copias
+    case diagnostico
     case conexion(String)
+
+    /// Página que pertenece a General y se abre desde ella.
+    var deGeneral: Bool {
+        switch self {
+        case .actualizacion, .ayudante, .copias, .diagnostico: return true
+        case .general, .automatizacion, .cuentaGoogle, .conexion: return false
+        }
+    }
 }
 
 /// Borradores de Ajustes. Viven fuera de la ventana para que cerrarla no
@@ -80,18 +93,23 @@ final class BorradoresAjustes: ObservableObject {
 struct ConfigurationView: View {
     @ObservedObject var modelo: VPNModel
     @ObservedObject var borradores: BorradoresAjustes
+    @ObservedObject private var salud = SaludNuvex.shared
     @State private var pendingDeletion: String?
 
     private var busy: Bool { modelo.guardandoConfiguracion || modelo.instalandoAyudante }
 
     var body: some View {
         NavigationSplitView {
+            // La barra lateral es la navegación de Ajustes: no se oculta. El
+            // botón se quita en su propia columna; en la vista dividida no surte
+            // efecto y dejaba una franja vacía bajo el título.
             barraLateral
                 .navigationSplitViewColumnWidth(min: 210, ideal: 235, max: 300)
+                .toolbar(removing: .sidebarToggle)
         } detail: {
-            detalle
+            detalle.volverAGeneral(borradores)
         }
-        .toolbar(removing: .sidebarToggle)
+        .background(BarraDeUnaFila())
         .frame(minWidth: 780, minHeight: 580)
         .onAppear {
             borradores.sincronizar(con: modelo.profiles)
@@ -102,6 +120,7 @@ struct ConfigurationView: View {
             }
             modelo.cargarConfiguracion()
         }
+        .task { await salud.refrescar(modelo) }
         .onDisappear {
             // Las contraseñas escritas no se conservan con la ventana cerrada.
             borradores.passwords.removeAll()
@@ -163,72 +182,41 @@ struct ConfigurationView: View {
 
     // MARK: Barra lateral
 
+    /// En las páginas de General, General sigue marcada en la barra lateral.
+    private var seleccionLateral: Binding<PaginaAjustes?> {
+        Binding(get: { borradores.seleccion.map { $0.deGeneral ? .general : $0 } },
+                set: { borradores.seleccion = $0 })
+    }
+
     private var barraLateral: some View {
-        List(selection: $borradores.seleccion) {
+        List(selection: seleccionLateral) {
             Section("Conexiones") {
                 ForEach(borradores.drafts) { perfil in
                     filaLateral(perfil)
                         .tag(PaginaAjustes.conexion(perfil.id))
                         .contextMenu { menuContextual(perfil) }
                 }
+                // Misma alta que el primer uso, el panel y ⌘N: guarda y conecta.
+                Button { Bienvenida.mostrar(modelo: modelo, nueva: true) } label: {
+                    Label { Text("Añadir conexión") } icon: { IconoCuadrado(simbolo: "plus", color: Paleta.neutro) }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Paleta.textoSecundario)
+                .disabled(borradores.drafts.count >= 64 || busy)
             }
             Section("Nuvex") {
-                Label { Text("General") } icon: { IconoCuadrado(simbolo: "gearshape.fill", color: Paleta.neutro) }
-                    .foregroundStyle(colorTextoLateral(.general))
-                    .tag(PaginaAjustes.general)
-                FilaActualizacionLateral(actualizaciones: modelo.actualizaciones,
-                                         seleccionada: borradores.seleccion == .actualizacion)
-                    .tag(PaginaAjustes.actualizacion)
-                Label { Text("Ayudante de red") } icon: { IconoCuadrado(simbolo: "shield.lefthalf.filled", color: Paleta.iconoAyudante) }
-                    .foregroundStyle(colorTextoLateral(.ayudante))
-                    .tag(PaginaAjustes.ayudante)
+                Label { Text("Códigos por correo") } icon: { IconoCuadrado(simbolo: "envelope.fill", color: Paleta.iconoCorreo) }
+                    .foregroundStyle(colorTextoLateral(.cuentaGoogle))
+                    .tag(PaginaAjustes.cuentaGoogle)
                 Label { Text("Automatización") } icon: { IconoCuadrado(simbolo: "terminal.fill", color: Paleta.grafito) }
                     .foregroundStyle(colorTextoLateral(.automatizacion))
                     .tag(PaginaAjustes.automatizacion)
-                Label { Text("Cuenta de Google") } icon: { IconoCuadrado(simbolo: "envelope.fill", color: Paleta.iconoCorreo) }
-                    .foregroundStyle(colorTextoLateral(.cuentaGoogle))
-                    .tag(PaginaAjustes.cuentaGoogle)
+                FilaGeneralLateral(actualizaciones: modelo.actualizaciones, atencion: !salud.estado(modelo).listo,
+                                   color: colorTextoLateral(.general))
+                    .tag(PaginaAjustes.general)
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            HStack(spacing: Espacio.xxs) {
-                // Misma alta que el primer uso, el panel y ⌘N: guarda y conecta.
-                Button { Bienvenida.mostrar(modelo: modelo, nueva: true) } label: {
-                    Image(systemName: "plus").frame(width: 24, height: 22).contentShape(Rectangle())
-                }
-                .help("Añadir conexión")
-                .accessibilityLabel("Añadir conexión")
-                .disabled(borradores.drafts.count >= 64 || busy)
-                Button {
-                    if case .conexion(let id) = borradores.seleccion { pendingDeletion = id }
-                } label: {
-                    Image(systemName: "minus").frame(width: 24, height: 22).contentShape(Rectangle())
-                }
-                .help(modelo.hayAlgunaConectada ? "Desconecta las VPN activas para eliminar conexiones" : "Eliminar conexión")
-                .accessibilityLabel("Eliminar conexión")
-                .disabled({
-                    guard case .conexion(let id) = borradores.seleccion else { return true }
-                    return !puedeEliminar(id)
-                }())
-                Spacer()
-                Menu {
-                    Button("Exportar conexiones…") { VentanaExportar.mostrar(modelo: modelo) }
-                        .disabled(modelo.profiles.isEmpty)
-                    Button("Importar conexiones…") { VentanaImportar.mostrar(modelo: modelo) }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Exportar o importar conexiones")
-                .accessibilityLabel("Exportar o importar conexiones")
-            }
-            .buttonStyle(.borderless)
-            .padding(.horizontal, Espacio.m)
-            .padding(.vertical, Espacio.s)
-        }
     }
 
     /// Las etiquetas dibujadas a medida no heredan siempre el color de texto
@@ -236,7 +224,7 @@ struct ConfigurationView: View {
     /// de pantalla). Se usa el color semántico de AppKit para mantener el
     /// contraste con cualquier color de acento y estado de la ventana.
     private func colorTextoLateral(_ pagina: PaginaAjustes) -> Color {
-        Color(nsColor: borradores.seleccion == pagina ? .alternateSelectedControlTextColor : .labelColor)
+        Color(nsColor: seleccionLateral.wrappedValue == pagina ? .alternateSelectedControlTextColor : .labelColor)
     }
 
     private func filaLateral(_ perfil: VPNProfile) -> some View {
@@ -260,20 +248,20 @@ struct ConfigurationView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: Espacio.xs)
-            if let color = colorEstado(perfil.id) {
-                Indicador(color: color)
-                    .accessibilityLabel(color == Paleta.exito ? "Conectada" : "Requiere atención")
+            if requiereAtencion(perfil.id) {
+                Indicador(color: Paleta.aviso).accessibilityLabel("Necesita atención")
             }
         }
         .foregroundStyle(colorTextoLateral(pagina))
     }
 
-    private func colorEstado(_ id: String) -> Color? {
-        guard let vpn = modelo.vpns.first(where: { $0.id == id }) else { return nil }
-        if vpn.connected { return Paleta.exito }
-        if modelo.desconexiones[id] != nil || modelo.passwordStatuses[id] == .missing || !vpn.configured { return Paleta.aviso }
-        if case .error = modelo.estado(vpn) { return Paleta.error }
-        return nil
+    /// Solo se marca lo que necesita a la persona; una conexión activa ya se
+    /// ve en su página y en la barra de menús.
+    private func requiereAtencion(_ id: String) -> Bool {
+        guard let vpn = modelo.vpns.first(where: { $0.id == id }), !vpn.connected else { return false }
+        if modelo.desconexiones[id] != nil || modelo.passwordStatuses[id] == .missing || !vpn.configured { return true }
+        if case .error = modelo.estado(vpn) { return true }
+        return false
     }
 
     @ViewBuilder
@@ -310,23 +298,46 @@ struct ConfigurationView: View {
                 AjustesGenerales(modelo: modelo, borradores: borradores)
             }
         case .actualizacion:
-            if let actualizaciones = modelo.actualizaciones {
-                ActualizacionSoftwareView(actualizaciones: actualizaciones)
-                    .navigationTitle("Actualización de software")
-            } else {
-                Text("Nuvex \(InfoVersion.actual.descripcion)").foregroundStyle(Paleta.textoSecundario)
-                    .navigationTitle("Actualización de software")
+            Group {
+                if let actualizaciones = modelo.actualizaciones {
+                    ActualizacionSoftwareView(actualizaciones: actualizaciones)
+                } else {
+                    Text("Nuvex \(InfoVersion.actual.descripcion)").foregroundStyle(Paleta.textoSecundario)
+                }
             }
+            .navigationTitle("Actualización de software")
         case .ayudante:
             AjustesAyudante(modelo: modelo)
         case .automatizacion:
             AjustesAutomatizacion(modelo: modelo)
+        case .copias:
+            Form { SeccionCopias(modelo: modelo) }
+                .formularioNuvex()
+                .navigationTitle("Copias de seguridad")
+        case .diagnostico:
+            AjustesDiagnostico(modelo: modelo, borradores: borradores)
         case .cuentaGoogle:
-            AjustesCuentaGoogle()
+            AjustesCuentaGoogle(modelo: modelo)
         case .general, nil:
             AjustesGenerales(modelo: modelo, borradores: borradores)
         }
     }
+}
+
+/// La ventana de Ajustes usa el estilo de preferencias, que pone los botones
+/// en una fila aparte bajo el título; `windowToolbarStyle` no lo cambia en esta
+/// escena. Con el estilo unificado, el botón para volver de las páginas de
+/// General comparte fila con el título, como en Ajustes del Sistema.
+private struct BarraDeUnaFila: NSViewRepresentable {
+    final class Vista: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, window.styleMask.contains(.titled) else { return }
+            window.toolbarStyle = .unified
+        }
+    }
+    func makeNSView(context: Context) -> Vista { Vista() }
+    func updateNSView(_ vista: Vista, context: Context) {}
 }
 
 // MARK: - General
@@ -334,21 +345,21 @@ struct ConfigurationView: View {
 private struct AjustesGenerales: View {
     @ObservedObject var modelo: VPNModel
     @ObservedObject var borradores: BorradoresAjustes
-    @AppStorage("avisarDesconexion") private var avisarDesconexion = true
-    @AppStorage("intervaloRevision") private var intervaloRevision = 5
-    @AppStorage("reconectarAutomaticamente") private var reconectarAutomaticamente = false
+    @ObservedObject private var salud = SaludNuvex.shared
+    @AppStorage("avisarDesconexion", store: EntornoNuvex.defaults) private var avisarDesconexion = true
+    @AppStorage("reconectarAutomaticamente", store: EntornoNuvex.defaults) private var reconectarAutomaticamente = false
+    @AppStorage("avanzadoAbierto", store: EntornoNuvex.defaults) private var avanzadoAbierto = false
     @State private var inicioActivo = false
     @State private var inicioPendiente = false
     @State private var errorInicio: String?
-
-    private var intervalos: [Int] {
-        Array(Set([2, 5, 10, 30, 60, intervaloRevision])).sorted()
-    }
+    @State private var errorConfirmacion: String?
 
     private func leerInicio() {
         inicioActivo = InicioDeSesion.activo
         inicioPendiente = InicioDeSesion.requiereAprobacion
     }
+
+    private func abrir(_ pagina: PaginaAjustes) { borradores.seleccion = pagina }
 
     var body: some View {
         Form {
@@ -358,7 +369,7 @@ private struct AjustesGenerales: View {
                         LogoNuvex(lado: 40)
                         VStack(alignment: .leading, spacing: Espacio.xxs) {
                             Text("Aún no hay conexiones").font(Tipo.encabezado)
-                            Text("Añade tu servidor Fortinet SSL VPN, tu usuario y tu contraseña.")
+                            Text("Añade el servidor de tu VPN Fortinet, tu usuario y tu contraseña.")
                                 .foregroundStyle(Paleta.textoSecundario)
                         }
                         Spacer()
@@ -367,16 +378,23 @@ private struct AjustesGenerales: View {
                     }
                     .padding(.vertical, Espacio.xs)
                 }
+            } else {
+                Section {
+                    FilaSalud(modelo: modelo, salud: salud, resolver: resolver)
+                    if let errorConfirmacion {
+                        Text(errorConfirmacion).font(Tipo.nota).foregroundStyle(Paleta.errorTexto)
+                    }
+                }
             }
-            SeccionPermisosNuvex(modelo: modelo) { borradores.seleccion = $0 }
-            Section("Inicio") {
+            Section {
                 Toggle("Abrir Nuvex al iniciar sesión", isOn: Binding(
                     get: { inicioActivo },
                     set: { activar in
                         do { try InicioDeSesion.cambiar(activar); errorInicio = nil }
                         catch {
+                            Log.escribir("inicio de sesión: \(error.localizedDescription)")
                             errorInicio = InicioDeSesion.requiereAprobacion ? nil :
-                                "macOS no permitió el cambio: \(error.localizedDescription)"
+                                "macOS no permitió el cambio. Vuelve a intentarlo o revísalo en Ajustes del Sistema › General › Ítems de inicio."
                         }
                         leerInicio()
                     }))
@@ -390,46 +408,322 @@ private struct AjustesGenerales: View {
                 if let errorInicio {
                     Text(errorInicio).foregroundStyle(Paleta.errorTexto).textSelection(.enabled)
                 }
-            }
-            Section {
-                Toggle("Avisar cuando una VPN se desconecte", isOn: $avisarDesconexion)
-                EstiloAvisos()
-                    .disabled(!avisarDesconexion)
-                DisclosureGroup("Frecuencia de comprobación") {
-                    Picker("Comprobar el estado", selection: $intervaloRevision) {
-                        ForEach(intervalos, id: \.self) { segundos in
-                            Text("Cada \(segundos) s").tag(segundos)
-                        }
-                    }
-                    .onChange(of: intervaloRevision) { _, _ in modelo.actualizarIntervalo() }
+                Toggle("Avisar si una VPN se desconecta", isOn: $avisarDesconexion)
+                if avisarDesconexion { EstiloAvisos(soloSiRequiereAccion: true) }
+                Toggle(isOn: $reconectarAutomaticamente) {
+                    Text("Reconectar si se cae la conexión")
+                    Text("Un intento cuando vuelva la red.")
                 }
-            } header: {
-                Text("Avisos")
-            } footer: {
-                Text("Con el estilo «Alertas», el aviso de desconexión se queda en pantalla hasta que lo cierres o pulses Reconectar.")
-                    .foregroundStyle(Paleta.textoSecundario)
             }
             Section {
-                Toggle("Reconectar si se pierde la conexión", isOn: $reconectarAutomaticamente)
-            } header: {
-                Text("Recuperación")
-            } footer: {
-                Text("Un solo intento cuando vuelva la red. Si falla, conecta desde la barra de menús.")
-                    .foregroundStyle(Paleta.textoSecundario)
+                FilaActualizaciones(actualizaciones: modelo.actualizaciones) { abrir(.actualizacion) }
             }
-            SeccionCopias(modelo: modelo)
+            Section {
+                Desplegable("Avanzado", abierto: $avanzadoAbierto) {
+                    FilaAvanzado(titulo: "Ayudante de red", detalle: "Crea el túnel con permisos de administrador.",
+                                 simbolo: "shield.lefthalf.filled", color: Paleta.iconoAyudante,
+                                 valor: estadoAyudante) { abrir(.ayudante) }
+                    FilaConIcono(titulo: "Copias de seguridad", simbolo: "archivebox.fill") {
+                        Button("Restaurar…") { abrir(.copias) }
+                        Button("Exportar…") { VentanaExportar.mostrar(modelo: modelo) }
+                            .disabled(modelo.profiles.isEmpty)
+                    }
+                    FilaConIcono(titulo: "Diagnóstico", simbolo: "waveform.path.ecg") {
+                        Button("Detalles…") { abrir(.diagnostico) }
+                        Button("Abrir registro") { Log.mostrar() }
+                    }
+                }
+            }
         }
         .formularioNuvex()
         .navigationTitle("General")
         .onAppear(perform: leerInicio)
+        .task { await salud.refrescar(modelo) }
+    }
+
+    private var estadoAyudante: String {
+        if modelo.motivoSinComprobar == .ayudanteNoResponde { return "No responde" }
+        switch modelo.ayudanteListo {
+        case true?: return "Al día"
+        case false?: return modelo.profiles.isEmpty ? "Sin instalar" : "Necesita actualizarse"
+        case nil: return "Sin comprobar"
+        }
+    }
+
+    private func resolver(_ destino: PendienteCapacidad.Destino) {
+        switch destino {
+        case .campo(let id, let campo):
+            modelo.campoDestino = DestinoCampo(id: id, campo: campo)
+            abrir(.conexion(id))
+        case .ayudante: abrir(.ayudante)
+        case .cuentaGoogle: abrir(.cuentaGoogle)
+        case .automatizacion: abrir(.automatizacion)
+        case .recuperarCuentaGoogle:
+            abrir(.cuentaGoogle)
+            AccionesCuentaGoogle.recuperar()
+        case .iniciarSesionGoogle:
+            abrir(.cuentaGoogle)
+            AccionesCuentaGoogle.iniciarSesion()
+        case .repararComando, .mostrarComando, .prepararAyudante, .comprobarAyudante, .prepararIntegracion:
+            guard let reparacion = destino.reparacion else { return }
+            errorConfirmacion = nil
+            salud.resolver(modelo) {
+                errorConfirmacion = await DiagnosticoLocal.reparar(reparacion, modelo: modelo)
+            }
+        case .contrasenas(let id):
+            errorConfirmacion = nil
+            guard let perfil = modelo.profiles.first(where: { $0.id == id }) else { return }
+            salud.resolver(modelo) {
+                do {
+                    _ = try await VPNModel.leerDelLlavero(id: perfil.id, name: perfil.name,
+                        reason: "Comprobar el acceso de Nuvex a la contraseña de \(perfil.name)")
+                } catch { errorConfirmacion = error.localizedDescription }
+            }
+        case .confirmacionInicial:
+            errorConfirmacion = nil
+            salud.resolver(modelo) {
+                do { try await VPNModel.confirmarUsoInicial(razon: "Confirmar el uso de las contraseñas guardadas en Nuvex") }
+                catch { errorConfirmacion = error.localizedDescription }
+            }
+        }
+    }
+}
+
+/// Fila de General que abre su página: icono, título, explicación y estado.
+private struct FilaAvanzado<Valor: View>: View {
+    let titulo: String
+    var detalle: String?
+    let simbolo: String
+    let color: Color
+    let valorAccesible: String
+    let valor: Valor
+    let accion: () -> Void
+
+    init(titulo: String, detalle: String? = nil, simbolo: String, color: Color, valor: String,
+         accion: @escaping () -> Void) where Valor == Text {
+        self.init(titulo: titulo, detalle: detalle, simbolo: simbolo, color: color, valorAccesible: valor,
+                  accion: accion) { Text(valor).foregroundStyle(Paleta.textoSecundario) }
+    }
+
+    init(titulo: String, detalle: String? = nil, simbolo: String, color: Color, valorAccesible: String,
+         accion: @escaping () -> Void, @ViewBuilder valor: () -> Valor) {
+        self.titulo = titulo
+        self.detalle = detalle
+        self.simbolo = simbolo
+        self.color = color
+        self.valorAccesible = valorAccesible
+        self.valor = valor()
+        self.accion = accion
+    }
+
+    var body: some View {
+        Button(action: accion) {
+            HStack(spacing: Espacio.m) {
+                IconoCuadrado(simbolo: simbolo, color: color)
+                VStack(alignment: .leading, spacing: Espacio.xxs) {
+                    Text(titulo).foregroundStyle(.primary)
+                    if let detalle {
+                        Text(detalle).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                    }
+                }
+                Spacer(minLength: Espacio.m)
+                valor
+                Image(systemName: "chevron.right").font(Tipo.nota).foregroundStyle(Paleta.textoTerciario)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, Espacio.xs)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(titulo): \(valorAccesible)")
+        .accessibilityHint(detalle ?? "")
+    }
+}
+
+/// Fila de General con icono y sus botones a la derecha.
+private struct FilaConIcono<Botones: View>: View {
+    let titulo: String
+    let simbolo: String
+    @ViewBuilder let botones: Botones
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: Espacio.m) { botones }
+        } label: {
+            Label { Text(titulo) } icon: { IconoCuadrado(simbolo: simbolo, color: Paleta.neutro) }
+        }
+    }
+}
+
+/// General en la barra lateral: un punto si falta un permiso y un globo
+/// cuando hay una versión nueva o la actualización requiere atención.
+private struct FilaGeneralLateral: View {
+    let actualizaciones: Actualizaciones?
+    let atencion: Bool
+    let color: Color
+
+    var body: some View {
+        if let actualizaciones {
+            Contenido(actualizaciones: actualizaciones, atencion: atencion, color: color)
+        } else {
+            Fila(atencion: atencion, pendiente: false, color: color)
+        }
+    }
+
+    private struct Contenido: View {
+        @ObservedObject var actualizaciones: Actualizaciones
+        let atencion: Bool
+        let color: Color
+        var body: some View {
+            Fila(atencion: atencion, pendiente: actualizaciones.pendiente, color: color)
+        }
+    }
+
+    private struct Fila: View {
+        let atencion: Bool
+        let pendiente: Bool
+        let color: Color
+        var body: some View {
+            HStack {
+                Label { Text("General") } icon: { IconoCuadrado(simbolo: "gearshape.fill", color: Paleta.neutro) }
+                Spacer(minLength: Espacio.xs)
+                if atencion {
+                    Indicador(color: Paleta.aviso).accessibilityLabel("Necesita atención")
+                }
+            }
+            .foregroundStyle(color)
+            .badge(pendiente ? 1 : 0)
+        }
+    }
+}
+
+/// «Actualización de software» en General: abre su página y muestra si está
+/// al día o un globo con la versión nueva.
+private struct FilaActualizaciones: View {
+    let actualizaciones: Actualizaciones?
+    let abrirDetalle: () -> Void
+
+    var body: some View {
+        if let actualizaciones {
+            Contenido(actualizaciones: actualizaciones, abrirDetalle: abrirDetalle)
+        } else {
+            FilaAvanzado(titulo: "Actualización de software", simbolo: "arrow.triangle.2.circlepath",
+                         color: Paleta.neutro, valor: "Nuvex \(InfoVersion.actual.corta)", accion: abrirDetalle)
+        }
+    }
+
+    private struct Contenido: View {
+        @ObservedObject var actualizaciones: Actualizaciones
+        let abrirDetalle: () -> Void
+
+        /// Lo que se ve a la derecha: solo afirma «Al día» si se comprobó.
+        private var estado: String {
+            if let disponible = actualizaciones.disponible { return "Nuvex \(disponible) disponible" }
+            if actualizaciones.requiereAtencion { return "Necesita tu atención" }
+            switch actualizaciones.estado {
+            case .buscando: return "Buscando…"
+            case .alDia: return "Al día"
+            case .error: return "No se pudo comprobar"
+            default: return "Nuvex \(InfoVersion.actual.corta)"
+            }
+        }
+
+        var body: some View {
+            FilaAvanzado(titulo: "Actualización de software", simbolo: "arrow.triangle.2.circlepath",
+                         color: Paleta.neutro, valorAccesible: estado, accion: abrirDetalle) {
+                HStack(spacing: Espacio.s) {
+                    Text(estado).foregroundStyle(Paleta.textoSecundario)
+                    if actualizaciones.pendiente {
+                        Text("1")
+                            .font(Tipo.etiqueta).monospacedDigit()
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, Espacio.s).padding(.vertical, Espacio.xxs)
+                            .background(Capsule().fill(Paleta.rellenoIntenso))
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// General › Avanzado › Diagnóstico: el detalle completo de permisos y
+/// comprobaciones, la frecuencia de consulta y los archivos de Nuvex.
+private struct AjustesDiagnostico: View {
+    @ObservedObject var modelo: VPNModel
+    @ObservedObject var borradores: BorradoresAjustes
+    @AppStorage("intervaloRevision", store: EntornoNuvex.defaults) private var intervaloRevision = 5
+
+    private var intervalos: [Int] { Array(Set([2, 5, 10, 30, 60, intervaloRevision])).sorted() }
+
+    var body: some View {
+        Form {
+            Section("Comprobaciones") {
+                ListaDiagnostico(modelo: modelo)
+            }
+            SeccionPermisosNuvex(modelo: modelo, detalleExpandido: true) { borradores.seleccion = $0 }
+            Section("Avisos") {
+                EstiloAvisos()
+                Picker("Comprobar el estado", selection: $intervaloRevision) {
+                    ForEach(intervalos, id: \.self) { segundos in Text("Cada \(segundos) s").tag(segundos) }
+                }
+                .onChange(of: intervaloRevision) { _, _ in modelo.actualizarIntervalo() }
+            }
+            Section("Archivos") {
+                LabeledContent("Registro de Nuvex") {
+                    Button("Mostrar en Consola") { Log.mostrar() }
+                }
+                LabeledContent("Archivo de conexiones") {
+                    Button("Mostrar en Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: Paths.perfiles)])
+                    }
+                    .disabled(!FileManager.default.fileExists(atPath: Paths.perfiles))
+                }
+            }
+        }
+        .formularioNuvex()
+        .navigationTitle("Diagnóstico")
+    }
+}
+
+private extension View {
+    /// El botón para volver a General está en todas las páginas, como en
+    /// Ajustes del Sistema, y solo se activa en las páginas de General ›
+    /// Avanzado. Así la barra conserva su altura y el título no se desplaza
+    /// al cambiar de página.
+    func volverAGeneral(_ borradores: BorradoresAjustes) -> some View {
+        toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button { borradores.seleccion = .general } label: { Image(systemName: "chevron.backward") }
+                    .help("Volver a General")
+                    .accessibilityLabel("Volver a General")
+                    .keyboardShortcut("[", modifiers: .command)
+                    .disabled(borradores.seleccion?.deGeneral != true)
+            }
+        }
     }
 }
 
 /// Estilo actual de los avisos de Nuvex y cómo cambiarlo.
 private struct EstiloAvisos: View {
+    /// En General solo aparece cuando hace falta hacer algo.
+    var soloSiRequiereAccion = false
     @State private var estilo: VPNNotifications.Estilo?
 
+    private var requiereAccion: Bool { estilo?.requiereAccion ?? false }
+
     var body: some View {
+        Group {
+            if !soloSiRequiereAccion || requiereAccion { contenido }
+        }
+        .task { await leer() }
+        // Al volver de Ajustes del Sistema se refleja el cambio.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await leer() }
+        }
+    }
+
+    private var contenido: some View {
         LabeledContent {
             HStack(spacing: Espacio.m) {
                 Button("Probar") { VPNNotifications.shared.prueba() }
@@ -461,8 +755,9 @@ private struct EstiloAvisos: View {
                     Label("Alertas: se quedan hasta que los cierras", systemImage: "checkmark.circle.fill")
                         .font(Tipo.nota).foregroundStyle(Paleta.exitoTexto)
                 case .banners?:
-                    Label("Banners: desaparecen a los pocos segundos", systemImage: "exclamationmark.triangle.fill")
-                        .font(Tipo.nota).foregroundStyle(Paleta.avisoTexto)
+                    // Una preferencia válida, no un problema: sin color de aviso.
+                    Label("Banners: desaparecen a los pocos segundos", systemImage: "bell.fill")
+                        .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
                 case .sinPresentacion?:
                     Label("Solo en el Centro de notificaciones", systemImage: "exclamationmark.triangle.fill")
                         .font(Tipo.nota).foregroundStyle(Paleta.avisoTexto)
@@ -474,11 +769,6 @@ private struct EstiloAvisos: View {
                 }
             }
         }
-        .task { await leer() }
-        // Al volver de Ajustes del Sistema se refleja el cambio.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await leer() }
-        }
     }
 
     private func leer() async {
@@ -487,48 +777,6 @@ private struct EstiloAvisos: View {
 }
 
 // MARK: - Actualizaciones y copias
-
-/// Fila de la barra lateral con un globo cuando hay una versión pendiente.
-private struct FilaActualizacionLateral: View {
-    let actualizaciones: Actualizaciones?
-    let seleccionada: Bool
-
-    private var colorTexto: Color {
-        Color(nsColor: seleccionada ? .alternateSelectedControlTextColor : .labelColor)
-    }
-
-    var body: some View {
-        if let actualizaciones {
-            Contenido(actualizaciones: actualizaciones, seleccionada: seleccionada)
-        } else {
-            etiqueta
-        }
-    }
-
-    private var etiqueta: some View {
-        Label { Text("Actualización de software") } icon: {
-            IconoCuadrado(simbolo: "arrow.triangle.2.circlepath", color: Paleta.neutro)
-        }
-        .foregroundStyle(colorTexto)
-    }
-
-    private struct Contenido: View {
-        @ObservedObject var actualizaciones: Actualizaciones
-        let seleccionada: Bool
-
-        private var colorTexto: Color {
-            Color(nsColor: seleccionada ? .alternateSelectedControlTextColor : .labelColor)
-        }
-
-        var body: some View {
-            Label { Text("Actualización de software") } icon: {
-                IconoCuadrado(simbolo: "arrow.triangle.2.circlepath", color: Paleta.neutro)
-            }
-            .foregroundStyle(colorTexto)
-            .badge(actualizaciones.disponible == nil && !actualizaciones.requiereAtencion ? 0 : 1)
-        }
-    }
-}
 
 private struct SeccionCopias: View {
     @ObservedObject var modelo: VPNModel
@@ -568,6 +816,7 @@ private struct SeccionCopias: View {
             HStack {
                 Button("Exportar cifradas…") { VentanaExportar.mostrar(modelo: modelo) }
                     .disabled(modelo.profiles.isEmpty)
+                Button("Importar…") { VentanaImportar.mostrar(modelo: modelo) }
                 Button("Crear copia ahora") {
                     do {
                         _ = try Migraciones.crearCopia(etiqueta: "manual", base: Preferencias.directorio,
@@ -575,7 +824,8 @@ private struct SeccionCopias: View {
                         Migraciones.rotar(base: Preferencias.directorio)
                         error = nil
                     } catch {
-                        self.error = "No se pudo crear la copia: \(error.localizedDescription)"
+                        Log.escribir("copia manual: \(error.localizedDescription)")
+                        self.error = "No se pudo crear la copia de seguridad. Comprueba que queda espacio en el disco y vuelve a intentarlo."
                     }
                     cargar()
                 }
@@ -653,12 +903,17 @@ private struct AjustesAyudante: View {
         switch modelo.ayudanteListo {
         case true?: return "Ayudante instalado"
         case false?: return modelo.profiles.isEmpty ? "Sin instalar" : "El ayudante necesita actualizarse"
-        case nil: return "Sin instalar"
+        // Sin consulta válida no se sabe si falta: no se afirma «Sin instalar».
+        case nil: return modelo.profiles.isEmpty ? "Sin instalar" : "Sin comprobar"
         }
     }
 
+    /// Hay conexiones, pero aún no se pudo consultar el ayudante.
+    private var desconocido: Bool { !noResponde && modelo.ayudanteListo == nil && !modelo.profiles.isEmpty }
+
     private var subtitulo: String {
-        if noResponde { return "macOS no permitió consultarlo. Prepáralo de nuevo; se pedirá autorización." }
+        if noResponde { return "No respondió a la consulta. Prepáralo de nuevo; macOS pedirá autorización." }
+        if desconocido { return "Nuvex aún no pudo consultarlo. Compruébalo antes de prepararlo." }
         switch modelo.ayudanteListo {
         case true?:
             let n = modelo.profiles.count
@@ -683,9 +938,14 @@ private struct AjustesAyudante: View {
                         }
                     }
                     Spacer()
-                    Button(noResponde ? "Preparar…" : modelo.ayudanteListo == true ? "Reinstalar…" : "Instalar…") { modelo.instalarAyudante() }
-                        .estiloBoton(modelo.ayudanteListo == true && !noResponde ? .secundario : .principal)
-                        .disabled(modelo.instalandoAyudante || modelo.guardandoConfiguracion || modelo.profiles.isEmpty)
+                    if desconocido {
+                        Button("Comprobar") { modelo.refrescar() }
+                            .estiloBoton(.principal)
+                    } else {
+                        Button(noResponde ? "Preparar…" : modelo.ayudanteListo == true ? "Reinstalar…" : "Instalar…") { modelo.instalarAyudante() }
+                            .estiloBoton(modelo.ayudanteListo == true && !noResponde ? .secundario : .principal)
+                            .disabled(modelo.instalandoAyudante || modelo.guardandoConfiguracion || modelo.profiles.isEmpty)
+                    }
                 }
                 .padding(.vertical, Espacio.xs)
                 if modelo.instalandoAyudante {
@@ -732,18 +992,32 @@ private struct DetalleConexion: View {
     @Binding var perfil: VPNProfile
     let alEliminar: () -> Void
     let puedeEliminar: Bool
+    @ObservedObject private var salud = SaludNuvex.shared
+    @FocusState private var foco: CampoConexion?
+    @State private var solicitudOpciones = 0
+    @State private var solicitudRemitente = 0
+    @StateObject private var verificacion = VerificacionServidor()
+    @State private var esperandoComprobacion = false
+    @State private var avisoComprobacion: String?
+    @State private var grupoDeDireccion: String?
 
     private var id: String { perfil.id }
     private var guardado: VPNProfile? { modelo.profiles.first { $0.id == id } }
     private var esNueva: Bool { guardado == nil }
     private var vpn: VPNStatus? { modelo.vpns.first { $0.id == id } }
-    private var busy: Bool { modelo.guardandoConfiguracion || modelo.instalandoAyudante }
+    private var busy: Bool { modelo.guardandoConfiguracion || modelo.instalandoAyudante || esperandoComprobacion }
 
     private var password: Binding<String> {
         Binding(get: { borradores.passwords[id] ?? "" },
                 set: { borradores.passwords[id] = $0 })
     }
     private var cambiosDePerfil: Bool { guardado.map { perfil != $0 } ?? true }
+    /// Una dirección IPv6 nueva no se guarda; la ya guardada se conserva al
+    /// cambiar otros datos (nombre, contraseña, activar o desactivar).
+    private var servidorCambiado: Bool {
+        guardado.map { IdentidadCredencial.servidorCanonico($0.server) != IdentidadCredencial.servidorCanonico(perfil.server) } ?? true
+    }
+    private var servidorIPv6Guardado: Bool { Validacion.esIPv6(guardado?.server ?? "") }
     private var hayCambios: Bool { cambiosDePerfil || !password.wrappedValue.isEmpty }
     private var usuarioCambiado: Bool { guardado.map { $0.username != perfil.username } ?? false }
     private var soloEspacios: Bool {
@@ -763,6 +1037,7 @@ private struct DetalleConexion: View {
 
     private var motivo: String? {
         if let motivo = Validacion.motivo(esNueva ? perfil.conNombreSugerido : perfil) { return motivo }
+        if Validacion.esIPv6(perfil.server), servidorCambiado { return Validacion.avisoIPv6 }
         if password.wrappedValue.isEmpty, let motivoContrasenaNueva { return motivoContrasenaNueva }
         return bloqueoPorConexion
     }
@@ -779,7 +1054,93 @@ private struct DetalleConexion: View {
     }
 
     private func guardar() {
+        leerDireccion()
+        avisoComprobacion = nil
         guard motivo == nil else { borradores.intentos.insert(id); return }
+        // Un servidor nuevo o cambiado se comprueba antes de pedir la
+        // autorización de administrador; solo un fallo seguro lo detiene.
+        guard servidorCambiado || perfil.trust != guardado?.trust, verificacion.activa else { guardarConexion(); return }
+        let servidor = perfil.server, trust = perfil.trust
+        esperandoComprobacion = true
+        Task { @MainActor in
+            let veredicto = await verificacion.confirmar(servidor: servidor, trust: trust)
+            esperandoComprobacion = false
+            // La cadena completada mientras tanto no cambia lo que se pidió.
+            completarCadena(veredicto)
+            guard perfil.server == servidor, [trust, veredicto?.trustCompletada].contains(perfil.trust) else { return }
+            if let veredicto, veredicto.bloquea {
+                avisoComprobacion = "Corrige el servidor para guardar."
+                foco = .servidor
+                return
+            }
+            if let veredicto, veredicto.pideDecision {
+                avisoComprobacion = "Indica si confías en este servidor para guardar."
+                return
+            }
+            guardarConexion()
+        }
+    }
+
+    private var claveComprobacion: String { [perfil.id, perfil.server, perfil.trust].joined(separator: "|") }
+
+    private func servidorCambio(_ anterior: String, _ nuevo: String) {
+        borradores.tocados.insert(id + ".server")
+        avisoComprobacion = nil
+        if nuevo.count - anterior.count > 1 { leerDireccion() }
+        // El intermedio completado era de otro servidor.
+        if perfil.trust.hasPrefix(VPNProfile.prefijoIntermedio) { perfil.trust = "system" }
+    }
+
+    /// Nuvex completó la cadena del servidor con un intermedio verificado
+    /// (nuevo o renovado): se guarda con la conexión. Nunca sustituye una huella.
+    private func completarCadena(_ veredicto: VeredictoServidor?) {
+        guard let completada = veredicto?.trustCompletada, perfil.confianzaAutomatica,
+              perfil.trust != completada else { return }
+        perfil.trust = completada
+    }
+
+    private func comprobarServidor() {
+        let servidor = perfil.server.trimmingCharacters(in: .whitespaces)
+        guard !Validacion.vacio(servidor), Validacion.servidorValido(servidor), !Validacion.esIPv6(servidor) else {
+            verificacion.olvidar()
+            return
+        }
+        verificacion.solicitar(servidor: servidor, trust: perfil.trust, grupo: grupoDeDireccion)
+    }
+
+    /// Igual que en el alta: una dirección pegada se queda en servidor y puerto.
+    private func leerDireccion() {
+        guard let leida = LecturaServidor.leer(perfil.server) else { return }
+        perfil.server = leida.servidor
+        if let grupo = leida.grupo, Validacion.vacio(perfil.realm) {
+            perfil.realm = grupo
+            grupoDeDireccion = grupo
+            solicitudOpciones += 1
+        }
+    }
+
+    /// La huella aceptada al guardar la conexión, mientras el formulario la conserve.
+    private var huellaGuardada: String? {
+        guard let trust = guardado?.trust, trust.hasPrefix("sha256:"), trust == perfil.trust else { return nil }
+        return String(trust.dropFirst(7))
+    }
+
+    /// Confiar en el certificado de la tarjeta; se aplica al guardar.
+    private func confiar(_ huella: String) {
+        perfil.trust = "sha256:" + huella
+        avisoComprobacion = nil
+    }
+
+    private func accionVerificacion(_ accion: VeredictoServidor.Accion) {
+        switch accion {
+        case .usarPuerto(let puerto):
+            if let direccion = DireccionServidor(perfil.server) { perfil.server = "\(direccion.host):\(puerto)" }
+        case .opciones:
+            solicitudOpciones += 1
+        }
+    }
+
+    private func guardarConexion() {
         let idGuardado = id
         modelo.guardarConexion(esNueva ? perfil.conNombreSugerido : perfil, password: password.wrappedValue) { resultado in
             guard resultado.confirmaImportacion([idGuardado]) else { return }
@@ -798,9 +1159,32 @@ private struct DetalleConexion: View {
             .barraAcciones { barraGuardado }
         .navigationTitle(perfil.name.isEmpty ? "Nueva conexión" : perfil.name)
         .onChange(of: perfil.name) { _, _ in borradores.tocados.insert(id + ".name") }
-        .onChange(of: perfil.server) { _, _ in borradores.tocados.insert(id + ".server") }
+        .onChange(of: perfil.server, servidorCambio)
+        .onChange(of: foco) { anterior, _ in if anterior == .servidor { leerDireccion() } }
+        .task(id: claveComprobacion) { comprobarServidor() }
+        .onChange(of: verificacion.estado) { _, estado in completarCadena(estado.veredicto) }
         .onChange(of: perfil.username) { _, _ in borradores.tocados.insert(id + ".username") }
         .onChange(of: perfil.trust) { _, _ in borradores.tocados.insert(id + ".trust") }
+        .onAppear { aplicarCampo(modelo.campoDestino) }
+        .onChange(of: modelo.campoDestino) { _, destino in aplicarCampo(destino) }
+    }
+
+    /// Lo pide un aviso («Completar…», «Contraseña…»): abre lo que haga falta y
+    /// deja el cursor en el campo, sin pasar por la cabecera.
+    private func aplicarCampo(_ destino: DestinoCampo?) {
+        guard let destino, destino.id == id else { return }
+        modelo.campoDestino = nil
+        switch destino.campo {
+        case .contrasena: borradores.editandoContrasena.insert(id)
+        case .opciones: solicitudOpciones += 1
+        case .remitente: solicitudRemitente += 1
+        case .nombre, .servidor, .usuario: break
+        }
+        // El campo existe tras el siguiente ciclo de presentación.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            foco = destino.campo
+        }
     }
 
     // MARK: Cabecera con estado y conexión
@@ -840,10 +1224,11 @@ private struct DetalleConexion: View {
         case .conectada: color = Paleta.exito
         case .conectando, .esperandoCodigo, .recuperando, .desconectando: color = Paleta.acento
         case .error: color = Paleta.error
-        case .sinComprobar, .caida, .faltaContrasena, .faltaConfigurar, .credencialDeOtroDestino: color = Paleta.aviso
+        case .sinComprobar, .caida, .faltaContrasena, .faltaConfigurar, .credencialDeOtroDestino,
+             .desconexionSinConfirmar: color = Paleta.aviso
         case .desconectada: color = .secondary
         }
-        return (color, efectivo.descripcion())
+        return (color, efectivo.descripcion(autoria: modelo.autorias[vpn.id]))
     }
 
     /// Misma acción que la fila del panel; en Ajustes, Conectar exige guardar
@@ -855,15 +1240,17 @@ private struct DetalleConexion: View {
             switch efectivo.accion {
             case .desconectar:
                 Button("Desconectar") { modelo.desconectar(vpn) }.estiloBoton(.secundario)
+            case .reintentarDesconexion:
+                Button("Reintentar la desconexión") { modelo.desconectar(vpn) }.estiloBoton(.secundario)
             case .ninguna:
-                Button("Desconectando…") {}.estiloBoton(.secundario).disabled(true)
+                Button(efectivo == .desconectando ? "Desconectando…" : "Comprobando…") {}.estiloBoton(.secundario).disabled(true)
             case .cancelar:
                 Button(efectivo == .recuperando ? "Cancelar reconexión" : "Cancelar") { modelo.cancelarConexion(id) }
                     .estiloBoton(.secundario)
             case .introducirCodigo:
                 Button("Código…") { VentanaCodigo.traerAlFrente(id) }.estiloBoton(.principal)
             case .comprobar:
-                Button("Comprobar estado") { modelo.refrescar() }.estiloBoton(.secundario)
+                Button("Comprobar estado") { modelo.comprobarEstado(id) }.estiloBoton(.secundario)
             case .prepararAyudante:
                 Button("Preparar ayudante…") { modelo.instalarAyudante() }.estiloBoton(.secundario)
                     .disabled(modelo.instalandoAyudante)
@@ -873,19 +1260,27 @@ private struct DetalleConexion: View {
                 if case .error(let fallo) = efectivo, fallo.permiteReintentar {
                     Button("Reintentar sin cambios") { modelo.conectar(vpn) }
                         .estiloBoton(.secundario)
-                        .disabled(hayCambios || busy || !vpn.configured || modelo.passwordStatuses[id] == .missing)
-                        .help(hayCambios ? "Guarda los cambios antes de conectar." : "Vuelve a conectar con los datos guardados.")
+                        .disabled(hayCambios || busy || !vpn.configured || modelo.passwordStatuses[id] == .missing
+                                  || servidorIPv6Guardado)
+                        .help(hayCambios ? "Guarda los cambios antes de conectar."
+                              : servidorIPv6Guardado ? Validacion.avisoIPv6 : "Vuelve a conectar con los datos guardados.")
                 }
-            case .descartar:
-                // El problema se corrige en este mismo formulario.
-                EmptyView()
             case .conectar, .reconectar, .reintentar:
                 Button(efectivo.accion == .conectar ? "Conectar" : efectivo.accion.titulo) { modelo.conectar(vpn) }
                     .estiloBoton(.principal)
-                    .disabled(hayCambios || busy || !vpn.configured || modelo.passwordStatuses[id] == .missing)
-                    .help(hayCambios ? "Guarda los cambios antes de conectar." : "")
+                    .disabled(hayCambios || busy || !vpn.configured || modelo.passwordStatuses[id] == .missing
+                              || salud.requierePermiso || servidorIPv6Guardado)
+                    .help(hayCambios ? "Guarda los cambios antes de conectar."
+                          : servidorIPv6Guardado ? Validacion.avisoIPv6
+                          : salud.requierePermiso ? "Permite primero el uso de tus contraseñas en General." : "")
             }
         }
+    }
+
+    /// Qué pasó y qué hacer, debajo del estado, cuando el último intento falló.
+    private var explicacion: String? {
+        guard !esNueva, let vpn, case .error(let fallo) = modelo.estadoEfectivo(vpn) else { return nil }
+        return fallo.detalle.isEmpty ? nil : fallo.detalle
     }
 
     // MARK: Formulario
@@ -894,16 +1289,26 @@ private struct DetalleConexion: View {
         Form {
             // La cabecera es la primera sección, como en Ayudante y Cuenta de
             // Google: se desplaza con el contenido y comparte sus márgenes.
-            Section { cabecera.padding(.vertical, Espacio.xs) }
+            Section {
+                cabecera.padding(.vertical, Espacio.xs)
+                if let explicacion {
+                    Text(explicacion).font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+            }
+            if !esNueva { AvisoCodigoCorreo(perfilID: id, servidor: guardado?.server ?? "") }
             Group {
-                Section("Servidor") {
+                Section {
                     TextField(esNueva ? "Nombre (opcional)" : "Nombre", text: $perfil.name,
                               prompt: Text(esNueva ? perfil.conNombreSugerido.name : "Oficina"))
+                        .focused($foco, equals: .nombre)
                     if !esNueva && aviso("name") && Validacion.vacio(perfil.name) {
                         AvisoCampo("Ponle un nombre para reconocerla en la barra de menús.")
                     }
                     TextField("Servidor", text: $perfil.server, prompt: Text("vpn.empresa.com"))
                         .textContentType(.URL)
+                        .focused($foco, equals: .servidor)
                     if aviso("server") {
                         if perfil.enabled && Validacion.vacio(perfil.server) {
                             AvisoCampo("Indica el servidor Fortinet y, si corresponde, el puerto.")
@@ -912,19 +1317,25 @@ private struct DetalleConexion: View {
                             AvisoCampo("Escribe una dirección como vpn.empresa.com. Añade :puerto solo si te lo indicaron.")
                         }
                     }
-                }
-                Section {
+                    // Sin esperar a que se toque el campo: una conexión guardada
+                    // o importada con IPv6 no puede conectar.
+                    if Validacion.esIPv6(perfil.server)
+                        && Validacion.servidorValido(perfil.server.trimmingCharacters(in: .whitespaces)) {
+                        AvisoCampo(Validacion.avisoIPv6)
+                    }
+                    EstadoServidorVista(estado: verificacion.estado, huellaGuardada: huellaGuardada,
+                                        alAccion: accionVerificacion, alConfiar: confiar)
                     TextField("Usuario", text: $perfil.username, prompt: Text("usuario"))
                         .textContentType(.username)
+                        .focused($foco, equals: .usuario)
                     if aviso("username") && perfil.enabled && Validacion.vacio(perfil.username) {
                         AvisoCampo("Indica el usuario de esta VPN.")
                     }
                     filaContrasena
-                } header: {
-                    Text("Cuenta")
                 }
-                SeccionCodigoCorreo(perfilID: id, perfilGuardado: !esNueva)
-                OpcionesServidor(perfil: $perfil)
+                SeccionCodigoCorreo(perfilID: id, perfilGuardado: !esNueva, servidor: guardado?.server ?? "",
+                                    solicitudRemitente: solicitudRemitente)
+                OpcionesServidor(perfil: $perfil, solicitud: solicitudOpciones, grupoDeDireccion: grupoDeDireccion)
                 Section {
                     Toggle("Mostrar en la barra de menús", isOn: $perfil.enabled)
                 } footer: {
@@ -932,10 +1343,15 @@ private struct DetalleConexion: View {
                         .foregroundStyle(Paleta.textoSecundario)
                 }
                 Section {
-                    Button(esNueva ? "Descartar conexión" : "Eliminar conexión…", role: .destructive, action: alEliminar)
-                        .estiloBoton(.destructivo)
-                        .disabled(!puedeEliminar)
-                        .help(puedeEliminar ? "" : "Desconecta las VPN activas para eliminar conexiones.")
+                    HStack {
+                        Spacer()
+                        Button(esNueva ? "Descartar conexión" : "Eliminar conexión…", role: .destructive, action: alEliminar)
+                            .estiloBoton(.destructivo)
+                            .disabled(!puedeEliminar)
+                            .help(puedeEliminar ? "" : "Desconecta las VPN activas para eliminar conexiones.")
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
                 }
             }
             .disabled(busy)
@@ -950,6 +1366,7 @@ private struct DetalleConexion: View {
         if editando {
             SecureField("Contraseña", text: password,
                         prompt: Text(esNueva || modelo.passwordStatuses[id] == .missing ? "Contraseña de la VPN" : "Nueva contraseña"))
+                .focused($foco, equals: .contrasena)
             estadoCredencial
             if borradores.editandoContrasena.contains(id) && !esNueva && !necesitaContrasena {
                 Button("Conservar la contraseña guardada") {
@@ -959,11 +1376,12 @@ private struct DetalleConexion: View {
                 .buttonStyle(.link)
             }
         } else {
-            LabeledContent("Contraseña") {
-                HStack(spacing: Espacio.m) {
-                    estadoCredencial
-                    Button("Cambiar…") { borradores.editandoContrasena.insert(id) }
-                }
+            // Como en el prototipo: el estado bajo «Contraseña» y Cambiar… a la derecha.
+            LabeledContent {
+                Button("Cambiar…") { borradores.editandoContrasena.insert(id) }
+            } label: {
+                Text("Contraseña")
+                estadoCredencial
             }
         }
     }
@@ -980,8 +1398,11 @@ private struct DetalleConexion: View {
             Label(motivoContrasenaNueva, systemImage: "key.fill").foregroundStyle(Paleta.avisoTexto)
         } else if !esNueva {
             switch modelo.passwordStatuses[id] {
+            case .saved where salud.requierePermiso:
+                Label("Esperando tu permiso", systemImage: "key.fill")
+                    .foregroundStyle(Paleta.avisoTexto)
             case .saved:
-                Label("En el Llavero", systemImage: "checkmark.circle.fill")
+                Label("Guardada en el Llavero", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(Paleta.textoSecundario)
                     .symbolRenderingMode(.multicolor)
             case .missing:
@@ -1024,6 +1445,14 @@ private struct DetalleConexion: View {
             } else if modelo.instalandoAyudante {
                 HStack(spacing: Espacio.s) { ProgressView().controlSize(.small); Text("Esperando la autorización de macOS…") }
                     .foregroundStyle(Paleta.textoSecundario)
+            } else if esperandoComprobacion {
+                HStack(spacing: Espacio.s) {
+                    ProgressView().controlSize(.small)
+                    Text("Comprobando el servidor antes de guardar…")
+                }
+                .foregroundStyle(Paleta.textoSecundario)
+            } else if let avisoComprobacion {
+                Label(avisoComprobacion, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Paleta.avisoTexto)
             } else if borradores.intentos.contains(id), let motivo {
                 Label(motivo, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Paleta.avisoTexto)
             } else if !hayCambios, let resumen = modelo.resumenGuardado, resumen.hayProblemas {

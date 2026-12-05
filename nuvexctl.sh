@@ -9,32 +9,29 @@ PYTHON="/usr/bin/python3"
 ENGINE_SOURCE="${SCRIPT_DIR}/openfortivpn"
 SSL_SOURCE="${SCRIPT_DIR}/libssl.3.dylib"
 CRYPTO_SOURCE="${SCRIPT_DIR}/libcrypto.3.dylib"
-CA_SOURCE="${SCRIPT_DIR}/prepa-ca-bundle.pem"
 INSTALLED_RESOURCES="/Applications/Nuvex.app/Contents/Resources"
 if [ ! -x "$ENGINE_SOURCE" ]; then
   ENGINE_SOURCE="${SCRIPT_DIR}/Nuvex/Nuvex.app/Contents/Resources/openfortivpn"
   SSL_SOURCE="${SCRIPT_DIR}/Nuvex/Nuvex.app/Contents/Resources/libssl.3.dylib"
   CRYPTO_SOURCE="${SCRIPT_DIR}/Nuvex/Nuvex.app/Contents/Resources/libcrypto.3.dylib"
-  CA_SOURCE="${SCRIPT_DIR}/Nuvex/Resources/prepa-ca-bundle.pem"
 fi
 if [ ! -x "$ENGINE_SOURCE" ]; then
   ENGINE_SOURCE="${SCRIPT_DIR}/vendor/openfortivpn/openfortivpn"
 fi
-if { [ ! -x "$ENGINE_SOURCE" ] || [ ! -r "$SSL_SOURCE" ] \
-     || [ ! -r "$CRYPTO_SOURCE" ] || [ ! -r "$CA_SOURCE" ]; } \
+if { [ ! -x "$ENGINE_SOURCE" ] || [ ! -r "$SSL_SOURCE" ] || [ ! -r "$CRYPTO_SOURCE" ]; } \
    && [ -x "$INSTALLED_RESOURCES/openfortivpn" ] \
    && [ -r "$INSTALLED_RESOURCES/libssl.3.dylib" ] \
-   && [ -r "$INSTALLED_RESOURCES/libcrypto.3.dylib" ] \
-   && [ -r "$INSTALLED_RESOURCES/prepa-ca-bundle.pem" ]; then
+   && [ -r "$INSTALLED_RESOURCES/libcrypto.3.dylib" ]; then
   ENGINE_SOURCE="$INSTALLED_RESOURCES/openfortivpn"
   SSL_SOURCE="$INSTALLED_RESOURCES/libssl.3.dylib"
   CRYPTO_SOURCE="$INSTALLED_RESOURCES/libcrypto.3.dylib"
-  CA_SOURCE="$INSTALLED_RESOURCES/prepa-ca-bundle.pem"
 fi
+# El sondeo viaja junto al motor y usa su mismo OpenSSL.
+SONDEO_SOURCE="$(dirname "$ENGINE_SOURCE")/nuvex-sondeo"
 ENGINE_DIR="/Library/PrivilegedHelperTools/Nuvex"
 ENGINE="${ENGINE_DIR}/openfortivpn"
 HELPER="${ENGINE_DIR}/helper-$(id -u)"
-HELPER_VERSION=3
+HELPER_VERSION=4
 INSTALLER_SCRIPT="${SCRIPT_DIR}/install_helper.applescript"
 if [ ! -r "$INSTALLER_SCRIPT" ]; then
   INSTALLER_SCRIPT="${SCRIPT_DIR}/Nuvex/scripts/install_helper.applescript"
@@ -129,23 +126,21 @@ helper_components_current() {
   [ "$(stat -f '%Lp' "$ENGINE")" = 755 ] || return 1
   [ "$(sed -n '2s/^# config-sha256: //p' "$HELPER")" = "$(config_hash)" ] || return 1
   [ "$(sed -n '3s/^# engine-sha256: //p' "$HELPER")" = "$(source_hash)" ] || return 1
-  [ -r "$CA_SOURCE" ] && [ -r "$SSL_SOURCE" ] && [ -r "$CRYPTO_SOURCE" ] || return 1
-  [ "$(sed -n '4s/^# ca-sha256: //p' "$HELPER")" = "$(file_hash "$CA_SOURCE")" ] || return 1
-  [ "$(sed -n '5s/^# ssl-sha256: //p' "$HELPER")" = "$(file_hash "$SSL_SOURCE")" ] || return 1
-  [ "$(sed -n '6s/^# crypto-sha256: //p' "$HELPER")" = "$(file_hash "$CRYPTO_SOURCE")" ] || return 1
+  [ -r "$SSL_SOURCE" ] && [ -r "$CRYPTO_SOURCE" ] || return 1
+  [ "$(sed -n '4s/^# ssl-sha256: //p' "$HELPER")" = "$(file_hash "$SSL_SOURCE")" ] || return 1
+  [ "$(sed -n '5s/^# crypto-sha256: //p' "$HELPER")" = "$(file_hash "$CRYPTO_SOURCE")" ] || return 1
   [ -x "$ENGINE" ] || return 1
   [ "$(file_hash "$ENGINE")" = "$(source_hash)" ] || return 1
-  for component in prepa-ca-bundle.pem libssl.3.dylib libcrypto.3.dylib; do
+  for component in libssl.3.dylib libcrypto.3.dylib; do
     [ -f "$ENGINE_DIR/$component" ] && [ ! -L "$ENGINE_DIR/$component" ] || return 1
   done
-  [ "$(file_hash "$ENGINE_DIR/prepa-ca-bundle.pem")" = "$(file_hash "$CA_SOURCE")" ] || return 1
   [ "$(file_hash "$ENGINE_DIR/libssl.3.dylib")" = "$(file_hash "$SSL_SOURCE")" ] || return 1
   [ "$(file_hash "$ENGINE_DIR/libcrypto.3.dylib")" = "$(file_hash "$CRYPTO_SOURCE")" ]
 }
 
 helper_is_current() {
   helper_components_current || return 1
-  [ "$(sed -n '7s/^# helper-version: //p' "$HELPER")" = "$HELPER_VERSION" ]
+  [ "$(sed -n '6s/^# helper-version: //p' "$HELPER")" = "$HELPER_VERSION" ]
 }
 
 require_profile() {
@@ -155,9 +150,6 @@ require_profile() {
   [ -n "$(profile "$1" server)" ] || die "falta el servidor de $1"
   [ -x "$ENGINE_SOURCE" ] || die "falta el motor VPN incluido; ejecuta build.sh"
   [ -r "$SSL_SOURCE" ] && [ -r "$CRYPTO_SOURCE" ] || die "faltan las bibliotecas TLS incluidas"
-  if [ "$(profile "$1" trust)" = bundle ]; then
-    [ -r "$CA_SOURCE" ] || die "falta el certificado CA de Prepa"
-  fi
 }
 
 # Tres resultados distintos: sin ayudante (primer uso, ningún túnel posible),
@@ -190,20 +182,30 @@ profile_engine_args() {
   [ "$(profile "$p" manageRoutes)" = true ] || printf '%s\n' '--no-routes'
   [ "$(profile "$p" manageDNS)" = true ] || printf '%s\n' '--no-dns'
   case "$trust" in
-    bundle) printf '%s\n' "--ca-file=${ENGINE_DIR}/prepa-ca-bundle.pem" ;;
     sha256:*) printf '%s\n' "--trusted-cert=${trust#sha256:}" ;;
     system) printf '%s\n' '--ca-file=/etc/ssl/cert.pem' ;;
+    # El ayudante escribe ese archivo antes de cada conexión: las autoridades
+    # del sistema de ese momento más el intermedio guardado con la conexión.
+    intermediate:*) printf '%s\n' "--ca-file=$(profile_state_dir "$p")/autoridades.pem" ;;
   esac
   printf '%s\n' "$server"
 }
 
+# Un intermedio guardado llega al motor solo si OpenSSL confirma que no es su
+# propio emisor, que es una autoridad y que llega a una raíz del sistema. Lo
+# que comprueba nuvexconfig.py es solo su forma.
+intermediate_ok() {
+  [ -x "$SONDEO_SOURCE" ] || return 1
+  /usr/bin/env -i "$SONDEO_SOURCE" --ca-file /etc/ssl/cert.pem --comprobar-intermedio "$1" >/dev/null 2>&1
+}
+
 cmd_gen_helper() {
-  local out="${1:-/tmp/nuvex-helper}" p a
+  local out="${1:-/tmp/nuvex-helper}" p a trust
   [ -x "$ENGINE_SOURCE" ] || die "falta compilar openfortivpn"
   for p in $PROFILES; do profile_enabled "$p" && require_profile "$p"; done
   {
-    printf '#!/bin/bash\n# config-sha256: %s\n# engine-sha256: %s\n# ca-sha256: %s\n# ssl-sha256: %s\n# crypto-sha256: %s\n# helper-version: %s\n' \
-      "$(config_hash)" "$(source_hash)" "$(file_hash "$CA_SOURCE")" \
+    printf '#!/bin/bash\n# config-sha256: %s\n# engine-sha256: %s\n# ssl-sha256: %s\n# crypto-sha256: %s\n# helper-version: %s\n' \
+      "$(config_hash)" "$(source_hash)" \
       "$(file_hash "$SSL_SOURCE")" "$(file_hash "$CRYPTO_SOURCE")" "$HELPER_VERSION"
     printf 'PROFILE_IDS=%s\n' "$(shq "$PROFILES")"
     cat <<'HEAD'
@@ -216,17 +218,54 @@ HEAD
     cat <<'HEAD'
   *) exit 2 ;;
 esac
-case "$ACTION" in start|stop|status|ip|list-status) ;; *) exit 2 ;; esac
+case "$ACTION" in start|stop|status|ip|list-status) ;; launch-locked|stop-locked|forget-locked)
+  # Pasos internos: solo los lanza este mismo ayudante bajo lockf. sudo
+  # descarta NUVEX_BLOQUEO del entorno de quien lo invoca.
+  [ "${NUVEX_BLOQUEO:-}" = 1 ] || exit 2
+  case "$(ps -p "$PPID" -o comm= 2>/dev/null || true)" in */lockf|lockf) ;; *) exit 2 ;; esac ;;
+  *) exit 2 ;;
+esac
 ENGINE='/Library/PrivilegedHelperTools/Nuvex/openfortivpn'
 STATE="/var/run/nuvex/$(id -u "${SUDO_USER:-root}")/${PROFILE}"
 # SUDO_USER se establece por sudo; rechazar cualquier invocacion directa de root.
 [ -n "${SUDO_USER:-}" ] || exit 2
 PIDFILE="${STATE}/openfortivpn.pid"
-LOGFILE="${STATE}/openfortivpn.log"
+LOCK="${STATE}/operacion.lock"
+# Identidad del intento que pidió la app: permite cancelar justo ese intento,
+# también si la cancelación llega antes de que el inicio tome el bloqueo.
+TOKEN="${3:-}"
+case "$ACTION" in
+  start|stop)
+    case "$TOKEN" in
+      '') ;;
+      *[!A-Za-z0-9-]*) exit 2 ;;
+      *) [ "${#TOKEN}" -ge 8 ] && [ "${#TOKEN}" -le 64 ] || exit 2 ;;
+    esac ;;
+esac
+# Una sola orden de inicio o detención por cuenta y conexión a la vez. lockf
+# usa un bloqueo del núcleo sobre un archivo estable: se libera solo si el
+# proceso termina y no lo heredan el motor ni sus hijos. Dos inicios no
+# arrancan dos motores, y una detención espera a que el inicio en curso deje su
+# motor reconocible antes de buscarlo.
+with_lock() {
+  local status=0
+  mkdir -p "$STATE"
+  chmod 700 "$STATE"
+  /usr/bin/lockf -k -t 30 "$LOCK" /usr/bin/env NUVEX_BLOQUEO=1 /bin/bash "$0" "$PROFILE" "$@" || status=$?
+  if [ "$status" = 75 ]; then
+    echo 'otra operación sobre esta VPN sigue en curso' >&2
+    return 7
+  fi
+  return "$status"
+}
+# PIDFILE: «PID [TOKEN]». Cada motor escribe en su propio registro, así un
+# intento nunca lee el «Tunnel is up» de otro.
+registered() { [ -r "$PIDFILE" ] && cat "$PIDFILE" || true; }
+log_of() { printf '%s/motor.%s.log\n' "$STATE" "$1"; }
 live_pid() {
   [ -r "$PIDFILE" ] || return 1
   local pid command
-  pid=$(cat "$PIDFILE")
+  pid=$(registered); pid="${pid%% *}"
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$pid" 2>/dev/null || return 1
   command=$(ps -p "$pid" -o command= 2>/dev/null || true)
@@ -236,9 +275,9 @@ if [ "$ACTION" = list-status ] && [ "$PROFILE" = __all__ ]; then
   for item in $PROFILE_IDS; do
     STATE="/var/run/nuvex/$(id -u "$SUDO_USER")/${item}"
     PIDFILE="${STATE}/openfortivpn.pid"
-    LOGFILE="${STATE}/openfortivpn.log"
     pid=$(live_pid) || continue
-    [ -r "$LOGFILE" ] && grep -q 'Tunnel is up and running\.' "$LOGFILE" || continue
+    log=$(log_of "$pid")
+    [ -r "$log" ] && grep -q 'Tunnel is up and running\.' "$log" || continue
     printf '%s %s\n' "$item" "$pid"
   done
   exit 0
@@ -246,12 +285,30 @@ fi
 [ "$ACTION" != list-status ] || exit 2
 if [ "$ACTION" = status ]; then
   pid=$(live_pid) || exit 1
-  [ -r "$LOGFILE" ] && grep -q 'Tunnel is up and running\.' "$LOGFILE" || exit 1
+  log=$(log_of "$pid")
+  [ -r "$log" ] && grep -q 'Tunnel is up and running\.' "$log" || exit 1
   printf '%s\n' "$pid"
   exit 0
 fi
 if [ "$ACTION" = ip ]; then exit 0; fi
 if [ "$ACTION" = stop ]; then
+  with_lock stop-locked "$TOKEN"
+  exit $?
+fi
+if [ "$ACTION" = forget-locked ]; then
+  # Solo se olvida el registro del intento que termina, no el de uno posterior.
+  [ "$(registered)" = "${3:-}" ] && rm -f "$PIDFILE"
+  exit 0
+fi
+if [ "$ACTION" = stop-locked ]; then
+  find "$STATE" -maxdepth 1 -name 'cancelado.*' -mmin +10 -delete 2>/dev/null || true
+  if [ -n "$TOKEN" ]; then
+    # Cancelar un intento concreto: si aún no arrancó, ya no arrancará; si
+    # arrancó, se detiene solo si es ese intento.
+    (umask 077; : > "${STATE}/cancelado.${TOKEN}")
+    actual=$(registered)
+    [ "${actual#* }" = "$TOKEN" ] || exit 0
+  fi
   pid=$(live_pid) || exit 0
   kill "$pid"
   for i in {1..10}; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
@@ -259,53 +316,148 @@ if [ "$ACTION" = stop ]; then
   rm -f "$PIDFILE"
   exit 0
 fi
+if [ "$ACTION" = start ]; then
+  # El PID vuelve desde la propia operación bloqueada, por un archivo de esta
+  # solicitud: leer PIDFILE después podría devolver el de otro intento.
+  request="${TOKEN:-local-$$}"
+  launched="${STATE}/lanzado.${request}"
+  with_lock launch-locked "$request" "$TOKEN" || exit $?
+  # «PID hora-de-inicio», ambos tomados bajo el bloqueo.
+  launch=$(cat "$launched" 2>/dev/null || true)
+  rm -f "$launched"
+  pid="${launch%% *}"
+  started="${launch#* }"
+  [ "$started" != "$launch" ] || started=''
+  case "$pid" in ''|*[!0-9]*) echo 'el motor no se registró' >&2; exit 5 ;; esac
+  mine="$pid${TOKEN:+ $TOKEN}"
+  # PID y ruta no bastan: otro motor puede heredar un PID reciclado. La hora
+  # de inicio, leída al registrarlo, completa su identidad.
+  LOGFILE=$(log_of "$pid")
+  forget() { with_lock forget-locked "$mine" || true; }
+  # Sigue siendo este intento: registrado, vivo y con la ruta del motor.
+  still_mine() {
+    [ "$(registered)" = "$mine" ] || return 1
+    [ -n "$started" ] && [ "$(ps -p "$pid" -o lstart= 2>/dev/null || true)" = "$started" ] || return 1
+    case "$(ps -p "$pid" -o state=,command= 2>/dev/null | sed 's/^ *//' || true)" in
+      Z*) return 1 ;;
+      *" ${ENGINE}"*) return 0 ;;
+      *) return 1 ;;
+    esac
+  }
+  # Un PID ajeno reciclado nunca se toca: solo se detiene el motor.
+  stop_mine() {
+    [ -n "$started" ] && [ "$(ps -p "$pid" -o lstart= 2>/dev/null || true)" = "$started" ] || return 0
+    case "$(ps -p "$pid" -o command= 2>/dev/null || true)" in "${ENGINE}"*) kill "$pid" 2>/dev/null || true ;; esac
+  }
+  asked=0
+  for i in {1..300}; do
+    if [ "$asked" = 0 ] && grep -q 'NUVEX_OTP_REQUIRED' "$LOGFILE" 2>/dev/null; then
+      printf 'NUVEX_OTP_REQUIRED\n' >&2
+      asked=1
+    fi
+    if ! still_mine; then
+      if [ "$(registered)" != "$mine" ]; then
+        # Ya no está registrado: nadie más podría detenerlo.
+        stop_mine
+        echo 'el intento se detuvo' >&2
+        exit 5
+      fi
+      if grep -q 'Gateway certificate validation failed' "$LOGFILE" 2>/dev/null; then
+        printf 'NUVEX_TLS_VERIFY_FAILED\n' >&2
+      fi
+      tail -n 8 "$LOGFILE" >&2 2>/dev/null || true
+      forget
+      exit 5
+    fi
+    if grep -q 'Tunnel is up and running\.' "$LOGFILE" 2>/dev/null; then exit 0; fi
+    sleep 1
+  done
+  echo 'la VPN no establecio el tunel en 300 segundos' >&2
+  stop_mine
+  forget
+  exit 5
+fi
+# launch-locked: con el bloqueo tomado, arranca el motor y lo registra.
+# La solicitud y el intento viajan por separado: el identificador interno de
+# una solicitud sin intento nunca se confunde con un intento de la app.
+request="${3:-}"
+TOKEN="${4:-}"
+case "$request" in ''|*[!A-Za-z0-9-]*) exit 2 ;; esac
+case "$TOKEN" in *[!A-Za-z0-9-]*) exit 2 ;; esac
+find "$STATE" -maxdepth 1 \( -name 'cancelado.*' -o -name 'lanzado.*' \) -mmin +10 -delete 2>/dev/null || true
+if [ -n "$TOKEN" ] && [ -e "${STATE}/cancelado.${TOKEN}" ]; then
+  rm -f "${STATE}/cancelado.${TOKEN}"
+  echo 'intento cancelado' >&2
+  exit 8
+fi
 if live_pid >/dev/null 2>&1; then echo 'la VPN ya esta activa' >&2; exit 6; fi
-mkdir -p "$STATE"
-chmod 700 "$STATE"
-rm -f "$PIDFILE" "$LOGFILE"
+rm -f "$PIDFILE" "${STATE}"/motor.*.log "${STATE}/openfortivpn.log"
+LOGFILE="${STATE}/arranque.log"
+rm -f "$LOGFILE"
 (umask 077; : > "$LOGFILE")
 IFS= read -r PASSWORD || exit 3
 [ -n "$PASSWORD" ] || exit 3
 HEAD
+    printf "INTERMEDIO=''\n"
     printf 'case "$PROFILE" in\n'
     for p in $PROFILES; do
       if ! profile_enabled "$p"; then
         printf '  %s) echo "perfil desactivado" >&2; exit 2 ;;\n' "$p"
         continue
       fi
-      printf '  %s) set --' "$p"
+      trust=$(profile "$p" trust)
+      if [[ "$trust" == intermediate:* ]] && ! intermediate_ok "${trust#intermediate:}"; then
+        # Solo esta conexión queda fuera; las demás se siguen preparando.
+        printf '  %s) echo "el certificado intermedio guardado ya no es válido; abre la conexión en Ajustes" >&2; exit 2 ;;\n' "$p"
+        continue
+      fi
+      printf '  %s)' "$p"
+      case "$trust" in intermediate:*) printf ' INTERMEDIO=%s;' "$(shq "${trust#intermediate:}")" ;; esac
+      printf ' set --'
       while IFS= read -r a; do printf ' %s' "$(shq "$a")"; done < <(profile_engine_args "$p")
       printf ' ;;\n'
     done
     printf 'esac\n'
+    cat <<'CA'
+if [ -n "$INTERMEDIO" ]; then
+  # Autoridades del sistema de hoy más el intermedio que el servidor no envía.
+  # Sin PARTIAL_CHAIN, el motor sigue exigiendo llegar a una raíz del sistema.
+  CA_FILE="${STATE}/autoridades.pem"
+  { cat /etc/ssl/cert.pem
+    printf '%s\n' '-----BEGIN CERTIFICATE-----'
+    printf '%s\n' "$INTERMEDIO" | /usr/bin/fold -w 64
+    printf '%s\n' '-----END CERTIFICATE-----'
+  } > "${CA_FILE}.nuevo" && /bin/mv -f "${CA_FILE}.nuevo" "$CA_FILE" \
+    || { echo 'no se pudieron preparar las autoridades del servidor' >&2; exit 4; }
+fi
+CA
     cat <<'TAIL'
 # La contraseña y el código viajan por stdin, nunca en argumentos ni logs.
 { printf '%s\n' "$PASSWORD"; cat; } 2>/dev/null | /usr/bin/nohup "$ENGINE" "$@" >"$LOGFILE" 2>&1 &
 pid=$!
-printf '%s\n' "$pid" > "$PIDFILE"
 unset PASSWORD
-asked=0
-for i in {1..300}; do
-  if [ "$asked" = 0 ] && grep -q 'NUVEX_OTP_REQUIRED' "$LOGFILE"; then
-    printf 'NUVEX_OTP_REQUIRED\n' >&2
-    asked=1
-  fi
-  if grep -q 'Tunnel is up and running\.' "$LOGFILE"; then exit 0; fi
-  state=$(ps -p "$pid" -o state= 2>/dev/null | tr -d '[:space:]' || true)
-  if ! kill -0 "$pid" 2>/dev/null || [ "${state#Z}" != "$state" ]; then
-    if grep -q 'Gateway certificate validation failed' "$LOGFILE"; then
-      printf 'NUVEX_TLS_VERIFY_FAILED\n' >&2
-    fi
-    tail -n 8 "$LOGFILE" >&2
-    rm -f "$PIDFILE"
-    exit 5
-  fi
-  sleep 1
+# Se libera el bloqueo solo cuando el motor ya es reconocible por live_pid
+# (nohup ya lo ejecutó); si no llega a serlo, se detiene.
+for i in {1..50}; do
+  case "$(ps -p "$pid" -o command= 2>/dev/null || true)" in "${ENGINE}"*) break ;; esac
+  kill -0 "$pid" 2>/dev/null || break
+  sleep 0.1
 done
-echo 'la VPN no establecio el tunel en 300 segundos' >&2
-kill "$pid" 2>/dev/null || true
-rm -f "$PIDFILE"
-exit 5
+case "$(ps -p "$pid" -o command= 2>/dev/null || true)" in
+  "${ENGINE}"*) ;;
+  *)
+    if kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null || true
+      echo 'el motor no arrancó' >&2
+      exit 5
+    fi
+    ;;
+esac
+# El descriptor del motor sigue abierto: renombrar no corta su registro.
+mv -f "$LOGFILE" "$(log_of "$pid")"
+printf '%s\n' "$pid${TOKEN:+ $TOKEN}" > "$PIDFILE"
+printf '%s %s\n' "$pid" "$(ps -p "$pid" -o lstart= 2>/dev/null || true)" > "${STATE}/lanzado.${request}"
+exit 0
 TAIL
   } > "$out"
   chmod 755 "$out"
@@ -403,7 +555,6 @@ cmd_install_helper() {
   cp "$ENGINE_SOURCE" "$temp/openfortivpn"
   cp "$SSL_SOURCE" "$temp/libssl.3.dylib"
   cp "$CRYPTO_SOURCE" "$temp/libcrypto.3.dylib"
-  cp "$CA_SOURCE" "$temp/prepa-ca-bundle.pem"
 
   {
     printf '#!/bin/bash\nset -euo pipefail\n'
@@ -442,12 +593,12 @@ fi
 ROOT_STAGE=$(mktemp -d /private/var/tmp/nuvex-stage.XXXXXX)
 chmod 700 "$ROOT_STAGE"
 trap 'rm -rf "$ROOT_STAGE"' EXIT
-for component in openfortivpn helper libssl.3.dylib libcrypto.3.dylib prepa-ca-bundle.pem; do
+for component in openfortivpn helper libssl.3.dylib libcrypto.3.dylib; do
   [ -f "$STAGE/$component" ] && [ ! -L "$STAGE/$component" ] || exit 1
   /usr/bin/install -o root -g wheel -m 600 "$STAGE/$component" "$ROOT_STAGE/$component"
 done
 INSTALL
-    for file in openfortivpn helper libssl.3.dylib libcrypto.3.dylib prepa-ca-bundle.pem; do
+    for file in openfortivpn helper libssl.3.dylib libcrypto.3.dylib; do
       digest=$(shasum -a 256 "$temp/$file" | awk '{print $1}')
       printf '[ "$(/usr/bin/shasum -a 256 "$ROOT_STAGE/%s" | /usr/bin/awk '\''{print $1}'\'')" = %s ] || exit 1\n' \
         "$file" "$(shq "$digest")"
@@ -635,7 +786,7 @@ if [ "$HELPER_ONLY" = true ]; then
   [ "$(/usr/bin/stat -f '%u' "$HELPER")" = 0 ] || exit 1
   [ "$(/usr/bin/sed -n '2s/^# config-sha256: //p' "$HELPER")" = \
     "$(/usr/bin/sed -n '2s/^# config-sha256: //p' "$ROOT_STAGE/helper")" ] || exit 1
-  for component in openfortivpn libssl.3.dylib libcrypto.3.dylib prepa-ca-bundle.pem; do
+  for component in openfortivpn libssl.3.dylib libcrypto.3.dylib; do
     [ -f "$TARGET/$component" ] && [ ! -L "$TARGET/$component" ] || exit 1
     /usr/bin/cmp -s "$TARGET/$component" "$ROOT_STAGE/$component" || exit 1
   done
@@ -697,7 +848,8 @@ RESTORE_ON_EXIT=false
 /usr/bin/install -o root -g wheel -m 755 "$ROOT_STAGE/helper" "$HELPER"
 /usr/bin/install -o root -g wheel -m 644 "$ROOT_STAGE/libssl.3.dylib" "$TARGET/libssl.3.dylib"
 /usr/bin/install -o root -g wheel -m 644 "$ROOT_STAGE/libcrypto.3.dylib" "$TARGET/libcrypto.3.dylib"
-/usr/bin/install -o root -g wheel -m 644 "$ROOT_STAGE/prepa-ca-bundle.pem" "$TARGET/prepa-ca-bundle.pem"
+# Nuvex 4 ya no usa el certificado incluido de versiones anteriores.
+/bin/rm -f "$TARGET/prepa-ca-bundle.pem"
 write_rule
 finish_installation
 INSTALL
@@ -740,8 +892,19 @@ cmd_connect() {
   require_profile "$p"
   helper_is_current || die "instala o actualiza el ayudante desde Configuración"
   if [ "${2:-}" = '--password-stdin' ]; then
-    "$PYTHON" "$CONNECT_TOOL" "$HELPER" "$p" app
+    # `--intento ID` identifica el intento para poder cancelarlo con `stop`.
+    if [ "${3:-}" = '--intento' ]; then
+      valid_attempt "${4:-}" || die "identificador de intento no válido"
+      "$PYTHON" "$CONNECT_TOOL" "$HELPER" "$p" app "$4"
+    else
+      "$PYTHON" "$CONNECT_TOOL" "$HELPER" "$p" app
+    fi
   else
+    # Desde Nuvex 4 las contraseñas están cifradas en el almacén de la app y
+    # la copia del Llavero puede estar desfasada: probarla podría bloquear la
+    # cuenta por intentos fallidos.
+    [ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/nuvex/secretos.json" ] ||
+      die "las contraseñas de Nuvex están cifradas en la app; conecta con «nuvex conectar» o desde la app"
     password=$(security find-generic-password -s "$(profile_keychain "$p")" -a "$(profile "$p" username)" -w) || die "falta la contraseña en el Llavero"
     [ -n "$password" ] || die "contraseña vacía"
     printf '%s\n' "$password" | "$PYTHON" "$CONNECT_TOOL" "$HELPER" "$p" terminal
@@ -750,10 +913,21 @@ cmd_connect() {
   printf 'conectada\n'
 }
 
+valid_attempt() {
+  case "$1" in ''|*[!A-Za-z0-9-]*) return 1 ;; esac
+  [ "${#1}" -ge 8 ] && [ "${#1}" -le 64 ]
+}
+
 cmd_stop() {
   valid_profile "$1" || die "perfil desconocido"
   [ -x "$HELPER" ] || die "falta el ayudante"
-  sudo -n "$HELPER" "$1" stop
+  if [ "${2:-}" = '--intento' ]; then
+    # Cancela solo ese intento, aunque su inicio aún no haya llegado al ayudante.
+    valid_attempt "${3:-}" || die "identificador de intento no válido"
+    sudo -n "$HELPER" "$1" stop "$3"
+  else
+    sudo -n "$HELPER" "$1" stop
+  fi
   printf 'desconectada\n'
 }
 
@@ -761,7 +935,7 @@ case "${1:-list}" in
   list) cmd_list ;;
   config) shift; cmd_config "$@" ;;
   connect) shift; [ $# -ge 1 ] || die "falta perfil"; cmd_connect "$@" ;;
-  stop) shift; [ $# -ge 1 ] || die "falta perfil"; cmd_stop "$1" ;;
+  stop) shift; [ $# -ge 1 ] || die "falta perfil"; cmd_stop "$@" ;;
   gen-helper) cmd_gen_helper "${2:-/tmp/nuvex-helper}" ;;
   install-helper) shift; cmd_install_helper "${1:-}" ;;
   *) die "comando desconocido" ;;

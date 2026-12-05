@@ -82,7 +82,7 @@ struct ActualizacionSoftwareView: View {
                 }
             }
             if let notas = notasInstaladas, !notas.isEmpty {
-                DisclosureGroup("Detalles de esta versión") {
+                Desplegable("Detalles de esta versión") {
                     NotasVersion(texto: notas)
                         .padding(.top, Espacio.m)
                 }

@@ -7,6 +7,40 @@ import SwiftUI
 /// No ejecuta el motor ni lee el Llavero.
 @MainActor
 enum Captura {
+    /// Estado de salud y Avanzado: tras actualizar (falta el permiso de las
+    /// contraseñas) y con todo listo, en ambas apariencias y tamaños.
+    static func capturarSalud(modelo: VPNModel, borradores: BorradoresAjustes, en carpeta: String) {
+        let defaults = EntornoNuvex.defaults
+        defaults.set(true, forKey: "avanzadoAbierto")
+        // Uso ya confirmado: así se ve «Todo listo» como en el prototipo.
+        let confirmado = defaults.bool(forKey: SecurityPreferences.authorizedKey)
+        defaults.set(true, forKey: SecurityPreferences.authorizedKey)
+        defer { defaults.set(confirmado, forKey: SecurityPreferences.authorizedKey) }
+        for oscuro in [false, true] {
+            let sufijo = oscuro ? "oscuro" : "claro"
+            SaludNuvex.shared.simular(requierePermiso: false)
+            borradores.seleccion = .general
+            for (ancho, alto) in [(CGFloat(780), CGFloat(580)), (CGFloat(1180), CGFloat(820))] {
+                guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: ancho, height: alto),
+                        nombre: "ajustes-general-avanzado-\(Int(ancho))-\(sufijo)", en: carpeta, oscuro: oscuro)
+            }
+            borradores.seleccion = .diagnostico
+            guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 820, height: 900),
+                    nombre: "ajustes-diagnostico-\(sufijo)", en: carpeta, oscuro: oscuro)
+            SaludNuvex.shared.simular(requierePermiso: true)
+            guardar(PanelVPN(modelo: modelo).background(.background),
+                    nombre: "panel-tras-actualizar-\(sufijo)", en: carpeta, oscuro: oscuro)
+            borradores.seleccion = .general
+            guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 780, height: 580),
+                    nombre: "ajustes-general-tras-actualizar-\(sufijo)", en: carpeta, oscuro: oscuro)
+            borradores.seleccion = .conexion("oficina")
+            guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 820, height: 640),
+                    nombre: "ajustes-conexion-tras-actualizar-\(sufijo)", en: carpeta, oscuro: oscuro)
+        }
+        SaludNuvex.shared.simular(requierePermiso: false)
+        defaults.removeObject(forKey: "avanzadoAbierto")
+    }
+
     static func ejecutar(en carpeta: String) {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
@@ -82,13 +116,33 @@ enum Captura {
             modeloAlta.estados[borrador.perfil.id] = .error(Fallo.interpretar("Could not authenticate to gateway"))
             guardar(BienvenidaView(modelo: modeloAlta, borrador: borrador, cerrar: {}),
                     nombre: "alta-autenticacion-\(sufijo)", en: carpeta, oscuro: oscuro)
+            muestrasVerificacion(modelo: modelo, sufijo: sufijo, carpeta: carpeta, oscuro: oscuro)
+            // Estados nuevos del icono en el panel: quién conectó, una
+            // desconexión sin confirmar y una caída de anoche al suspender.
+            let iconos = VPNModel(muestra: ())
+            iconos.vpns = iconos.vpns.map { vpn in
+                var copia = VPNStatus(id: vpn.id, name: vpn.name, connected: vpn.id == "lab" || vpn.connected, pid: 1,
+                                      ip: vpn.ip, iface: vpn.iface, networks: vpn.networks, enabled: vpn.enabled,
+                                      configured: vpn.configured, helperReady: vpn.helperReady)
+                copia.inicio = vpn.inicio
+                return copia
+            }
+            iconos.estados = [:]
+            iconos.registrarAutoria("oficina", .conecto, origen: "Codex")
+            iconos.registrarAutoria("norte", .desconecto, origen: "Codex", fecha: Date().addingTimeInterval(-180))
+            iconos.marcarDesconexionAtascadaDeMuestra("lab")
+            let anoche = Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.date(
+                bySettingHour: 19, minute: 16, second: 0, of: Date())!)!
+            iconos.simularCaida("sur", fecha: max(anoche, Date().addingTimeInterval(-11 * 3600)), alSuspender: true)
+            guardar(PanelVPN(modelo: iconos).background(.background),
+                    nombre: "panel-icono-\(sufijo)", en: carpeta, oscuro: oscuro)
             let sinEstado = VPNModel(muestra: ())
             sinEstado.errorConsulta = "Fallo simulado"
             guardar(PanelVPN(modelo: sinEstado).background(.background),
                     nombre: "panel-estado-desconocido-\(sufijo)", en: carpeta, oscuro: oscuro)
             guardar(FilaVPN(vpn: modelo.vpns[1], estado: .conectando, passwordStatus: .saved, caidaEn: nil,
                             esperandoCodigo: true, atajo: 1, bloqueada: false,
-                            alAlternar: {}, alConfigurar: {}, alDescartar: {})
+                            alAlternar: {}, alConfigurar: {})
                 .frame(width: Tamano.panel).background(.background),
                     nombre: "fila-codigo-\(sufijo)", en: carpeta, oscuro: oscuro)
             // Rechazos tras pedir el código y de autenticación, con detalles abiertos.
@@ -96,12 +150,24 @@ enum Captura {
                                          ("autenticacion", "Could not authenticate to gateway")] {
                 guardar(FilaVPN(vpn: modelo.vpns[2], estado: .error(Fallo.interpretar(salida)), passwordStatus: .saved,
                                 caidaEn: nil, atajo: 3, bloqueada: false,
-                                alAlternar: {}, alConfigurar: {}, alDescartar: {}, detallesAbiertosAlInicio: true)
+                                alAlternar: {}, alConfigurar: {}, detallesAbiertosAlInicio: true)
                     .frame(width: Tamano.panel).background(.background),
                         nombre: "fila-\(nombreFila)-\(sufijo)", en: carpeta, oscuro: oscuro)
             }
             guardar(AjustesCuentaGoogle().frame(width: 540, height: 640),
                     nombre: "google-primer-uso-\(sufijo)", en: carpeta, oscuro: oscuro)
+            // Copia con el cliente de Nuvex: basta con iniciar sesión.
+            let conClienteNuvex = CuentaGoogle(lectorLlavero: { _ in (nil, errSecItemNotFound) },
+                escritorLlavero: { _ in false }, borradorLlavero: { false },
+                clienteNuvex: ClienteGoogle(id: "muestra.apps.googleusercontent.com", secreto: "ficticio"))
+            guardar(AjustesCuentaGoogle(cuenta: conClienteNuvex).frame(width: 540, height: 640),
+                    nombre: "google-cliente-nuvex-\(sufijo)", en: carpeta, oscuro: oscuro)
+            // Solo la cuenta guardada está dañada: se configura de nuevo.
+            let danada = CuentaGoogle(lectorLlavero: { _ in (nil, CuentaGoogle.estadoEntradaDanada) },
+                escritorLlavero: { _ in false }, borradorLlavero: { false },
+                clienteNuvex: ClienteGoogle(id: "muestra.apps.googleusercontent.com", secreto: "ficticio"))
+            guardar(AjustesCuentaGoogle(cuenta: danada).frame(width: 540, height: 640),
+                    nombre: "google-cuenta-danada-\(sufijo)", en: carpeta, oscuro: oscuro)
             // Configurar Gmail desde una conexión: aviso con la vuelta a ella.
             // Sin modelo cargado, la conexión de muestra cuenta como guardada.
             let perfilGuardado = OrigenGmail.shared.perfilGuardado
@@ -122,6 +188,11 @@ enum Captura {
         guardar(ConfigurationView(modelo: modeloAtencion, borradores: borradores)
             .frame(width: 820, height: 640),
                 nombre: "ajustes-actualizacion-atencion", en: carpeta, oscuro: false)
+        // Página de General: título de la 3.5 y General marcada con su globo.
+        borradores.seleccion = .actualizacion
+        guardar(ConfigurationView(modelo: modeloAtencion, borradores: borradores)
+            .frame(width: 820, height: 640),
+                nombre: "ajustes-actualizacion-pagina", en: carpeta, oscuro: false)
         borradores.seleccion = .conexion("norte")
         if let i = borradores.drafts.firstIndex(where: { $0.id == "norte" }) {
             borradores.drafts[i].server = "remote.norte.example:443"
@@ -142,6 +213,18 @@ enum Captura {
         borradores.seleccion = .automatizacion
         guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 820, height: 720),
                 nombre: "ajustes-automatizacion-claro", en: carpeta, oscuro: false)
+        // Diagnóstico con un problema y su reparación; lo correcto, plegado y desplegado.
+        DiagnosticoLocal.muestraConProblema = true
+        for oscuro in [false, true] {
+            for abiertas in [false, true] {
+                DiagnosticoLocal.muestraCorrectasAbiertas = abiertas
+                guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 780, height: 1400),
+                        nombre: "ajustes-diagnostico-problema\(abiertas ? "-abierto" : "")-\(oscuro ? "oscuro" : "claro")",
+                        en: carpeta, oscuro: oscuro)
+            }
+        }
+        DiagnosticoLocal.muestraConProblema = false
+        DiagnosticoLocal.muestraCorrectasAbiertas = false
         for oscuro in [false, true] {
             guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 900, height: 1080),
                     nombre: "ajustes-automatizacion-completo-\(oscuro ? "oscuro" : "claro")",
@@ -159,9 +242,11 @@ enum Captura {
         }
         capturarPapelera(en: carpeta)
         capturarEditorCorreo(en: carpeta)
+        capturarCuentaLectura(modelo: modelo, en: carpeta)
         borradores.seleccion = .ayudante
         guardar(ConfigurationView(modelo: modelo, borradores: borradores).frame(width: 820, height: 640),
                 nombre: "ajustes-ayudante-claro", en: carpeta, oscuro: false)
+        capturarSalud(modelo: modelo, borradores: borradores, en: carpeta)
         let notas = """
         ### Mejoras
         - Instalación más clara y confiable.
@@ -238,6 +323,48 @@ enum Captura {
                 nombre: "codigo-api-desactivada", en: carpeta, oscuro: false)
         guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.sesionCaducada))),
                 nombre: "codigo-sesion-caducada-oscuro", en: carpeta, oscuro: true)
+        // «Resolver aquí»: el problema de Google se arregla en la ventana.
+        for (sufijo, oscuro) in [("claro", false), ("oscuro", true)] {
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.sesionCaducada),
+                                                        resolverAqui: true)),
+                    nombre: "codigo-resolver-aqui-\(sufijo)", en: carpeta, oscuro: oscuro)
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.sesionCaducada),
+                                                        resolverAqui: true, iniciando: true)),
+                    nombre: "codigo-resolver-esperando-\(sufijo)", en: carpeta, oscuro: oscuro)
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central",
+                                                        correo: .buscando(desde: Date().addingTimeInterval(-3), cuenta: "persona@example.com"),
+                                                        reanudada: "Sesión recuperada.")),
+                    nombre: "codigo-resolver-reanudada-\(sufijo)", en: carpeta, oscuro: oscuro)
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .noConfigurado, ofrece: true)),
+                    nombre: "codigo-ofrece-gmail-\(sufijo)", en: carpeta, oscuro: oscuro)
+            // «Permitir aquí mismo»: falta el permiso de macOS para la sesión.
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.llaveroNoDisponible),
+                                                        resolverAqui: true)),
+                    nombre: "codigo-permitir-\(sufijo)", en: carpeta, oscuro: oscuro)
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.llaveroNoDisponible),
+                                                        resolverAqui: true, permitiendo: true)),
+                    nombre: "codigo-permitiendo-\(sufijo)", en: carpeta, oscuro: oscuro)
+        }
+        guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", correo: .problema(.sinPermiso),
+                                                    resolverAqui: true,
+                                                    aviso: "Se canceló el inicio de sesión. Puedes volver a intentarlo o escribir el código.")),
+                nombre: "codigo-resolver-cancelado", en: carpeta, oscuro: false)
+        for (sufijo, oscuro) in [("claro", false), ("oscuro", true)] {
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central",
+                                                        correo: .buscando(desde: Date().addingTimeInterval(-2), cuenta: "persona@example.com"),
+                                                        habitual: 4)),
+                    nombre: "codigo-habitual-\(sufijo)", en: carpeta, oscuro: oscuro)
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central",
+                                                        correo: .buscando(desde: Date().addingTimeInterval(-16), cuenta: "persona@example.com"),
+                                                        habitual: 4, tardando: true)),
+                    nombre: "codigo-tardando-\(sufijo)", en: carpeta, oscuro: oscuro)
+        }
+        for (sufijo, oscuro) in [("claro", false), ("oscuro", true)] {
+            guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central", codigo: "482913",
+                                                        correo: .encontrado(remitente: ConfigCorreo.fortinet.remitente),
+                                                        propuesto: true)),
+                    nombre: "codigo-propuesto-\(sufijo)", en: carpeta, oscuro: oscuro)
+        }
         for (sufijo, oscuro) in [("claro", false), ("oscuro", true)] {
             guardar(PanelCodigoView(solicitud: .muestra(nombre: "Oficina central",
                                                         correo: .ambiguo(AtribucionCodigo.Motivo.filtroCompartido.mensaje))),
@@ -260,6 +387,97 @@ enum Captura {
         }
     }
 
+    /// Comprobación del servidor bajo el campo, con resultados fijos y
+    /// servidores ficticios: no se contacta con nadie.
+    private static func muestrasVerificacion(modelo: VPNModel, sufijo: String, carpeta: String, oscuro: Bool) {
+        // Huella ficticia, como la de un certificado de fábrica.
+        let huella = "7f3a91c24be0d8152c6ea0f493b75d18e2a90c47b6f13e85a9d261c0f87b2e94"
+        func cert(aceptado: Bool = true, via: String? = nil, verificacion: Int = 0, nombre: Bool = true, cadena: Int = 2,
+                  emisor: String = "DigiCert Global G2", organizacion: String? = "DigiCert Inc",
+                  vence: Double = 1_804_204_799) -> InformeSondeo.Certificado {
+            InformeSondeo.Certificado(aceptado: aceptado, via: via ?? (aceptado ? "autoridad" : "ninguna"),
+                                      verificacion: verificacion, nombre: nombre, autofirmado: false, cadena: cadena,
+                                      aia: true, noAntes: 1_780_000_000, noDespues: vence, huella: huella,
+                                      sujeto: "FGT60F0000000000", emisor: emisor, emisorOrganizacion: organizacion)
+        }
+        func informe(red: String = "ok", fortinet: String? = nil, cert: InformeSondeo.Certificado? = nil) -> InformeSondeo {
+            InformeSondeo(red: red, tls: red == "ok" ? "ok" : nil, fortinet: fortinet, senales: [], cert: cert)
+        }
+        let fabrica = cert(aceptado: false, verificacion: 19, nombre: false, cadena: 3,
+                           emisor: "fortinet-subca2001", organizacion: "Fortinet", vence: 2_714_083_199)
+        let veredictoFabrica = VeredictoServidor.interpretar(
+            direccion: DireccionServidor("vpn.oficina.example")!, trust: "system",
+            informe: informe(cert: fabrica), redDisponible: true)
+        // Un servidor que no envía su intermedio; el certificado es ficticio.
+        var intermedioCompletado = cert(via: "intermedio", verificacion: 0, cadena: 1,
+                                        emisor: "RapidSSL TLS RSA CA G1", organizacion: "DigiCert Inc")
+        intermedioCompletado.intermedio = Data([0x30, 0x82, 0x01, 0x2c] + [UInt8](repeating: 0x4e, count: 300))
+            .base64EncodedString()
+        let casos: [(String, String, EstadoVerificacion, String?)] = [
+            ("comprobando", "vpn.empresa.example", .comprobando(.certificado), nil),
+            ("valido", "vpn.empresa.example", .lista(VeredictoServidor.interpretar(
+                direccion: DireccionServidor("vpn.empresa.example")!, trust: "system",
+                informe: informe(fortinet: "si", cert: cert()), redDisponible: true)), nil),
+            ("completado", "vpn.escuela.example", .lista(VeredictoServidor.interpretar(
+                direccion: DireccionServidor("vpn.escuela.example")!, trust: "system",
+                informe: informe(fortinet: "si", cert: intermedioCompletado), redDisponible: true)), nil),
+            ("pegado", "vpn.escuela.example:10443", .lista(VeredictoServidor.interpretar(
+                direccion: DireccionServidor("vpn.escuela.example:10443")!, trust: "system",
+                informe: informe(fortinet: "si", cert: cert(emisor: "Sectigo RSA", organizacion: "Sectigo Limited")),
+                redDisponible: true, grupo: "alumnos")), "alumnos"),
+            ("fabrica", "vpn.oficina.example", .lista(veredictoFabrica), nil),
+            ("comparar", "vpn.oficina.example", .lista(veredictoFabrica), nil),
+            ("confiado", "vpn.oficina.example", .lista(VeredictoServidor.interpretar(
+                direccion: DireccionServidor("vpn.oficina.example")!, trust: "sha256:" + huella,
+                informe: informe(fortinet: "si", cert: cert(via: "huella", nombre: false, cadena: 3,
+                                                            emisor: "fortinet-subca2001", organizacion: "Fortinet",
+                                                            vence: 2_714_083_199)),
+                redDisponible: true)), nil),
+            ("noforti", "empresa.example", .lista(VeredictoServidor.interpretar(
+                direccion: DireccionServidor("empresa.example")!, trust: "system",
+                informe: informe(fortinet: "no", cert: cert()), redDisponible: true)), nil),
+            ("interno", "vpn.intranet.example", .lista(VeredictoServidor.interpretar(
+                direccion: DireccionServidor("vpn.intranet.example")!, trust: "system",
+                informe: informe(red: "sinResolver"), redDisponible: true)), nil),
+            ("puerto", "vpn.empresa.example", .lista(VeredictoServidor.interpretar(
+                direccion: DireccionServidor("vpn.empresa.example")!, trust: "system",
+                informe: informe(red: "sinRespuesta"), alterno: informe(fortinet: "si", cert: cert()),
+                redDisponible: true)), nil),
+        ]
+        for (nombre, servidor, estado, grupo) in casos {
+            let borrador = BorradorBienvenida()
+            borrador.perfil.server = servidor
+            borrador.perfil.username = "persona"
+            borrador.password = "ficticia"
+            if nombre == "comparar" { borrador.huellaOrganizacionMuestra = huella }
+            if nombre == "confiado" { borrador.perfil.trust = "sha256:" + huella }
+            if nombre == "completado", let completada = estado.veredicto?.trustCompletada {
+                borrador.perfil.trust = completada
+            }
+            if let grupo {
+                borrador.perfil.realm = grupo
+                borrador.grupoDeDireccion = grupo
+            }
+            guardar(BienvenidaView(modelo: modelo, borrador: borrador,
+                                   verificacion: VerificacionServidor(estadoFijo: estado), cerrar: {})
+                .frame(width: 520, height: grupo == nil && !["fabrica", "comparar"].contains(nombre) ? 700 : 940),
+                    nombre: "alta-servidor-\(nombre)-\(sufijo)", en: carpeta, oscuro: oscuro)
+        }
+        // Conexión guardada cuyo servidor presenta otro certificado.
+        let anterior = "0c47b6f13e85a9d261c0f87b2e947f3a91c24be0d8152c6ea0f493b75d18e2a9"
+        let cambio = VeredictoServidor.interpretar(
+            direccion: DireccionServidor("vpn.oficina.example")!, trust: "sha256:" + anterior,
+            informe: informe(cert: fabrica), redDisponible: true)
+        guardar(Form {
+            Section {
+                LabeledContent("Servidor", value: "vpn.oficina.example")
+                EstadoServidorVista(estado: .lista(cambio), huellaGuardada: anterior, alConfiar: { _ in })
+            }
+        }
+        .formStyle(.grouped).frame(width: 560, height: 520),
+                nombre: "ajustes-servidor-cambio-\(sufijo)", en: carpeta, oscuro: oscuro)
+    }
+
     private static func capturarPapelera(en carpeta: String) {
         let temporal = FileManager.default.temporaryDirectory.appendingPathComponent("nuvex-papelera-muestra-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: temporal) }
@@ -269,7 +487,7 @@ enum Captura {
         let comprobando = CuentaGoogle(lectorSegundoPlano: { _ in
             continuar.wait()
             return (nil, errSecInteractionNotAllowed)
-        })
+        }, clienteNuvex: nil)
         for oscuro in [false, true] {
             guardar(AjustesCuentaGoogle(cuenta: comprobando, preferencias: preferencias)
                 .frame(width: 540, height: 580),
@@ -278,7 +496,7 @@ enum Captura {
         let datos = Data(#"{"clienteID":"muestra.apps.googleusercontent.com","secreto":"ficticio","tokenRenovacion":"ficticio","correo":"persona@example.com","permisos":["https://www.googleapis.com/auth/gmail.modify"]}"#.utf8)
         let cuenta = CuentaGoogle(lectorLlavero: { _ in (datos, 0) },
             escritorLlavero: { _ in false }, borradorLlavero: { false },
-            pedirTokens: { _ in throw ErrorGoogle.respuesta("invalid_grant") })
+            pedirTokens: { _ in throw ErrorGoogle.respuesta("invalid_grant") }, clienteNuvex: nil)
         for activar in [false, true] {
             preferencias.modificar { $0.enviarCorreoPapelera = activar }
             for oscuro in [false, true] {
@@ -292,7 +510,7 @@ enum Captura {
         }
         let soloLectura = CuentaGoogle(lectorLlavero: { _ in
             (Data(#"{"clienteID":"muestra.apps.googleusercontent.com","secreto":"ficticio","tokenRenovacion":"ficticio","correo":"persona@example.com"}"#.utf8), 0)
-        }, escritorLlavero: { _ in false }, borradorLlavero: { false })
+        }, escritorLlavero: { _ in false }, borradorLlavero: { false }, clienteNuvex: nil)
         for oscuro in [false, true] {
             guardar(AjustesCuentaGoogle(cuenta: soloLectura, preferencias: preferencias)
                 .frame(width: 540, height: 580),
@@ -315,19 +533,62 @@ enum Captura {
         }
     }
 
+    /// La cuenta con su resultado: «Sesión guardada» hasta leer un código en
+    /// esta sesión y «Funciona» después, con las conexiones que la usan.
+    private static func capturarCuentaLectura(modelo: VPNModel, en carpeta: String) {
+        let temporal = FileManager.default.temporaryDirectory.appendingPathComponent("nuvex-cuenta-lectura-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temporal) }
+        let preferencias = Preferencias(url: temporal.appendingPathComponent("ajustes.json"))
+        preferencias.modificar {
+            $0.correo["oficina"] = .fortinet
+            $0.correo["sur"] = .fortinet
+            $0.registrarLectura(de: "oficina", servidor: "vpn.empresa.com:443", segundos: 4, fecha: Date())
+        }
+        let datos = Data(#"{"clienteID":"muestra.apps.googleusercontent.com","secreto":"ficticio","tokenRenovacion":"ficticio","correo":"persona@example.com"}"#.utf8)
+        let cuenta = CuentaGoogle(lectorLlavero: { _ in (datos, 0) },
+            escritorLlavero: { _ in false }, borradorLlavero: { false },
+            pedirTokens: { _ in throw ErrorGoogle.sinSesion }, clienteNuvex: nil)
+        for caso in ["guardada", "funciona"] {
+            if caso == "funciona" { cuenta.registrarLecturaCorrecta(sesion: cuenta.idSesion) }
+            for oscuro in [false, true] {
+                for (ancho, alto) in [(CGFloat(540), CGFloat(520)), (CGFloat(880), CGFloat(640))] {
+                    guardar(AjustesCuentaGoogle(modelo: modelo, cuenta: cuenta, preferencias: preferencias)
+                        .frame(width: ancho, height: alto),
+                        nombre: "google-cuenta-\(caso)-\(Int(ancho))-\(oscuro ? "oscuro" : "claro")",
+                        en: carpeta, oscuro: oscuro)
+                }
+            }
+        }
+    }
+
     private static func capturarEditorCorreo(en carpeta: String) {
         let temporal = FileManager.default.temporaryDirectory.appendingPathComponent("nuvex-editor-correo-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: temporal) }
         let datos = Data(#"{"clienteID":"muestra.apps.googleusercontent.com","secreto":"ficticio","tokenRenovacion":"ficticio","correo":"persona@example.com"}"#.utf8)
         let cuenta = CuentaGoogle(lectorLlavero: { _ in (datos, 0) },
             escritorLlavero: { _ in false }, borradorLlavero: { false },
-            pedirTokens: { _ in throw ErrorGoogle.sinSesion })
-        for caso in ["guardada", "nueva", "solo-lectura", "personalizada"] {
+            pedirTokens: { _ in throw ErrorGoogle.sinSesion }, clienteNuvex: nil)
+        let servidor = "vpn.example.invalid"
+        for caso in ["guardada", "pide-codigo", "correo-detectado", "solo-lectura", "personalizada", "con-lectura"] {
             let url = temporal.appendingPathComponent("\(caso)/ajustes.json")
             let preferencias = Preferencias(url: url)
-            if caso != "nueva" { preferencias.modificar { $0.correo["muestra"] = .fortinet } }
-            if caso == "personalizada" {
+            switch caso {
+            case "pide-codigo":
+                preferencias.modificar { $0.registrarPeticion(de: "muestra", servidor: servidor, pideCodigo: true) }
+            case "correo-detectado":
+                preferencias.modificar {
+                    $0.registrarCorreo(de: "muestra", servidor: servidor, remitente: ConfigCorreo.fortinet.remitente, segundos: 4)
+                }
+            case "personalizada":
                 preferencias.modificar { $0.correo["muestra"] = ConfigCorreo(remitente: "noreply@empresa.example", asunto: "Código de acceso") }
+            case "con-lectura":
+                preferencias.modificar {
+                    $0.correo["muestra"] = .fortinet
+                    $0.registrarLectura(de: "muestra", servidor: servidor, segundos: 4,
+                                        fecha: Date().addingTimeInterval(-86_400))
+                }
+            default:
+                preferencias.modificar { $0.correo["muestra"] = .fortinet }
             }
             if caso == "solo-lectura" {
                 guard let datos = try? Data(contentsOf: url),
@@ -340,7 +601,8 @@ enum Captura {
             }
             for oscuro in [false, true] {
                 guardar(Form {
-                    SeccionCodigoCorreo(perfilID: "muestra", perfilGuardado: caso != "nueva",
+                    AvisoCodigoCorreo(perfilID: "muestra", servidor: servidor, preferencias: preferencias)
+                    SeccionCodigoCorreo(perfilID: "muestra", servidor: servidor,
                         preferencias: preferencias, cuenta: cuenta)
                 }.formularioNuvex().frame(width: 540, height: 580),
                     nombre: "editor-correo-\(caso)-\(oscuro ? "oscuro" : "claro")", en: carpeta, oscuro: oscuro)
@@ -375,16 +637,23 @@ enum Captura {
 
 /// Estados del icono sobre una barra de menús, a 1x y ampliados.
 private struct HojaIconos: View {
-    private let estados: [(String, IconoBarra.Estado)] = [
-        ("Sin conexión", .desconectado), ("Conectando", .conectando(0)), ("", .conectando(2)),
-        ("", .conectando(4)), ("Conectada", .conectado), ("Atención", .atencion),
-    ]
+    @Environment(\.colorScheme) private var apariencia
+    private let estados: [(String, IconoBarra.Estado)] = {
+        typealias E = IconoBarra.Estado
+        return [
+            ("Sin conexión", .desconectado), ("Conectando", E(contorno: 0)), ("", E(contorno: 4)),
+            ("Código", E(esquina: .sobre)), ("Enciende", E(nucleo: .verde, transicion: .encender(1))),
+            ("Conectada", .conectado), ("Varias", E(nucleo: .verde, esquina: .cifra(2))),
+            ("Desconectando", E(nucleo: .gris)), ("Se apaga", E(transicion: .apagar(3))),
+            ("Sin comprobar", E(nucleo: .gris, esquina: .duda)), ("Atención", E(esquina: .atencion)),
+            ("Caída y otra activa", E(nucleo: .verde, esquina: .atencion)),
+        ]
+    }()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 18) {
                 ForEach(Array(estados.enumerated()), id: \.offset) { _, par in icono(par.1) }
-                HStack(spacing: 3) { icono(.conectado); Text("2").monospacedDigit() }
             }
             .padding(.horizontal, 12).frame(height: 24)
             .background(.bar)
@@ -402,7 +671,7 @@ private struct HojaIconos: View {
     }
 
     private func icono(_ estado: IconoBarra.Estado) -> some View {
-        Image(nsImage: IconoBarra.imagen(estado))
+        Image(nsImage: IconoBarra.imagen(estado, oscuro: apariencia == .dark))
             .renderingMode(estado.tieneColor ? .original : .template)
             .foregroundStyle(.primary)
     }
@@ -441,7 +710,7 @@ extension VPNModel {
         passwordStatuses = ["oficina": .saved, "prepa": .saved, "norte": .saved, "lab": .saved, "sur": .missing]
         estados = ["norte": .error(Fallo.interpretar("Could not authenticate to gateway")), "prepa": .conectando]
         inicioConexion = ["prepa": Date().addingTimeInterval(-14)]
-        desconexiones = ["lab": Calendar.current.date(bySettingHour: 10, minute: 31, second: 0, of: Date()) ?? Date()]
+        simularCaida("lab", fecha: Calendar.current.date(bySettingHour: 10, minute: 31, second: 0, of: Date()) ?? Date())
     }
 }
 #endif

@@ -52,7 +52,7 @@ struct InterfazChecks {
         // Fallos del motor → mensaje y acción para la fila del panel.
         let credenciales = Fallo.interpretar("ERROR:  Could not authenticate to gateway. Please check the password, client certificate, etc.\n")
         precondition(credenciales.titulo == "Autenticación rechazada")
-        precondition(credenciales.accion == .ajustes("Cambiar…"))
+        precondition(credenciales.accion == .ajustes("Contraseña…"))
         precondition(credenciales.codigo == .autenticacion)
         precondition(credenciales.permiteReintentar)
         // Rechazo después de pedir el código: el servidor aceptó la contraseña,
@@ -68,9 +68,50 @@ struct InterfazChecks {
         precondition(!codigoTardio.seCorrige(de: VPNProfile.nuevo(), a: VPNProfile.nuevo()))
         let otpCancelado = Fallo.interpretar("NUVEX_OTP_REQUIRED\nCould not authenticate to gateway", codigoCancelado: true)
         precondition(otpCancelado.codigo == .cancelada)
+        // Con los tiempos del intento se nombra la causa: el correo llegó tarde.
+        let pedido = Date(timeIntervalSince1970: 1_000_000)
+        let correoTarde = Fallo.conCodigoTardio(codigoTardio, solicitado: pedido,
+            entregado: pedido.addingTimeInterval(229), llegadaCorreo: pedido.addingTimeInterval(227))
+        precondition(correoTarde.titulo == "El correo con el código llegó tarde")
+        precondition(correoTarde.detalle.contains("3 min 47 s"), correoTarde.detalle)
+        precondition(correoTarde.accion == .reintentar("Reintentar") && correoTarde.codigo == .verificacionIncompleta)
+        let correoATiempo = Fallo.conCodigoTardio(codigoTardio, solicitado: pedido,
+            entregado: pedido.addingTimeInterval(25), llegadaCorreo: pedido.addingTimeInterval(20))
+        precondition(correoATiempo == codigoTardio, "un correo a tiempo conserva el fallo genérico")
+        let escritoTarde = Fallo.conCodigoTardio(codigoTardio, solicitado: pedido,
+            entregado: pedido.addingTimeInterval(90), llegadaCorreo: nil)
+        precondition(escritoTarde.titulo == codigoTardio.titulo && escritoTarde.detalle.contains("1 min 30 s")
+                     && escritoTarde.detalle.contains("probablemente"), "a mano solo se conoce el tiempo transcurrido")
+        // Una hora de Gmail incoherente con los relojes locales no se usa.
+        let relojAdelantado = Fallo.conCodigoTardio(codigoTardio, solicitado: pedido,
+            entregado: pedido.addingTimeInterval(20), llegadaCorreo: pedido.addingTimeInterval(200))
+        precondition(relojAdelantado == codigoTardio, "un correo «posterior» a su uso no prueba un retraso")
+        let relojAtrasado = Fallo.conCodigoTardio(codigoTardio, solicitado: pedido,
+            entregado: pedido.addingTimeInterval(90), llegadaCorreo: pedido.addingTimeInterval(-120))
+        precondition(relojAtrasado.titulo == codigoTardio.titulo, "sin hora fiable se cae a lo transcurrido")
+        precondition(Fallo.conCodigoTardio(codigoTardio, solicitado: nil, entregado: pedido, llegadaCorreo: pedido) == codigoTardio)
+        precondition(Fallo.conCodigoTardio(credenciales, solicitado: pedido, entregado: pedido.addingTimeInterval(300),
+                                           llegadaCorreo: pedido.addingTimeInterval(300)) == credenciales,
+                     "solo se precisa una verificación incompleta")
+        precondition(Fallo.duracion(45) == "45 s" && Fallo.duracion(240) == "4 min")
+        let ocupado = Fallo.interpretar("otra operación sobre esta VPN sigue en curso")
+        precondition(ocupado.titulo == "Otra operación sigue en curso" && ocupado.accion == .reintentar("Reintentar"))
+        precondition(Fallo.cancelacionSinConfirmar.accion == .ninguna)
+        // Un estado en duda nunca se «descarta»: se comprueba.
+        precondition(EstadoEfectivo.error(.cancelacionSinConfirmar).accion == .comprobar)
+        precondition(EstadoEfectivo.error(Fallo.interpretar("la VPN ya esta activa")).accion == .comprobar)
+        precondition(Formato.primeraFrase("No se pudo instalar el ayudante: falta. Detalle técnico.") ==
+                     ("No se pudo instalar el ayudante: falta.", "Detalle técnico."))
+        precondition(Formato.primeraFrase("Una sola frase.") == ("Una sola frase.", nil))
         let tunel = Fallo.interpretar("ERROR:  Could not authenticate to the gateway. Please make sure tunnel mode is allowed by the gateway.")
         precondition(tunel.titulo == "El servidor rechazó el túnel")
-        precondition(tunel.accion == .ajustes("Revisar…"))
+        precondition(tunel.accion == .ajustes("Opciones…"))
+        // El botón de la fila abre el dato que lo corrige, ya enfocado.
+        precondition(EstadoEfectivo.error(tunel).campo(perfil: nil) == .opciones)
+        precondition(EstadoEfectivo.error(credenciales).campo(perfil: nil) == .contrasena)
+        precondition(EstadoEfectivo.error(Fallo.interpretar("getaddrinfo failed")).campo(perfil: nil) == .servidor)
+        precondition(EstadoEfectivo.faltaContrasena.campo(perfil: nil) == .contrasena)
+        precondition(EstadoEfectivo.error(.cancelacionSinConfirmar).campo(perfil: nil) == nil)
         precondition(tunel.permiteReintentar)
         precondition(!Fallo.interpretar("NUVEX_TLS_VERIFY_FAILED").permiteReintentar)
         precondition(!Fallo.credencialDeOtroDestino.permiteReintentar)
@@ -96,6 +137,27 @@ struct InterfazChecks {
         for invalido in ["vpn empresa", "vpn.empresa.com:0", "vpn.empresa.com:70000", "ftp://vpn", "-vpn.com"] {
             precondition(!Validacion.servidorValido(invalido), invalido)
         }
+        // Una conexión no puede ocupar la entrada de la sesión de Google.
+        func perfil(_ id: String, _ usuario: String) -> VPNProfile {
+            VPNProfile(id: id, name: "Importada", server: "vpn.empresa.com", username: usuario, trust: "system",
+                       realm: "", manageRoutes: true, manageDNS: true, enabled: true)
+        }
+        precondition((try? Validacion.validarColeccion([perfil("google", "cuenta")])) == nil,
+                     "la clave de Google queda reservada")
+        precondition((try? Validacion.validarColeccion([perfil("google", "ana"), perfil("otra", "cuenta")])) != nil,
+                     "solo se rechaza el destino exacto de la sesión de Google")
+        // El motor conecta por IPv4: el formulario lo explica en el servidor,
+        // pero una configuración guardada con IPv6 no bloquea las demás.
+        var ipv6 = VPNProfile(id: "v6", name: "V6", server: "[2001:db8::1]:443", username: "ana", trust: "system",
+                              realm: "", manageRoutes: true, manageDNS: true, enabled: true)
+        precondition(Validacion.esIPv6(ipv6.server))
+        precondition(Validacion.errores(ipv6)[.servidor] == Validacion.avisoIPv6)
+        precondition(Validacion.motivo(ipv6) == nil)
+        ipv6.server = "vpn.empresa.com:10443"
+        precondition(!Validacion.esIPv6(ipv6.server))
+        precondition(Validacion.errores(ipv6).isEmpty)
+        ipv6.server = "192.0.2.10"
+        precondition(Validacion.errores(ipv6).isEmpty)
         precondition(Validacion.huellaValida("system"))
         precondition(Validacion.huellaValida("sha256:" + String(repeating: "a", count: 64)))
         precondition(!Validacion.huellaValida("sha256:" + String(repeating: "a", count: 63)))
@@ -120,7 +182,7 @@ struct InterfazChecks {
         precondition(Validacion.motivo(perfil) != nil)
         perfil.trust = "system"
         perfil.realm = String(repeating: "r", count: 129)
-        precondition(Validacion.motivo(perfil)?.contains("realm") == true)
+        precondition(Validacion.motivo(perfil)?.contains("grupo de acceso") == true)
         perfil.realm = ""
         perfil.name = "Oficina\nOtra"
         precondition(Validacion.motivo(perfil) != nil)
@@ -240,10 +302,10 @@ struct InterfazChecks {
         let ajeno = RA.Asistente(nombre: "Codex", detectado: true, preparado: false, ajeno: true)
         precondition(RA.pendiente(comando: .ausente, asistentes: [sinPreparar]) == "Falta instalar el comando nuvex.",
                      "el comando va primero")
-        precondition(RA.pendiente(comando: .noIncluido, asistentes: []) == "Esta compilación no incluye el comando nuvex.",
+        precondition(RA.pendiente(comando: .noIncluido, asistentes: []) == "Esta copia de Nuvex no incluye el comando nuvex.",
                      "no se pide instalar un comando que esta compilación no trae")
-        precondition(RA.pendiente(comando: .ajeno, asistentes: []) == "Ya existe otro comando nuvex. Revisa el diagnóstico.")
-        precondition(RA.pendiente(comando: .otraCopia, asistentes: []) == "El comando nuvex apunta a otra copia de Nuvex.")
+        precondition(RA.pendiente(comando: .ajeno, asistentes: []) == "Hay otro programa llamado nuvex que Nuvex no modifica.")
+        precondition(RA.pendiente(comando: .otraCopia, asistentes: [])?.hasPrefix("El comando nuvex usa otra copia de Nuvex.") == true)
         precondition(RA.pendiente(comando: .instalado, asistentes: []) == nil,
                      "abrir al iniciar sesión es una elección aparte: no impide que la integración esté instalada")
         // Disponibilidad efectiva: política, exclusiones e inicio de sesión.
@@ -405,10 +467,27 @@ struct InterfazChecks {
         var caida = entrada()
         caida.caida = inicio
         precondition(E.calcular(caida) == .caida(inicio) && E.calcular(caida).accion == .reconectar)
+        caida.caidaAlSuspender = true
+        precondition(E.calcular(caida) == .caida(inicio, alSuspender: true))
+        // «ayer» y «al suspender la Mac» en la fila.
+        let calendario = Calendar.current
+        let hoy = calendario.date(bySettingHour: 8, minute: 0, second: 0, of: Date())!
+        let anoche = calendario.date(byAdding: .hour, value: -12, to: hoy)!
+        let hora = anoche.formatted(date: .omitted, time: .shortened)
+        precondition(E.caida(anoche).descripcion(ahora: hoy) == "Se desconectó ayer a las \(hora)")
+        precondition(E.caida(anoche, alSuspender: true).descripcion(ahora: hoy)
+                     == "Se desconectó ayer a las \(hora) al suspender la Mac")
+        precondition(!E.caida(hoy).descripcion(ahora: hoy.addingTimeInterval(60)).contains("ayer"))
+        var atascada = entrada(.conectada)
+        atascada.desconectando = true
+        atascada.desconexionAtascada = true
+        precondition(E.calcular(atascada) == .desconexionSinConfirmar && E.calcular(atascada).requiereAtencion
+                     && E.calcular(atascada).estadoRemoto.estado == "error",
+                     "desconexión sin confirmar: Reintentar, atención y error para Terminal")
         let fallo = Fallo.interpretar("Could not authenticate to gateway")
         var conError = entrada(.error(fallo))
         conError.caida = inicio
-        precondition(E.calcular(conError) == .error(fallo) && E.calcular(conError).accion == .ajustes("Cambiar…"))
+        precondition(E.calcular(conError) == .error(fallo) && E.calcular(conError).accion == .ajustes("Contraseña…"))
         var sinClave = entrada()
         sinClave.contrasena = .missing
         precondition(E.calcular(sinClave) == .faltaContrasena && E.calcular(sinClave).accion == .ajustes("Añadir…"))

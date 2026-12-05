@@ -6,7 +6,7 @@ Nuvex incluye el comando `nuvex`, pensado para que puedas pedirle a Claude Code 
 
 En **Ajustes de Nuvex › Automatización**:
 
-1. Revisa el permiso en **Terminal y asistentes**:
+1. Revisa el permiso:
    - **Conectar sin preguntar**: los asistentes conectan aunque no estés en la Mac.
    - **Pedir confirmación en la Mac**: aparece un diálogo que hay que aceptar.
    - **No permitir**: solo pueden consultar el estado.
@@ -31,7 +31,7 @@ printf '%s' 123456 | ~/.local/bin/nuvex codigo oficina
 
 `oficina` puede ser el nombre completo, una parte única del nombre o el id de la conexión. Si una conexión está arrancando o esperando un código, `desconectar` cancela ese intento. Con `--json`, cada evento y el resultado salen como una línea JSON. Los campos `estado`, `evento` y `motivo` son códigos estables; cada petición incorpora un id opaco de operación para diagnóstico y los textos son para mostrarlos a la persona. Si Nuvex no está abierta, `nuvex` la abre.
 
-El diagnóstico normal no conecta ninguna VPN ni lee el valor de las contraseñas: distingue entre configuración local y comprobaciones reales. `--profundo` intenta leer cada contraseña guardada sin mostrarla ni conservarla y puede pedir autorización de macOS.
+El diagnóstico normal no conecta ninguna VPN ni lee el valor de las contraseñas: distingue entre configuración local y comprobaciones reales. `--profundo` además lee cada contraseña guardada como lo haría `conectar`, sin mostrarla ni conservarla y sin mostrar diálogos de macOS; si hace falta tu permiso, lo indica.
 
 | Código de salida | Significado |
 | --- | --- |
@@ -63,6 +63,8 @@ globalmente porque ampliaría la confianza a un comando ajeno.
 
 Tras actualizar Nuvex, las skills que ya gestionaba se sincronizan automáticamente. Las reglas continúan siendo válidas porque apuntan al enlace estable; **Volver a comprobar** informa si queda algún pendiente.
 
+Si el comando apunta a otra copia de Nuvex (por ejemplo, una compilación de desarrollo), General y Automatización ofrecen **Reparar comando**: solo vuelve a apuntar el enlace a esta copia, sin reinstalar skills ni cambiar las reglas de los agentes. Si la copia a la que apuntaba ya no existe, Nuvex lo repara sin preguntar al abrirse, salvo que la automatización esté bloqueada. Un archivo `nuvex` que no creó Nuvex nunca se reemplaza.
+
 ## Antes de salir de casa
 
 Ejecuta `nuvex diagnostico`. Para conectar a distancia hace falta:
@@ -70,7 +72,7 @@ Ejecuta `nuvex diagnostico`. Para conectar a distancia hace falta:
 - La Mac encendida y con tu sesión iniciada. El menú puede estar cerrado y la sesión puede estar bloqueada; el equipo no puede estar en suspensión real.
 - El ayudante de red al día. Si una actualización lo cambió, Nuvex lo avisa para autorizarlo con la contraseña de administrador.
 - La confirmación inicial con Touch ID ya hecha: conecta una vez desde el menú.
-- Acceso al Llavero permitido. Tras cambiar la firma de la app, pulsa **Probar** en el menú y elige «Permitir siempre».
+- Acceso al Llavero permitido. Tras cada actualización, macOS pide permiso una vez para usar las contraseñas; `nuvex diagnostico` lo indica en «Permiso para usar las contraseñas». Pulsa **Permitir…** en General o conecta una vez desde el menú.
 - Si la VPN pide un código, que Nuvex lo lea del correo o que se lo des al asistente en el chat.
 
 Con la pantalla apagada o la sesión bloqueada, la app de barra de menús y el ayudante pueden continuar, pero no se pueden aceptar diálogos. Si el proceso de Nuvex fue cerrado, el CLI lo vuelve a abrir en segundo plano; **Abrir al iniciar sesión** usa `SMAppService.mainApp` para recuperarlo después de reiniciar e iniciar sesión. Durante la suspensión real no se ejecutan Nuvex, Gmail, el CLI ni los agentes. Al despertar se reconcilian socket, VPN y lecturas pendientes. Para operar mientras la Mac duerme sería necesario un servicio remoto siempre activo; Nuvex no simula esa capacidad ni evita el reposo indefinidamente.

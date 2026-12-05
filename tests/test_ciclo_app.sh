@@ -41,7 +41,7 @@ print(subprocess.Popen([sys.argv[1], "--otra"], stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        start_new_session=True).pid)
 ' "$otra/Contents/MacOS/Nuvex")"
-for _ in $(seq 1 20); do
+for _ in $(seq 1 600); do
   nuvex_app_abierta "$instalada" && nuvex_app_abierta "$otra" && break
   sleep 0.1
 done

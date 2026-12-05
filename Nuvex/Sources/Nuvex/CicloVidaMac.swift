@@ -58,6 +58,7 @@ final class CicloVidaMac {
         inicioSuspension = nil
         let sufijo = duracion.map { " suspension_s=\($0)" } ?? ""
         Log.escribir("ciclo estado=\(origen)\(sufijo)")
+        if duracion != nil { modelo?.ultimoDespertar = Date() }
         modelo?.control?.reanudarSiHaceFalta()
         // Tras dormir o recuperar la red, una recuperación pendiente espera a
         // una consulta iniciada después de este momento.
@@ -66,14 +67,44 @@ final class CicloVidaMac {
     }
 }
 
+/// Lo que distingue una red de otra para Nuvex. macOS también avisa cuando
+/// solo cambia la calidad del enlace Wi‑Fi («LQM: good» ↔ «LQM: moderate»;
+/// en la Mac de pruebas, en parejas cada 25–35 s). Eso no es un cambio de red
+/// y no debe invalidar la consulta de estado en curso. Cualquier otra
+/// diferencia que macOS describa sí cuenta.
+struct FirmaRed: Equatable, Sendable {
+    var disponible: Bool
+    var interfaces: [String]
+    var puertas: [String]
+    var ipv4: Bool, ipv6: Bool, dns: Bool
+    var cara: Bool, limitada: Bool
+    /// Descripción de macOS sin la calidad del enlace. Solo en memoria.
+    var descripcion = ""
+
+    static func sinCalidadEnlace(_ descripcion: String) -> String {
+        descripcion.replacingOccurrences(of: #",?\s*LQM:\s*[A-Za-z-]+"#, with: "", options: .regularExpression)
+    }
+}
+
+extension FirmaRed {
+    init(_ ruta: NWPath) {
+        self.init(disponible: ruta.status == .satisfied,
+                  interfaces: ruta.availableInterfaces.map { "\($0.name)/\($0.type)" },
+                  puertas: ruta.gateways.map { "\($0)" }.sorted(),
+                  ipv4: ruta.supportsIPv4, ipv6: ruta.supportsIPv6, dns: ruta.supportsDNS,
+                  cara: ruta.isExpensive, limitada: ruta.isConstrained,
+                  descripcion: Self.sinCalidadEnlace(ruta.debugDescription))
+    }
+}
+
 /// NWPathMonitor consume muy pocos recursos y solo se usa para adelantar la
 /// recuperación después de una pérdida de red; no reemplaza los timeouts ni
 /// los reintentos de cada operación.
-private final class MonitorRed: @unchecked Sendable {
+final class MonitorRed: @unchecked Sendable {
     private let monitor = NWPathMonitor()
     private let cola = DispatchQueue(label: "local.gertcode.nuvex.red", qos: .utility)
     private let cerrojo = NSLock()
-    private var estadoAnterior: NWPath.Status?
+    private var anterior: FirmaRed?
     private let alCambiar: @Sendable (Bool, Bool) -> Void
 
     init(alCambiar: @escaping @Sendable (Bool, Bool) -> Void) {
@@ -81,16 +112,20 @@ private final class MonitorRed: @unchecked Sendable {
     }
 
     func iniciar() {
-        monitor.pathUpdateHandler = { [weak self] ruta in
-            guard let self else { return }
-            cerrojo.lock()
-            let anterior = estadoAnterior
-            estadoAnterior = ruta.status
-            cerrojo.unlock()
-            alCambiar(ruta.status == .satisfied,
-                      anterior != nil && anterior != .satisfied && ruta.status == .satisfied)
-        }
+        monitor.pathUpdateHandler = { [weak self] ruta in self?.recibir(FirmaRed(ruta)) }
         monitor.start(queue: cola)
+    }
+
+    /// Avisa solo si la red cambió de verdad: disponibilidad, interfaces,
+    /// puertas de enlace o capacidades. `recuperada` marca la vuelta tras una
+    /// pérdida.
+    func recibir(_ firma: FirmaRed) {
+        cerrojo.lock()
+        let previa = anterior
+        anterior = firma
+        cerrojo.unlock()
+        guard firma != previa else { return }
+        alCambiar(firma.disponible, previa.map { !$0.disponible } == true && firma.disponible)
     }
 
     func detener() {

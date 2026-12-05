@@ -1,9 +1,9 @@
-// swift-tools-version:6.0
+// swift-tools-version:6.2
 import PackageDescription
 
 let package = Package(
     name: "Nuvex",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v26)],
     dependencies: [
         // Versión exacta: una actualización de Sparkle se revisa antes de adoptarla.
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.6")

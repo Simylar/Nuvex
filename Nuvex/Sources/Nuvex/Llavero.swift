@@ -13,11 +13,11 @@ extension VPNModel {
         let data = Data(password.utf8)
         let attributes: [String: Any] = [kSecValueData as String: data,
                                          kSecAttrLabel as String: profile.etiquetaLlavero]
-        let update = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        let update = LlaveroSistema.actualizar(query, attributes)
         if update == errSecItemNotFound {
             var item = query
             item.merge(attributes) { _, nuevo in nuevo }
-            let added = SecItemAdd(item as CFDictionary, nil)
+            let added = LlaveroSistema.agregar(item)
             guard added == errSecSuccess else { throw ErrorVPN(mensaje: "El Llavero devolvió \(added)") }
         } else if update != errSecSuccess {
             throw ErrorVPN(mensaje: "El Llavero devolvió \(update)")
@@ -30,8 +30,7 @@ extension VPNModel {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: "nuvex.\(profile.id)",
                                     kSecAttrAccount as String: profile.username]
-        let status = SecItemUpdate(query as CFDictionary,
-                                   [kSecAttrLabel as String: profile.etiquetaLlavero] as CFDictionary)
+        let status = LlaveroSistema.actualizar(query, [kSecAttrLabel as String: profile.etiquetaLlavero])
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw ErrorVPN(mensaje: "No se pudo actualizar el nombre visible de la contraseña de \(profile.name).")
         }
@@ -41,7 +40,7 @@ extension VPNModel {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: "nuvex.\(profile.id)",
                                     kSecAttrAccount as String: profile.username]
-        let status = SecItemDelete(query as CFDictionary)
+        let status = LlaveroSistema.borrar(query)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw ErrorVPN(mensaje: "No se pudo retirar del Llavero la contraseña anterior de \(profile.name).")
         }
@@ -49,19 +48,8 @@ extension VPNModel {
 
     nonisolated static func passwordStatus(id: String, username: String) -> PasswordStatus {
         guard !username.isEmpty else { return .missing }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-        process.arguments = ["find-generic-password", "-s", "nuvex.\(id)", "-a", username]
-        process.environment = Paths.environment
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-        } catch {
-            return .error(-1)
-        }
-        switch process.terminationStatus {
+        switch LlaveroSistema.estadoSinLeer(servicio: "nuvex.\(id)", cuenta: username, entorno: Paths.environment) {
+        case -1: return .error(-1)
         case 0: return .saved
         case 44: return .missing
         case let code: return .error(code)
@@ -81,11 +69,11 @@ extension VPNModel {
         guard !username.isEmpty else { throw ErrorVPN(mensaje: "Falta el usuario de \(id)") }
         if case .missing = passwordStatus(id: id, username: username) {
             throw ErrorVPN(mensaje: "No hay contraseña guardada para \(name). Agrégala en Ajustes.",
-                           fallo: Fallo(titulo: "Falta la contraseña", detalle: "No hay contraseña guardada en el Llavero para esta conexión.", accion: .ajustes("Añadir…")))
+                           fallo: Fallo(titulo: "Falta la contraseña", detalle: "No hay contraseña guardada en el Llavero para esta conexión.", accion: .ajustes("Añadir…"), codigo: .credencial))
         }
         if sinInteraccion {
             guard !SecurityPreferences.needsInitialConfirmation() else {
-                throw ErrorVPN(mensaje: "Conecta de nuevo para confirmar el acceso con macOS.")
+                throw ErrorVPN(mensaje: "Conecta una vez desde el menú de Nuvex para confirmar el acceso con macOS.")
             }
         } else {
             try await confirmarUsoInicial(razon: reason ?? "Usar la contraseña guardada para conectar a \(name)",
@@ -109,7 +97,7 @@ extension VPNModel {
                                     kSecUseAuthenticationContext as String: context,
                                     kSecMatchLimit as String: kSecMatchLimitOne]
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = LlaveroSistema.copiar(query, &result)
         if status == errSecSuccess, let data = result as? Data,
            let password = String(data: data, encoding: .utf8), !password.isEmpty {
             return password
@@ -124,20 +112,35 @@ extension VPNModel {
                                         detalle: "Pulsa Conectar para desbloquear el Llavero o autorizar el acceso de Nuvex.",
                                         accion: .reintentar("Conectar")))
         }
+        if status == errSecDecode {
+            // Con el almacén legible, solo está dañada esta entrada: volver a
+            // escribir la contraseña la sustituye sin necesidad de abrirla.
+            guard AlmacenSecretos.compartido.ilegible else {
+                Log.escribir("almacen entrada=danada perfil=\(id)")
+                throw ErrorVPN(mensaje: "La contraseña guardada de \(name) está dañada.",
+                               fallo: Fallo(titulo: "La contraseña guardada está dañada",
+                                            detalle: "Vuelve a escribir la contraseña de esta conexión en Ajustes; las demás no cambian.",
+                                            accion: .ajustes("Contraseña…"), codigo: .credencial))
+            }
+            throw ErrorVPN(mensaje: "No se pudieron abrir las contraseñas guardadas de Nuvex.",
+                           fallo: .almacenIlegible)
+        }
         if status == errSecItemNotFound {
             throw ErrorVPN(mensaje: "No hay contraseña guardada para \(name). Agrégala en Ajustes.",
-                           fallo: Fallo(titulo: "Falta la contraseña", detalle: "No hay contraseña guardada en el Llavero para esta conexión.", accion: .ajustes("Añadir…")))
+                           fallo: Fallo(titulo: "Falta la contraseña", detalle: "No hay contraseña guardada en el Llavero para esta conexión.", accion: .ajustes("Añadir…"), codigo: .credencial))
         }
         if status == errSecSuccess {
             throw ErrorVPN(mensaje: "La entrada del Llavero de \(name) no contiene una contraseña válida.",
-                           fallo: Fallo(titulo: "Contraseña guardada no válida", detalle: "Vuelve a guardar la contraseña en Ajustes.", accion: .ajustes("Cambiar…")))
+                           fallo: Fallo(titulo: "Contraseña guardada no válida", detalle: "Vuelve a guardar la contraseña en Ajustes.", accion: .ajustes("Contraseña…"), codigo: .credencial))
         }
-        throw ErrorVPN(mensaje: "No se pudo usar la contraseña de \(name) (código \(status)). Desbloquea el Llavero o revisa su acceso en Acceso a Llaveros.",
-                       fallo: Fallo(titulo: "No se pudo usar la contraseña", detalle: "El Llavero devolvió el código \(status). Desbloquéalo o revisa el acceso de Nuvex en Acceso a Llaveros.", accion: .ajustes("Revisar…")))
+        Log.escribir("llavero leer perfil=\(id) codigo=\(status)")
+        throw ErrorVPN(mensaje: "No se pudo usar la contraseña de \(name). Desbloquea el Llavero y vuelve a intentarlo.",
+                       fallo: Fallo(titulo: "No se pudo usar la contraseña", detalle: "macOS no dejó leer la contraseña guardada. Desbloquea el Llavero o vuelve a escribirla en la conexión.", accion: .ajustes("Contraseña…"), codigo: .credencial))
     }
 
     nonisolated static func confirmarUsoInicial(razon: String, intentoConexion: String? = nil) async throws {
         try await ConfirmacionInicial.shared.confirmar {
+            EntornoNuvex.exigirMacReal("pedir Touch ID o la contraseña del equipo")
             let context = LAContext()
             if let intentoConexion { IntentosConexion.registrarContexto(intentoConexion, contexto: context) }
             defer {
@@ -165,6 +168,7 @@ extension VPNModel {
     /// confirmación de la persona (Touch ID o la contraseña del equipo) para
     /// todo el lote. Las que no estén guardadas no se incluyen.
     nonisolated static func leerParaExportar(_ perfiles: [VPNProfile], razon: String) async throws -> [String: String] {
+        EntornoNuvex.exigirMacReal("pedir Touch ID o la contraseña del equipo para exportar")
         let contexto = LAContext()
         do {
             try await contexto.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: razon)
@@ -180,12 +184,13 @@ extension VPNModel {
                                            kSecUseAuthenticationContext as String: contexto,
                                            kSecMatchLimit as String: kSecMatchLimitOne]
             var dato: CFTypeRef?
-            let estado = SecItemCopyMatching(consulta as CFDictionary, &dato)
+            let estado = LlaveroSistema.copiar(consulta, &dato)
             if estado == errSecSuccess,
                let datos = dato as? Data, let password = String(data: datos, encoding: .utf8), !password.isEmpty {
                 resultado[perfil.id] = password
             } else if estado != errSecItemNotFound {
-                throw ErrorVPN(mensaje: "No se pudo leer la contraseña de \(perfil.name) (código \(estado)). No se exportaron contraseñas.")
+                Log.escribir("exportacion llavero perfil=\(perfil.id) codigo=\(estado)")
+                throw ErrorVPN(mensaje: "No se pudo leer la contraseña de \(perfil.name). No se exportaron contraseñas.")
             }
         }
         return resultado

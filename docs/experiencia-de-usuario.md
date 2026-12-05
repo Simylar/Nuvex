@@ -3,6 +3,755 @@
 La [auditoría Calm Security](calm-security.md) documenta la exploración anterior
 del panel, la verificación y Ajustes.
 
+## Nuvex 4.0: un problema, un botón
+
+Una auditoría de Codex contó 109 avisos distintos: 40 se resolvían con un clic,
+39 solo llevaban a otra pantalla, 30 solo informaban y 24 usaban jerga. El
+criterio aprobado: si es seguro, Nuvex lo arregla solo; si hace falta un clic,
+el botón repara; si faltan datos de la persona, va al campo exacto; y ningún
+«Descartar» oculta un problema sin resolverlo.
+
+### Fase A: los que más estorban
+
+- **Comando nuvex**: `IntegracionAsistentes.clasificarDestino` solo reconoce
+  como copia de Nuvex un enlace a `….app/Contents/Resources/bin/nuvex` cuyo
+  paquete tiene el identificador de la app; si el paquete ya no existe, basta
+  el nombre de Nuvex (`huerfano`). El reemplazo crea un enlace temporal y lo
+  renombra, así que nunca queda ausente a medias. Al arrancar y al comprobar la
+  salud, un enlace huérfano se repara sin preguntar si la automatización no
+  está bloqueada. Con otra copia existente, General y Automatización ofrecen
+  **Reparar comando**, que solo cambia el enlace: las reglas de los agentes
+  autorizan la ruta estable y no se tocan. Un archivo ajeno se muestra en
+  Finder y nunca se reemplaza. La sustitución usa `renamex_np` con `RENAME_SWAP`:
+  si lo retirado no era el enlace identificado, se devuelve a su sitio. Queda
+  un riesgo residual aceptado: si otro proceso vuelve a escribir en ese mismo
+  instante, nada se borra y el error indica dónde quedó el archivo.
+- **Diagnóstico**: `ListaDiagnostico` (Automatización y General ›
+  Diagnóstico) muestra primero lo que falla, cada fallo con su reparación
+  (`ReparacionDiagnostico`), y pliega «N comprobaciones correctas». Las filas
+  van alineadas: icono, nombre con el área debajo y estado a la derecha. Pedir
+  confirmación, no permitir a los asistentes, excluir una conexión o no abrir
+  Nuvex al iniciar sesión son decisiones, no fallos. `Desplegable` alinea a la
+  izquierda su contenido, que un formulario centraba.
+- **Estado en duda**: una cancelación sin confirmar, un túnel ya activo o una
+  conexión sin confirmar ya no ofrecen «Descartar». Nuvex consulta el túnel una
+  vez: sin túnel, la fila vuelve a «Desconectada»; con túnel, se ve conectada
+  («El túnel sigue activo») con **Desconectar**. Si la consulta falla, queda
+  **Comprobar**. «Comprobando…» sustituye a «Desconectando…» cuando solo se
+  consulta.
+- **Aviso general del panel**: deja de decir «Revisa los permisos». Muestra la
+  primera frase del problema y la acción que lo resuelve (`AccionAviso`):
+  preparar el ayudante, comprobar, desconectar, buscar actualización o abrir
+  Ajustes; el resto va en «Detalles del problema».
+- **Ayudante**: sin una consulta válida se muestra «Sin comprobar» con
+  **Comprobar**, no «Sin instalar». La notificación tras actualizar ofrece
+  **Preparar ayudante…** y su clic abre la página del ayudante.
+- **Datos de una versión más nueva**: el panel ofrece **Buscar actualización…**
+  en lugar de «Volver a cargar».
+
+### Fase B: cada «Revisar…» se convierte en su reparación
+
+- **Campo exacto**: `EstadoEfectivo.campo(perfil:)` traduce el problema de una
+  fila en el dato que lo corrige (`CampoConexion`). El botón de la fila nombra
+  ese dato («Completar…», «Contraseña…», «Servidor…», «Opciones…») y abre la
+  conexión con el campo enfocado mediante `VPNModel.campoDestino`; «Opciones…»
+  despliega las opciones del servidor. Un almacén ilegible (`.almacen`) abre
+  General, donde está **Empezar de nuevo…**. Los fallos del Llavero llevan el
+  código `.credencial`, así que también van a la contraseña.
+- **General y Permisos** comparten las reparaciones directas
+  (`PendienteCapacidad.Destino.reparacion` → `DiagnosticoLocal.reparar`):
+  ayudante sin vigencia → **Preparar ayudante…**; ayudante sin consultar →
+  **Comprobar**, sin diálogos; asistente sin preparar → **Preparar Codex** o
+  **Preparar Claude Code** (habilidad y acceso), salvo si tiene una
+  configuración ajena, que solo se muestra; sesión de Google caducada →
+  **Iniciar sesión con Google**; falta el permiso para leer la cuenta →
+  **Permitir…**; remitente vacío → **Añadir remitente…** con el campo
+  enfocado. En «Todas las capacidades», cada fila solo tiene botón si algo
+  falta, y es esa reparación.
+- **Panel**: el aviso de convivencia nombra las conexiones que comparten rutas o
+  DNS y ofrece **Opciones de «…»…**; sin conexiones visibles, el botón abre la
+  conexión oculta.
+- **Notificación de reconexión fallida**: si el fallo se corrige en los ajustes,
+  ofrece **Corregir…** (abre el campo) en lugar de **Reintentar**, que no lo
+  arreglaría.
+- **Bienvenida**: tras un fallo, el botón nombra lo que se corrige («Cambiar
+  contraseña», «Corregir servidor», «Opciones del servidor») y lleva a ese
+  campo; si el ayudante no responde, ofrece **Preparar ayudante…** en lugar de
+  volver a consultar.
+
+### Fase C: palabras de la persona
+
+- Los códigos de macOS, del Llavero, del motor y de Google ya no aparecen en el
+  texto: se escriben en el registro (`llavero comprobar…`, `llavero leer…`,
+  `install-helper codigo=…`, `almacen desbloquear…`) o en
+  `ProblemaGmail.codigoDiagnostico`. El error del ayudante muestra primero una
+  frase y deja el detalle en «Detalles del problema».
+- Sin «cliente OAuth», «JSON», «Gmail API» como nombre propio, «realm» como
+  etiqueta, «SSL VPN», «firma», «vigente», «capacidades» ni «autorización
+  conjunta». El grupo de acceso conserva «realm» solo como pista en el campo,
+  porque así lo llama la organización.
+- General › **Permisos**: «Todas las funciones y autorizar todo»,
+  **Autorizar todo…** y **Retirar autorización…**, con confirmaciones que
+  explican la consecuencia en lenguaje llano.
+- El protocolo de `nuvex`/`NuvexControl` conserva su estructura, motivos y
+  códigos de salida. Cambian algunos textos descriptivos que viajan en sus
+  respuestas (túnel rechazado, contraseña ilegible), algo que el contrato
+  permite.
+
+### Cliente de Google de Nuvex
+
+- Leer Gmail ya no exige crear un proyecto en Google Cloud: con el cliente que
+  trae la compilación, Códigos por correo ofrece directamente **Iniciar sesión
+  con Google**. El cliente propio (importar o entrada manual) pasa a
+  **Avanzado › Usar un cliente propio…**.
+- La sesión guarda con qué cliente se abrió (`integrado`) y se renueva con ese
+  mismo cliente. Un cliente propio de una versión anterior se conserva y nunca
+  se sustituye en silencio; **Usar el cliente de Nuvex…** pide confirmación,
+  retira su acceso y obliga a iniciar sesión de nuevo.
+- No se abre otra sesión encima de una cuenta que no se pudo leer. Cancelar
+  mientras se guarda el primer inicio borra la sesión recién escrita.
+- Una compilación sin el archivo del cliente funciona como antes (pide un
+  cliente propio). Las versiones publicadas lo exigen.
+- Pendiente de validación manual: el inicio de sesión real con la cuenta de
+  Google, la pantalla de consentimiento y el aviso «Google no verificó esta
+  app».
+
+### Verificar el servidor, fase A: política de certificados clara
+
+- El motor solo confía en las autoridades de la opción elegida: ni el OpenSSL
+  de la máquina que compiló ni variables de entorno añaden otras. Con una
+  huella, solo se acepta ese certificado, como ya decía la interfaz.
+- Los textos de **Opciones del servidor** dicen lo que el motor comprueba:
+  autoridades públicas incluidas en macOS y nombre del servidor; un conjunto
+  fijo de autoridades con el intermedio de Prepa para el certificado incluido;
+  y que una huella hay que
+  actualizarla si el servidor cambia de certificado.
+- El alta y Ajustes explican que Nuvex conecta por IPv4 si se escribe una
+  dirección IPv6, en lugar de fallar al conectar. Una conexión ya guardada con
+  IPv6 se puede seguir editando, pero Ajustes muestra el aviso sin esperar a
+  que se toque el campo y no ofrece conectarla.
+- Medido sin credenciales con las dos conexiones reales: la de huella sigue
+  validando por su huella (su certificado de fábrica no coincide con el
+  nombre) y la de certificado incluido valida solo con sus autoridades.
+- Pruebas: `tests/test_motor_confianza.sh` (servidor TLS local; falla con el
+  motor anterior) y validación IPv6 en `InterfazChecks`. El cambio del motor
+  exige volver a autorizar el ayudante, ya previsto en 4.0. Pendiente de
+  validación manual: conectar de verdad las dos conexiones con el motor nuevo.
+
+### Verificar el servidor, fase B: comprobar y explicar
+
+- Bajo el campo Servidor, en el alta y en cada conexión de Ajustes, Nuvex
+  comprueba el servidor mientras se rellena el resto («Comprobando el
+  servidor…»). Sin usuario, contraseña ni ayudante.
+- Cada resultado es un título corto y, solo si hace falta, una frase con qué
+  hacer: «VPN Fortinet encontrada»; «Esta dirección no es una VPN Fortinet»;
+  «No existe ningún servidor con esta dirección»; intermedio que falta,
+  caducado o dirección que no coincide, con **Opciones del servidor**;
+  «El servidor no responde», o «La VPN está en el puerto 10443» con **Usar el
+  puerto 10443**; y «No se pudo comprobar ahora», que deja conectar.
+- Pegar una dirección del navegador deja servidor y puerto en el campo y
+  propone el grupo de acceso de la ruta en Opciones del servidor, abiertas y
+  con la nota «Tomado de la dirección que pegaste».
+- **Conectar** espera la comprobación («Comprobando el servidor antes de
+  conectar…»). Si el nombre no existe o no es una VPN Fortinet, no pide la
+  autorización de administrador («Corrige el servidor para continuar») y
+  lleva al campo Servidor. En Ajustes, **Guardar** hace lo mismo cuando cambia el servidor o
+  la confianza.
+- Medido sin credenciales con las dos conexiones reales: las dos se reconocen
+  como VPN Fortinet con su confianza actual; con «Verificar automáticamente»,
+  una se explicaría como certificado de fábrica y la otra como intermedio que
+  falta, lo que corresponde a las fases C y D.
+- Completar el intermedio queda para la fase D; hasta entonces avisa y deja
+  conectar.
+- Pruebas: `tests/test_sondeo.sh` (sondeo frente al motor con servidores
+  locales; detecta una expectativa falsa en ambos) y
+  `tests/test_verificacion_servidor.sh` (lectura, veredictos, espera de
+  Conectar, sondeo real con servidor local y límite de tiempo). Muestras
+  `alta-servidor-*` en claro y oscuro con resultados fijos. Pendiente de
+  validación manual: escribir y pegar direcciones reales en la app, VoiceOver
+  y el comportamiento con la red cambiando.
+
+## Gmail sin códigos repetidos y cuenta de Google dañada — 5 de diciembre de 2026
+
+Dos casos que la revisión de la rama dejó anotados sin cambiar:
+
+- **Un código no se repite tras reiniciar.** La búsqueda mira desde 30 s antes
+  del intento, y los correos usados solo se recordaban en memoria: reiniciar
+  Nuvex y volver a conectar enseguida podía proponer el código anterior (o dos
+  códigos, y entonces se pedía escribirlo). Ahora `ajustes.json` guarda durante
+  24 h una huella de cada correo usado (sal local, cuenta y mensaje; nunca el
+  código ni el contenido). Ese correo se descarta antes de descargarlo. La
+  comprobación y la reserva van juntas bajo un bloqueo entre instancias, y
+  guardar otro ajuste conserva las reservas del disco. Si los ajustes no se
+  pueden escribir, el código se entrega igual y la protección dura hasta
+  cerrar Nuvex. Registro: `mensaje_ya_reservado`, `reserva_guardada`,
+  `reserva_no_guardada`.
+- **Cuenta de Google dañada.** Si solo se dañaba su entrada cifrada, Nuvex
+  pedía **Permitir…**, que no lo arregla, y bloqueaba iniciar sesión, importar
+  y olvidar: no había salida. Ahora se distingue del almacén ilegible. Ajustes
+  dice «No se pudo leer tu cuenta de Google. Configúrala de nuevo para leer
+  códigos.» con **Configurar de nuevo…**. Tras confirmarlo, se borra solo esa
+  entrada y, con el cliente de Nuvex, se abre el inicio de sesión. El borrado
+  es condicional: si otra instancia ya la sustituyó, se conserva. Las
+  conexiones y sus contraseñas no cambian, y los códigos se pueden seguir
+  escribiendo. General, la ventana del código y Permisos muestran el mismo
+  problema; registro `cuenta de Google entrada=danada`.
+
+Revisión de Codex en dos rondas, cinco hallazgos medios, todos corregidos con
+pruebas. Eran dos carreras entre instancias: una reserva con datos en memoria
+anteriores y el borrado de una cuenta recién sustituida. Otros dos casos
+escribían sobre ajustes guardados por otra instancia o sobre un archivo ya
+ilegible o más nuevo. El último era una cuenta que se descifra pero no es una
+cuenta y quedaba sin salida. Verificación: pruebas puras, simulación de reinicio con Gmail
+simulado, dos instancias sobre el mismo archivo, almacén real aislado con la
+entrada alterada y comprobaciones de mutación (cada prueba falla sin su
+arreglo). Pendiente: comprobarlo en la Mac real.
+
+## Ventana del código: que el código llegue solo — 4 de diciembre de 2026
+
+Se aplica la selección aprobada en la propuesta de la ventana del código (8 de
+10 cambios). Causa del fallo observado: la sesión de Google ya vivía en el
+almacén cifrado, pero se leía sin diálogo al arrancar y, tras una
+actualización, nadie la volvía a leer cuando el almacén se desbloqueaba
+(«Permitir…» del panel o la contraseña al conectar). La ventana mostraba
+entonces «Recupera el acceso al Llavero en Cuenta de Google» y un rodeo de
+cinco pasos con el plazo del código corriendo.
+
+- **Un solo permiso.** Cuando la clave del almacén queda disponible, la sesión
+  se relee en silencio. El aviso del panel dice «…tus contraseñas y tu cuenta
+  de Google» si alguna conexión lee Gmail.
+- **Antes de conectar.** Tras leer la contraseña y antes de llamar al
+  servidor, una conexión que lee Gmail comprueba la sesión y, si hace falta,
+  macOS pide el permiso ahí. Nunca en recuperaciones automáticas ni en
+  conexiones pedidas por un asistente o la Terminal; cancelar la conexión
+  mientras tanto evita el diálogo.
+- **Permitir aquí mismo.** Si aun así falta, el renglón dice «Nuvex necesita
+  tu permiso para leer Gmail» con **Permitir…**; si macOS no lo da, se explica
+  y se puede reintentar o escribir el código. Varias ventanas o conexiones
+  que lo piden a la vez comparten un solo diálogo; tras un rechazo hace falta
+  otra acción de la persona. Un desbloqueo que llega durante una lectura se
+  atiende al terminarla.
+- **Sigue buscando sola.** Las ventanas con un problema de la cuenta se
+  reanudan cuando la sesión vuelve a estar conectada, venga de donde venga.
+  «Volver a buscar» queda solo para lo que se arregla fuera de Nuvex (Gmail API,
+  remitente) y para «sin resultado».
+- **Queda anotado.** `gmail estado=problema tipo=…`,
+  `gmail estado=permiso_antes_de_conectar concedido=si|no`,
+  `gmail estado=permiso_no_concedido` y `cuenta de Google llavero codigo=…`,
+  sin datos personales.
+- **Estado en una línea.** Símbolo, texto, detalle y una sola acción a la
+  derecha, con fondo tenue según el tono (neutro, aviso, éxito).
+- **Palabras de persona.** El subtítulo es «El servidor pidió un código de
+  verificación.»; Ajustes usa **Permitir…** en lugar de «Recuperar acceso…».
+- No elegidos: Gmail al frente mientras busca y cuánto queda.
+
+Revisión de Codex: cuatro hallazgos medios (cancelación durante la espera,
+diálogos encadenados, diálogo en conexiones de asistentes, desbloqueo perdido
+durante una lectura), corregidos con pruebas. Límite conocido: si el diálogo
+de macOS ya está abierto, cancelar la conexión espera a que se responda.
+
+Verificación: pruebas de la cuenta (relectura al desbloquear, un permiso como
+mucho, permiso compartido, desbloqueo durante una lectura, almacén ilegible),
+de la ventana (permitir con éxito y con rechazo,
+doble clic, reanudación por la cuenta y no por problemas ajenos) e inspección
+de muestras en claro y oscuro. Validado en la Mac real con 3.5.0 (207): tras
+instalar, la sesión de Google no se pudo leer al arrancar (anotado en el
+registro) y un solo **Permitir…** del panel la recuperó sin más diálogos;
+General quedó en «Todo listo». Pendiente: la ventana del código en una
+conexión real, **Permitir…** dentro de la ventana y VoiceOver.
+
+## Icono Hexa inteligente — 4 de diciembre de 2026
+
+Se aplica la selección aprobada en la propuesta del icono (10 de 17 cambios).
+El icono se compone de tres capas: núcleo, contorno y una sola insignia.
+
+- **Núcleo honesto, una insignia**: el verde se mantiene mientras haya una
+  conexión confirmada, también con una caída, otra conectando o un código. La
+  esquina muestra una sola cosa: sobre › «!» › «?» › número.
+- **Sin comprobar**: núcleo gris con «?». No es una caída: el «!» aparece al
+  minuto, o enseguida si el ayudante no responde. Una recuperación en curso
+  anima el contorno en lugar de avisar.
+- **Verde según la barra** (`#34891E` / `#4CC232`, 3,8 : 1 y 7,2 : 1; antes
+  2,8 : 1 en la barra clara) y **el núcleo se enciende** una vez al confirmarse
+  un intento, también al reconectar tras una caída; no al reabrir ni al
+  despertar.
+- **El núcleo se apaga**: al desconectar la última, el núcleo queda gris hasta
+  que Nuvex confirma la detención y entonces se encoge. Si queda otra
+  conectada, el verde sigue y solo baja el número.
+- **Desconexión que no termina**: a los 10 s (cinco veces la más lenta medida,
+  2 s) el núcleo queda gris con «!» y la fila dice «No se pudo confirmar la
+  desconexión» con **Reintentar**. Un reintento invalida el resultado fallido
+  del anterior; si la consulta ve el túnel detenido, se da por terminada.
+- **El icono sabe qué te falta**: «!» mientras macOS espera el permiso de las
+  contraseñas, el ayudante no está autorizado, Gmail perdió la sesión de una
+  conexión que lee códigos o no se pudo leer la configuración. El permiso se
+  consulta al arrancar, sin diálogos.
+- **Avisos que se calman**: abrir el panel cuenta como haber visto las caídas;
+  la fila conserva Reconectar y dice «ayer» o «al suspender la Mac» (caída
+  confirmada en los 3 minutos tras despertar). A las 12 horas vuelve a
+  «Desconectada». El registro anota `caida suspension=si|no`, sin nombres.
+- **Quién conectó / desconectó**: si Codex o Claude Code usaron `nuvex`, la
+  fila dice «Conectada por Codex» o «Desconectada por Codex · hace 3 min»
+  durante una hora. Se borra al conectar o desconectar desde Nuvex. Terminal
+  no se anota: es la propia persona.
+
+Pruebas: `tests/test_icono.sh` comprueba una regla por fila de la tabla, las
+transiciones y el contraste del verde; `--verificar-interfaz` (en
+`test_interaccion.sh`) cubre el modelo: caída vista y caducada, plazo de
+«sin comprobar», desconexión atascada con reintento y autoría. Las muestras
+`panel-icono-*` e `iconos-barra-*` son renderizados; no validan la animación
+real en la barra, VoiceOver ni una desconexión real.
+
+Validación en la barra real con 3.5.0 (206): con el permiso de contraseñas
+pendiente, la etiqueta del icono decía «1 conectada, requiere atención» y
+pasó a «1 conectada» al pulsar Permitir…. Claude Code desconectó SICERT
+(«1 desconectando» unos 2 s, luego «sin VPN conectadas»; la fila decía
+«Desconectada por Claude Code · ahora») y la volvió a conectar en unos 3 s.
+La persona confirmó el núcleo verde y «Conectada por Claude Code». No se
+validaron VoiceOver, una desconexión atascada ni una caída real.
+
+## Nuvex 4.0, fase 4: Ajustes con un solo estado e icono Hexa
+
+Se aplica la propuesta aprobada: Ajustes con un estado único de salud y un
+icono nuevo para la barra de menús.
+
+- **Salud**: `EstadoSalud.calcular` da prioridad al almacén ilegible, después
+  al permiso pendiente del Llavero y por último al primer pendiente de
+  `EstadoCapacidades`, sin contar los de acceso al Llavero por contraseña, que
+  sustituye el almacén cifrado. `SaludNuvex` comprueba el estado fuera del hilo
+  principal y sin interacción: consultarlo no abre diálogos de macOS.
+- **Permiso tras actualizar**: el panel muestra «Nuvex se actualizó» con
+  **Permitir…**, y General muestra el mismo problema como estado. Las filas y
+  la página de cada conexión dicen «Esperando tu permiso» y no ofrecen
+  Conectar hasta que se concede, de modo que no se encadena un diálogo por
+  conexión.
+- **Ajustes**: la barra lateral muestra Conexiones con «Añadir conexión» al
+  final, y debajo Nuvex con «Códigos por correo» y General. General reúne el
+  estado, tres interruptores, Actualizaciones y Avanzado, que agrupa Terminal y
+  asistentes, el ayudante, las copias y el diagnóstico. Las subpáginas
+  Copias y Diagnóstico mantienen General seleccionado y vuelven con ⌘[.
+- **Icono Hexa**: `IconoBarra` dibuja los estados sin conexión, conectando
+  (12 fotogramas), código, desconectando (6 fotogramas), conectada, varias
+  (insignia con el número, «+» a partir de 10) y atención. Solo el núcleo es
+  verde (#3FA227); el resto es plantilla y lo colorea macOS. Con «Reducir
+  movimiento» se usa un fotograma fijo.
+
+
+### Verificar el servidor, fase C: certificado propio en un clic
+
+- Criterio: la persona decide con el mínimo esfuerzo; lo técnico queda
+  plegado. Un certificado de fábrica, autofirmado o de una autoridad propia
+  muestra bajo Servidor «¿Confías en este servidor?», una frase («Usa un
+  certificado propio, algo habitual en VPN de empresa. Confía solo si es la
+  dirección que te dio tu organización.») y **Confiar en este servidor**.
+- **Detalles del certificado**, plegado: tipo, emisor, validez y huella en
+  bloques, y **Comparar con la huella de mi organización**, que acepta la
+  huella con espacios, dos puntos, mayúsculas o la etiqueta de OpenSSL.
+  **Usar esta huella** solo se activa si coincide; si no, «No coincide. No
+  conectes y avisa a tu organización».
+- Confiar guarda la huella del certificado mostrado (la confianza por huella
+  que ya existía) y repite la comprobación: «VPN Fortinet encontrada ·
+  Confías en este servidor». Nuvex nunca confía por su cuenta.
+- Sin decidir, **Conectar** no pide la autorización de administrador:
+  «Indica si confías en este servidor para continuar». En Ajustes, **Guardar**
+  hace lo mismo si cambia el servidor o la confianza.
+- Conexión guardada con huella cuyo servidor presenta otro certificado:
+  «El certificado del servidor cambió», «Suele ser una renovación. Acéptalo
+  solo si tu organización confirma el cambio.» y **Aceptar el nuevo
+  certificado**; las huellas anterior y nueva, plegadas. Nada se reemplaza
+  sin esa acción. Si el motor lo rechaza al conectar, la fila dice lo mismo
+  con **Revisar…**.
+- Una huella pegada a mano que no coincide solo avisa («El certificado del
+  servidor no es el elegido»); no se ofrece confiar en otro.
+- Pruebas: veredictos, ficha, normalización de huellas y fallo del motor en
+  `tests/test_verificacion_servidor.sh`; en `tests/test_interaccion.sh`,
+  **Confiar en este servidor** y **Usar esta huella** pulsados con eventos
+  locales (coincide y no coincide). Muestras `alta-servidor-fabrica`,
+  `-comparar`, `-confiado` y `ajustes-servidor-cambio` en claro y oscuro.
+  Pendiente de validación manual: VoiceOver y el flujo con una conexión real.
+
+### Verificar el servidor, fase D: completar la cadena
+
+- Criterio: lo demostrable se resuelve solo. Si el servidor no envía su
+  certificado intermedio, Nuvex lo obtiene de la dirección que indica su
+  certificado y lo acepta solo si comprueba que lo firma una autoridad de
+  confianza de macOS. Bajo Servidor: «VPN Fortinet encontrada · Nuvex completó
+  el certificado del servidor.». No hay nada que elegir ni que pulsar.
+- La conexión guarda ese intermedio con su confianza. En **Opciones del
+  servidor** sigue siendo «Verificar automáticamente» y no cuenta como
+  personalizada. Si después el servidor renueva su intermedio, abrir la
+  conexión en Ajustes lo completa de nuevo y basta con **Guardar**.
+- Si no se puede demostrar (el archivo no existe, es una raíz o lo firma otra
+  autoridad): «El servidor no envía su certificado completo · Nuvex no pudo
+  completarlo. Avisa a tu organización.».
+- «Certificado incluido (Prepa)» desaparece. Las conexiones que lo usaban
+  pasan a la verificación automática con el intermedio que aportaba, sin
+  pedir nada; el primer Conectar de 4.0 ya vuelve a autorizar el ayudante.
+- Simplificación frente al prototipo aprobado: no se muestra la opción
+  «Certificados del sistema + intermedio verificado» ni la explicación de
+  RapidSSL y DigiCert; para la persona es la misma verificación automática.
+- Pruebas: `tests/test_sondeo.sh` (cadena completada frente al motor, con y
+  sin el archivo que prepara el ayudante; DER y PKCS#7; raíz, intermedio
+  ajeno, 404 y base64 inválido), `tests/test_verificacion_servidor.sh`
+  (sondeo real de punta a punta, veredicto y caché al cambiar de confianza) y
+  `tests/test_nuvexconfig.py` (migración, validación del intermedio y archivo
+  de autoridades del ayudante). Muestra `alta-servidor-completado` en claro y
+  oscuro. Pendiente de validación manual: conectar la conexión migrada con el
+  ayudante nuevo, y VoiceOver.
+
+### Verificar el servidor, fase E: el primer Conectar decide lo del código
+
+- Criterio: la sección «Código de verificación» solo aparece en las conexiones
+  que lo piden. Antes de conectar no se puede saber sin enviar la contraseña,
+  así que Nuvex lo aprende al pulsar **Conectar** y lo recuerda por conexión en
+  `ajustes.json` (`codigoServidor`), junto al servidor: si cambia el servidor,
+  vuelve a no saberse. El perfil y el ayudante no cambian.
+- Lo último que hizo el servidor manda: si pidió código, la sección aparece; si
+  la conexión se completó sin código y una consulta confirmó el túnel, desaparece.
+  Un fallo antes del código, un túnel sin confirmar o un intento sustituido por
+  otro no enseñan nada. Las conexiones que ya leen Gmail conservan la sección.
+- Si el servidor pide un código, la conexión no lee Gmail y hay una cuenta de
+  Google conectada, Nuvex busca durante un minuto el correo de FortiToken del
+  intento. Si llega, la ventana del código lo rellena con «Llegó a tu Gmail
+  desde …» y **Leerlo de Gmail las próximas veces** marcado; nunca lo envía
+  solo. Con la casilla marcada, **Enviar código** activa la lectura. Sin correo,
+  con dudas de atribución o con un problema de Gmail, no muestra nada. Si la
+  persona desmarca la casilla o pulsa **Prefiero escribirlo yo**, Nuvex deja de
+  buscarlo para esa conexión y ese servidor hasta que vuelva a activar la lectura.
+- En Ajustes: «Este servidor te envía el código por correo · Llegó a tu Gmail
+  desde …, N s después de pedirlo» con **Leerlo de Gmail** si no se activó;
+  «El servidor pide un código · Lo escribes al conectar» con **Me llega por
+  correo…** si no llegó por correo; y, con la lectura activa, «Se lee de Gmail
+  · Activado» con el remitente y **Prefiero escribirlo yo**, que deja la
+  sección a la vista.
+- Diferencias con el prototipo aprobado: **Leerlo de Gmail** del aviso usa el
+  estilo secundario, porque la acción principal de la página es Conectar; el
+  subtítulo «No llegó por correo» se omite porque, sin cuenta de Google, Nuvex
+  no lo sabe; y el aviso de FortiToken en el móvil (`ftm_push`) no se distingue:
+  no pide escribir nada y la sección se oculta igual que sin código.
+- Pruebas: `tests/test_correo.sh` (reglas de lo aprendido, conservación en
+  `ajustes.json` y valores ilegibles) y `tests/test_interaccion.sh` (propuesta
+  del correo sin envío automático, activación y papelera solo con la lectura
+  aceptada, sin volver a proponer tras rechazarla, y aprendizaje solo del
+  intento vigente con el túnel confirmado). Muestras
+  `editor-correo-pide-codigo`, `editor-correo-correo-detectado` y
+  `codigo-propuesto` en claro y oscuro. Pendiente de validación manual:
+  conectar SICERT y Prepa con la cuenta de Google real, y VoiceOver.
+- **Validación manual (30 de noviembre de 2026)**: SICERT y Prepa conectaron
+  con el ayudante nuevo; Prepa leyó su código de Gmail sin intervención.
+
+### Cabecera estable y opciones plegadas — 30 de noviembre de 2026
+
+Tras probar la versión instalada:
+
+- **Opciones del servidor** siempre empieza plegada; el título dice
+  «· Personalizadas» cuando lo están. Solo un aviso que pide revisarlas
+  («Opciones…», certificado o túnel rechazado) las abre.
+- **Cabecera de Ajustes**: el botón para volver a General ya no aparece solo en
+  las páginas de Avanzado. Estaba ahí y no en General ni en las conexiones, así
+  que la barra crecía 20 puntos y el contenido saltaba al cambiar de página.
+  Ahora está en todas, como en Ajustes del Sistema, y solo se activa (también
+  con ⌘[) en Actualización, Ayudante, Copias y Diagnóstico.
+- **Pruebas** (`test_interaccion.sh`): `comprobarOpcionesPlegadas` comprueba
+  que unas opciones personalizadas empiezan plegadas y que un aviso, al
+  aparecer o después, las abre. `comprobarCabeceraAjustes` mide la altura útil
+  en General, Diagnóstico, una conexión y Ayudante en una ventana de muestra
+  con barra real, y pulsa el botón con clics locales: no hace nada en una
+  conexión y vuelve desde Ayudante; con foco, ⌘[ también. Con el código
+  anterior las dos fallan (alturas 608 y 588 puntos), igual que sin
+  `.disabled` o sin reabrir tras un aviso. Las muestras de `capturas.sh` no
+  incluyen la barra de la ventana.
+
+### Gmail al instante y sencillo — 1 de diciembre de 2026
+
+Fase 1 de la propuesta «Gmail más inteligente», con datos del registro real
+(13 de octubre a 30 de noviembre de 2026: 73 códigos, mediana de 4 s, 31 de
+ellos entre 9 y 10 s porque el índice de búsqueda de Gmail tardaba y los
+recientes solo se revisaban a partir de los 6 s).
+
+- **Al instante**: la búsqueda filtrada y los 25 correos recientes se piden a
+  la vez desde la primera consulta. De los recientes solo se leen cabeceras
+  (remitente, asunto, fecha); el cuerpo se descarga si coinciden. La ventana
+  del código dice «Suele llegar en N s.» y, pasado el doble (mínimo 15 s),
+  «Está tardando más de lo habitual. Puedes escribirlo a mano.» con el foco en
+  el campo.
+- **Gmail sencillo**: la conexión muestra el resultado y pliega Detalles
+  (remitente, asunto, espera, patrón, Probar) aunque estén personalizados. La
+  cuenta conserva la cabecera; su fila muestra la dirección, «Leyó un código
+  hoy · usada por…» y la pastilla «Funciona» (lectura correcta en esta sesión)
+  o «Sesión guardada». **Cambiar de cuenta…** pide elegir cuenta en Google y
+  retira el acceso de la anterior al cambiar; **Olvidar cuenta…** está en
+  Detalles con confirmación que nombra las conexiones.
+- **Lo que se guarda**: segundos habituales (media ponderada) y fecha de la
+  última lectura, solo cuando el túnel del intento vigente se confirma.
+  Campo opcional en `codigoServidor`, sin cambiar la versión del esquema.
+- **Pruebas**: `test_correo.sh` cubre la media, la fecha, su conservación al
+  releer y con ajustes anteriores, el umbral y los textos «hoy/ayer/hace N
+  días». `test_interaccion.sh` (`comprobarAprendizajeCodigo`) comprueba que un
+  código rechazado, un túnel sin confirmar, un intento sustituido o un código
+  escrito a mano no registran lectura. Muestras: `codigo-habitual`,
+  `codigo-tardando`, `editor-correo-con-lectura`, `google-cuenta-guardada` y
+  `google-cuenta-funciona`.
+- **Revisión de Codex** (7 hallazgos medios o bajos, todos corregidos):
+  cancelar un intento descarta su lectura pendiente; un correo borrado entre
+  la lista y la lectura (404) se omite sin detener el sondeo; «Suele llegar»
+  usa solo lecturas confirmadas (`segundosLectura`), no el tiempo visto al
+  proponer el código; mientras Google retira el acceso de la cuenta anterior
+  no empieza otro inicio, y si no lo confirma se avisa; una cuenta caducada se
+  puede olvidar; «Leyó un código…» no se hereda al cambiar de cuenta (fecha
+  `desde` en la sesión cifrada). `test_security_preferences.sh`
+  (`comprobarCambioDeCuenta`) cubre el cambio de cuenta con OAuth simulado.
+  Sin prueba automática: la cancelación durante la confirmación del túnel.
+- **Diferencias con la propuesta**: en lugar de la API de historial se
+  revisan los recientes desde la primera consulta (mismo efecto visible, sin
+  estado nuevo). «Volver a buscar» no amplía el plazo: el límite global de la
+  ventana ya lo acota. El bucle de red del lector no tiene prueba automática;
+  sí sus reglas (`SoporteGmail.candidatos` y `coincide`).
+
+### Resolver aquí — 1 de diciembre de 2026
+
+Fase 2 de «Gmail más inteligente». Hoy, una sesión caducada obligaba a ir a
+Ajustes, iniciar sesión, volver y pulsar «Volver a buscar» (3 clics y dos
+ventanas); ahora es 1 clic y el paso en Google.
+
+- **Sesión caducada, permiso o cuenta que falta** en una conexión que lee
+  Gmail: «Google pidió que vuelvas a iniciar sesión.» (o «…autorizar la
+  lectura de Gmail.», «Inicia sesión con Google para leer el código.») con
+  **Iniciar sesión con Google…**, con `login_hint` de la cuenta guardada.
+  Mientras tanto: «Completa el inicio de sesión en el navegador.». Al volver:
+  «Sesión recuperada. Buscando…» en la misma solicitud. Cancelar o un fallo
+  en Google lo dicen bajo el botón y no vuelven a buscar.
+- **Sin cuenta**: «¿Te llega por correo? Nuvex puede leerlo de Gmail.» con
+  **Leerlo de Gmail…** (enlace, no acción principal). Al autorizar activa la
+  lectura con el formato de FortiToken; si no se puede guardar, no busca y lo
+  explica. No aparece si la conexión rechazó la lectura ni si el Llavero aún
+  no devolvió la cuenta.
+- **Lo que no cambia**: PKCE, `state` y la identidad de cada intento. Solo la
+  ventana que lanzó el inicio consume su desenlace y solo con la solicitud
+  abierta; una solicitud terminada no vuelve a buscar ni reconecta (el
+  **Conectar** de la conexión es la acción explícita). La API desactivada, el
+  cliente no válido o el Llavero siguen llevando a Ajustes.
+- **Pruebas**: `test_interaccion.sh` (`comprobarResolverAqui`) recorre
+  cancelar, fallar, no poder abrir Google, el desenlace de otro intento, el
+  doble clic, la reanudación con entrega del código, el desenlace tardío, la
+  oferta sin cuenta (con y sin guardar la lectura) y la lectura rechazada.
+  Sin `reintentarCorreo()` la prueba falla. Muestras: `codigo-resolver-aqui`,
+  `codigo-resolver-esperando`, `codigo-resolver-reanudada`,
+  `codigo-resolver-cancelado` y `codigo-ofrece-gmail`.
+- **Ajustes tras la revisión**:
+  - Un inicio desde Ajustes que sustituye al de la ventana ya no la deja
+    esperando: `idInicio` se publica y la ventana lo explica. Esto lo detecté
+    yo antes de la revisión de Codex.
+  - Codex encontró 2 hallazgos medios. Primero, un «Prefiero escribirlo yo»
+    elegido mientras Google seguía abierto manda al volver. Segundo, la oferta
+    se recalcula cuando cambian la cuenta o las preferencias, sin empezar a
+    buscar. Los dos están cubiertos en `comprobarResolverAqui`.
+- **Diferencias con el prototipo**: se conservan **Cancelar** y **Enviar
+  código** bajo el aviso (el prototipo solo mostraba el botón de Google), para
+  poder seguir escribiendo el código a mano.
+
+### Pendientes de Gmail — 1 de diciembre de 2026
+
+Cierre de lo que quedó abierto tras las fases 1 y 2.
+
+- **«No, lo escribo yo»** junto a **Leerlo de Gmail…** en la oferta sin
+  cuenta. Lo recuerda como **Prefiero escribirlo yo** (la conexión no vuelve
+  a preguntar; se cambia en Ajustes). Mientras Google está abierto no se
+  ofrece: se espera su desenlace. Si la elección no se puede guardar (por
+  ejemplo, ajustes de solo lectura), la oferta sigue y lo explica: «No se pudo
+  guardar tu elección. Escribe el código igualmente.» (hallazgo medio de
+  Codex, cubierto en `comprobarResolverAqui`).
+- **La decisión sobrevive a la ventana**: si la ventana se cierra (tiempo
+  agotado, **Cancelar**) mientras se inicia sesión desde **Leerlo de Gmail…**,
+  autorizar activa igualmente la lectura en esa conexión. No busca ni
+  reconecta; la usa el próximo **Conectar**. Cancelar en Google, otro inicio
+  posterior o un rechazo entretanto no la activan. «Resolver aquí» con la
+  sesión caducada no cambia la conexión.
+- **Lo que se decide no hacer**: la API de historial de Gmail daría lo mismo
+  que revisar los recientes desde el primer sondeo, con más estado que
+  guardar; **Volver a buscar** no amplía el límite de 280 s porque el ayudante
+  abandona el intento a los 300 s.
+- **Pruebas nuevas** (`test_interaccion.sh`):
+  - `comprobarLectorGmail` ejecuta el sondeo real contra un Gmail simulado
+    (`LectorGmail.Simulacion`, solo en depuración, sin red, Llavero ni
+    cuenta). Comprueba que un correo aún sin indexar se lee en el primer
+    sondeo, que de los ajenos solo se piden cabeceras, que un borrado (404) no
+    detiene nada, que un fallo pasajero se avisa y se recupera, y que uno
+    definitivo termina en seguida.
+  - `comprobarAprendizajeCodigo` cancela un intento mientras se confirma el
+    túnel: no cuenta como lectura aunque la consulta lo vea activo. Con la
+    detención aún en marcha (el proceso ya terminó), una consulta que ve el
+    túnel tampoco la cuenta: `aplicarEstadosConsultados` lo comprueba con
+    `cancelando`, una protección nueva.
+  - `comprobarResolverAqui` cubre «No, lo escribo yo» y la activación con la
+    ventana cerrada (autorizar, cancelar, otro inicio, rechazo entretanto y
+    sesión caducada).
+  - Cada caso se comprobó rompiendo a propósito el código que protege.
+- **Accesibilidad**: los dos enlaces llevan una pista con el nombre de la
+  conexión. VoiceOver real sigue pendiente de validación manual.
+
+### Prueba real con «Prepa en Línea» — 1 de diciembre de 2026
+
+Versión instalada en la Mac con la conexión real que recibe el código por
+Gmail. El código llegó solo, sin escribirlo, 8 s después de **Conectar**, y el
+correo pasó a la papelera. De esos 8 s, 6 fueron espera: Nuvex pidió a la vez
+las cabeceras de los 25 correos recientes, Gmail respondió 429 («límite») y el
+sondeo entero se reintentó, aunque la búsqueda con filtro ya tenía el código.
+Además repetía las mismas cabeceras en cada sondeo (unas 50 peticiones para un
+código).
+
+Corrección:
+
+- Las cabeceras se piden en lotes de cinco, del correo más nuevo al más
+  antiguo. Tras un lote con un correo anterior al intento, el resto espera al
+  sondeo siguiente: cada sondeo avanza un lote y ninguno queda sin revisar,
+  aunque Gmail no listara en orden. Antes de entregar un código se revisan
+  todos, por si alguno trajera otro; con las cabeceras ya conocidas, la
+  siguiente conexión no hace ninguna petición de más.
+- Las cabeceras vistas se recuerdan mientras la app sigue abierta con la misma
+  cuenta: ni el sondeo siguiente ni la próxima conexión las vuelven a pedir.
+- Si Gmail frena alguna, se repite una a una en seguida, salvo que Gmail pida
+  esperar; entonces manda el plazo más largo. Si el freno sigue, no se entrega ningún código, porque el correo
+  sin revisar podría traer otro, y se avisa y reintenta como antes. Un permiso
+  retirado termina en seguida, sin reintentos.
+- Codex revisó el cambio tres veces antes del commit. Señaló que versiones
+  anteriores entregaban el código de la búsqueda con recientes sin revisar,
+  daban por antiguos correos cuya fecha no habían visto, podían no avanzar
+  nunca si Gmail listaba fuera de orden, reintentaban errores de permiso,
+  ignoraban `Retry-After` o perdían el plazo más largo. Todo quedó corregido
+  y probado.
+- `comprobarLectorGmail` usa un Gmail simulado que responde 429 si recibe más
+  peticiones simultáneas que las permitidas. Comprueba el código en el primer
+  sondeo sin avisos, cinco peticiones simultáneas como máximo, un lote por
+  sondeo mientras no hay código, ninguna cabecera repetida entre sondeos ni
+  conexiones, un código sin indexar detrás de un correo antiguo conocido, que
+  un segundo código fuera de orden vuelve ambiguo el intento, que sin
+  completar esa revisión no se entrega el código, la repetición
+  tras un freno pasajero, que un freno persistente no entrega código ni
+  descarga correos, que `Retry-After` no se salta y manda el plazo más largo,
+  y que un permiso retirado en las cabeceras termina sin reintentos.
+  Cada punto se comprobó rompiendo a propósito el código que lo protege.
+
+Segunda prueba real, con la corrección: sin ningún freno de Gmail y el
+código encontrado 4 s después de empezar la búsqueda; 24 cabeceras, ninguna
+repetida. El correo aún no había llegado en la primera consulta y la segunda
+esperó 3 s. Por eso el sondeo pasa a consultar cada segundo durante los
+primeros 20 s (`SoporteGmail.sondeoAgil`), cuando suelen llegar los códigos:
+cada consulta cuesta dos listas y, con las cabeceras recordadas, casi nada
+más. `comprobarLectorGmail` comprueba que un código que aparece en la segunda
+consulta se lee en menos de 2 s. Un correo del remitente que aún no muestra el
+código se relee al menos tres veces y durante 10 s: con consultas cada
+segundo, tres lecturas solas dejarían a Gmail solo unos 3 s para terminar de
+propagarlo (antes eran unos 9 s).
+
+Quedan pendientes, vistos en la misma prueba: el diagnóstico normal no detecta
+que falta el permiso del Llavero tras actualizar (conectar desde la Terminal
+fallaba con «El Llavero requiere tu intervención» y el diagnóstico decía que
+todo estaba listo), el registro anota consultas descartadas «por cambio de
+red» repetidas con la VPN desconectada, y una consulta de la Terminal fue
+rechazada una vez como «cliente no autorizado (pid 0)» antes de funcionar.
+
+### Pendientes de las pruebas reales — 1 de diciembre de 2026
+
+- **Diagnóstico y Llavero.** `nuvex diagnostico` no consultaba
+  `SaludNuvex.requierePermiso`, el mismo indicador con el que General ofrece
+  **Permitir…**. Ahora añade «Contraseñas · Permiso para usar las
+  contraseñas» (con **Permitir…** como reparación) y, por conexión, la misma
+  comprobación sin interacción que usa `conectar` (Codex señaló las
+  contraseñas que siguen en el Llavero de 3.x). Ambos se refrescan sin
+  diálogos antes de responder. Las comprobaciones de acceso comparten una
+  generación: una lectura anterior no pisa un permiso recién concedido.
+- **«Cliente no autorizado (pid 0)».** Era el sondeo de
+  `ClienteControl.disponibilidad`: `nuvex` conecta y cierra antes de cada
+  orden, y la app ya no podía identificarlo. Ahora se cierra sin anotarlo; un
+  cliente vivo sin identidad sigue rechazado. `ControlChecks` lo reproduce.
+- **«Cambio de red».** Un observador de solo lectura con `NWPathMonitor`
+  mostró avisos en parejas cada 25–35 s con estado, interfaces, puertas de
+  enlace y capacidades idénticos: solo cambiaba la calidad del enlace Wi‑Fi
+  («LQM: good» ↔ «moderate»). `MonitorRed` compara ahora esa firma
+  (`FirmaRed`), junto con la descripción de macOS sin la calidad del enlace,
+  y solo avisa de cambios reales; `comprobarMonitorRed` lo cubre.
+  Las líneas de pruebas que aparecían en el registro real son de días
+  anteriores: hoy las pruebas escriben en su `EntornoNuvex`.
+- **`nuvex diagnostico --profundo` sin diálogos** (decidido con el usuario):
+  leía cada contraseña tras pedir Touch ID y podía mostrar el diálogo del
+  Llavero (Codex lo señaló). Ahora usa la misma lectura sin interacción que
+  `conectar` desde Terminal y, si falta un permiso, lo explica. No hay prueba
+  automática de la lectura real: necesita el ayudante y el Llavero de la Mac.
+- **El diálogo del Llavero aparecía igual al arrancar.** Al probar lo anterior
+  en la Mac (compilación 205), el diagnóstico profundo agotó su espera: la
+  lectura de la cuenta de Google al arrancar, marcada sin interacción, había
+  abierto el diálogo de la clave maestra y lo esperaba con el cerrojo de la
+  clave; todo lo demás esperaba detrás. Una sonda de solo lectura, autorizada
+  por el usuario, confirmó que en el Llavero clásico ni `LAContext` ni
+  `kSecUseAuthenticationUIFail` evitan el diálogo y que
+  `SecKeychainSetUserInteractionAllowed(false)` responde al momento. Ahora
+  `PuertaInteraccionLlavero` lo aplica solo durante cada operación silenciosa,
+  y una silenciosa no espera a un diálogo abierto. Tras actualizar, Nuvex ya
+  no debería abrir el diálogo por su cuenta: General ofrece **Permitir…**.
+- `test_interaccion.sh` con teclado no pudo ejecutarse: macOS no dio el foco a
+  la ventana de prueba mientras la Mac estaba en uso (también falla sin estos
+  cambios). Se validó en modo sin foco (`GITHUB_ACTIONS=true`).
+
+### Diferencias con el prototipo
+
+- Se conservan el campo Nombre, «Mostrar en la barra de menús»,
+  «Personalizar remitente y formato…» y «Probar».
+- Avanzado añade los botones Restaurar… y Detalles…, que abren las subpáginas.
+- El estilo de los avisos solo aparece en General cuando requiere una acción:
+  sin autorizar, desactivados o solo en el Centro de notificaciones. Banners,
+  el estilo por defecto de macOS, no cuenta (30 de noviembre de 2026); en
+  Diagnóstico se muestra sin color de aviso, con «Cambiar a Alertas…».
+  La frecuencia y la sección de permisos completa pasan a Diagnóstico.
+- Se retiran los botones −/⋯ de la barra lateral. Importar pasa a Copias.
+- «Códigos por correo» sigue pidiendo el archivo del cliente OAuth, porque el
+  cliente propio de Nuvex aún no existe.
+- La contraseña guardada se describe como «Guardada en el Llavero».
+- «Todo listo» dice «Tus contraseñas y el ayudante de red están listos.»: el
+  estado de salud no consulta el actualizador, así que no afirma que las
+  actualizaciones estén al día. La fila «Actualización de software» de General
+  solo dice «Al día» cuando la última búsqueda lo confirmó.
+- Tras probar la 4.0 (revisión de la propuesta del 28 de noviembre de 2026):
+  Automatización vuelve a la barra lateral, debajo de Códigos por correo, con
+  el nombre que ya usan la skill, las reglas de los agentes y el CLI.
+  Actualización de software sigue dentro de General, con el título de la 3.5,
+  y el globo de una versión nueva aparece en su fila y en General. Las filas
+  de General que abren algo llevan icono, y el título de cada desplegable
+  también lo abre y lo cierra.
+
+### Revisión previa al commit
+
+Codex revisó la fase dos veces. Se corrigió lo siguiente:
+
+- «Comprobar acceso…» lee la contraseña indicada en lugar de desbloquear solo
+  la clave del almacén.
+- El almacén avisa cuando la clave queda disponible o se aparta, desde
+  cualquier pantalla, y la salud se vuelve a consultar. Así, Conectar no queda
+  bloqueado tras conceder el permiso en otra página.
+- Solo se publica la consulta del almacén más reciente.
+- Una comprobación interactiva en curso bloquea las pulsaciones repetidas.
+
+`comprobarAvisoDisponibilidad` cubre el aviso y se verificó por mutación.
+
+### Verificación
+
+- **Pruebas automáticas**: `test_configuracion` cubre la prioridad de
+  `EstadoSalud`. `test_icono` cubre el tamaño de 18 pt, la condición de
+  plantilla, que todos los estados y fotogramas sean distintos, el color del
+  núcleo en ambas apariencias y la caché. Además se ejecutó la suite completa.
+- **Inspección de renderizados** (`Nuvex/scripts/capturas.sh`, datos
+  ficticios): hoja de iconos clara y oscura, General con Avanzado a 780 y
+  1180 pt en ambas apariencias, Diagnóstico, panel, General y conexión tras
+  actualizar, y Códigos por correo.
+- **Límites de las muestras**: fuera de pantalla, el indicador de la barra
+  lateral sale blanco o hueco, Eliminar conserva el recuadro de fila y no se
+  representan la barra de herramientas ni el icono sobre la barra de menús
+  real.
+- **Validación manual pendiente** (fase 6): ver el icono a color sobre barras
+  claras, oscuras y translúcidas; el diálogo único del Llavero tras actualizar
+  desde 3.4 y 3.5; VoiceOver y teclado en General y en la página de cada
+  conexión.
+
 ## Mejora integral de estado, alta y automatización — noviembre de 2026
 
 Trabajo local en cuatro fases, cada una integrada, probada y revisada por un
@@ -69,11 +818,11 @@ antes de corregirlo.
 | Hallazgo | Corrección | Evidencia |
 | --- | --- | --- |
 | 1. Exportación con contraseñas | La contraseña exportada y la identidad de su perfil se leen de una misma instantánea. Si un guardado está en curso o algo cambia durante la lectura, no se escribe ningún archivo, se conserva la selección y el botón pasa a «Reintentar». Se mantienen la confirmación única, el cifrado y la exportación sin contraseñas | Lector falso que se detiene a mitad de la lectura, junto con el caso normal (`test_configuracion.sh`) |
-| 2. Consultas de estado antiguas | Cada consulta lleva su revisión y su generación de red. Un cambio de red o una reanudación invalidan las anteriores y muestran «Comprobando el estado…» hasta que llega una respuesta vigente. Una respuesta antigua no cambia filas, avisos, caídas, confirmación del túnel ni uso del correo, y tampoco responde a Terminal. Los disparadores duplicados se agrupan en una consulta. Cancelar e Introducir código siguen disponibles | `--verificar-interfaz`: respuesta retrasada, cambio de red o reanudación, consulta posterior en ambos órdenes, consulta nueva fallida y recuperación ya cancelada |
+| 2. Consultas de estado antiguas | Cada consulta lleva su revisión y su generación de red. Un cambio de red o una reanudación invalidan las anteriores. Si la respuesta vigente tarda más de 3 s, las filas muestran «Comprobando el estado…»; antes, conservan su último estado confirmado y sus botones, para que desconectar una VPN (que cambia la red) no haga parpadear las demás. La recuperación y Terminal esperan siempre la respuesta vigente. Una respuesta antigua no cambia filas, avisos, caídas, confirmación del túnel ni uso del correo, y tampoco responde a Terminal. Los disparadores duplicados se agrupan en una consulta. Cancelar e Introducir código siguen disponibles | `--verificar-interfaz`: respuesta retrasada, cambio de red o reanudación, consulta posterior en ambos órdenes, consulta nueva fallida y recuperación ya cancelada |
 | 3. Reparación del ayudante | `install-helper` establece primero el estado. Si la consulta de túneles responde, se reinstala o, con túneles activos, solo se repara la autorización. Si falla y los componentes están al día, también se repara solo la autorización. Si no se puede comprobar y hay un motor activo o indeterminado, se detiene y lo explica sin reemplazar motor, bibliotecas ni configuración protegida | Ocho casos con sustitutos y rutas temporales (`--dry-run`, sin el instalador real): ayudante ausente, consulta fallida, lista vacía válida y túnel activo |
 | 4. Vínculo pendiente | Si falla la escritura final de `credenciales.json`, el resultado del guardado lo indica, la memoria y el disco aplican la misma política y el vínculo se completa al recargar o guardar, sin volver a pedir la contraseña mientras siga en el Llavero | Por separado: fallo de preparación, fallo de la escritura final y recarga posterior |
 | 5. Automatización | La cabecera muestra el permiso efectivo (bloqueada, con confirmación o sin intervención) y cuántas conexiones están excluidas. «Abrir Nuvex al iniciar sesión» es una opción independiente y cada asistente se puede preparar por separado. Se conservan «Reintentar lo pendiente», las revocaciones y la configuración ajena | Política bloqueada, confirmación, conexiones excluidas, inicio desactivado y reintento tras revocar |
-| 6. Gmail por conexión | Desde la conexión o el panel de código se abre Cuenta de Google con «Volver a «X»». Al autorizar vuelve con la lectura activada; al cancelar o resolver el error, vuelve sin cambios. FortiToken sigue siendo la opción sencilla y el remitente y el formato quedan en «Personalizar remitente y formato…». Una edición no válida no se guarda. La prueba usa la configuración guardada de esa conexión | OAuth simulado y validación de campos (`test_correo.sh`) |
+| 6. Gmail por conexión | Desde la conexión o el panel de código se abre Cuenta de Google con «Volver a «X»». Al autorizar vuelve con la lectura activada; al cancelar o resolver el error, vuelve sin cambios. FortiToken sigue siendo la opción sencilla y el remitente y el formato quedan en «Detalles», plegado. Una edición no válida no se guarda. La prueba usa la configuración guardada de esa conexión | OAuth simulado y validación de campos (`test_correo.sh`) |
 
 En la misma ronda también se corrigió lo siguiente:
 
@@ -455,7 +1204,7 @@ revelan cuando hacen falta. No se añadieron dependencias ni cambios de esquema.
 | Intervención | Motivo |
 | --- | --- |
 | Servidor, usuario y contraseña | Nuvex no conoce las credenciales ni el servidor de cada organización |
-| Certificado incluido, huella o grupo especial | No se puede inferir confianza ni pertenencia de forma segura |
+| Confiar en un certificado propio, huella o grupo especial | No se puede inferir confianza ni pertenencia de forma segura; un intermedio que falta sí se completa solo si se demuestra |
 | Autorizar el ayudante y, cuando corresponda, el Llavero o Touch ID | Son controles de macOS; Nuvex explica el propósito y reutiliza decisiones válidas |
 | Crear un cliente propio e iniciar sesión en Google | Requisito del servicio actual. No hay un cliente compartido o verificado incluido; Google debe conceder el permiso de lectura |
 | Elegir lectura de Gmail por conexión | Evita activar acceso sensible solo por tener una cuenta guardada |

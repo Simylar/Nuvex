@@ -9,6 +9,9 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
     case sinCuenta
     /// No se pudo leer la sesión guardada; no demuestra un fallo de Google.
     case llaveroNoDisponible
+    /// La cuenta guardada está dañada: permitir no la arregla, hay que
+    /// configurarla de nuevo.
+    case cuentaDanada
     case inicioPendiente
     case remitenteNoConfigurado
     /// El cliente OAuth no es válido (`invalid_client`, `unauthorized_client`).
@@ -38,12 +41,13 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
         switch self {
         case .sesionCaducada: return "La sesión de Google caducó"
         case .sinCuenta: return "No hay ninguna cuenta de Google conectada"
-        case .llaveroNoDisponible: return "No se pudo leer la cuenta del Llavero"
+        case .llaveroNoDisponible: return "Nuvex necesita tu permiso para leer Gmail"
+        case .cuentaDanada: return "No se pudo leer tu cuenta de Google"
         case .inicioPendiente: return "Falta completar el inicio de sesión"
         case .remitenteNoConfigurado: return "Falta el remitente del código"
-        case .clienteNoValido: return "Google rechazó el cliente OAuth"
+        case .clienteNoValido: return "Google no aceptó la configuración importada"
         case .sinPermiso: return "Falta el permiso para leer Gmail"
-        case .apiDesactivada: return "La Gmail API está desactivada"
+        case .apiDesactivada: return "Gmail no está activado en tu proyecto de Google"
         case .limite: return "Google pidió esperar un momento"
         case .sinRed: return "Sin conexión con Gmail"
         case .servidor: return "Gmail no respondió bien"
@@ -56,6 +60,7 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
         case .sesionCaducada: return "sesion_caducada"
         case .sinCuenta: return "sin_cuenta"
         case .llaveroNoDisponible: return "llavero_no_disponible"
+        case .cuentaDanada: return "cuenta_danada"
         case .inicioPendiente: return "inicio_pendiente"
         case .remitenteNoConfigurado: return "remitente_no_configurado"
         case .clienteNoValido: return "cliente_no_valido"
@@ -74,7 +79,9 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
         case .sinCuenta:
             return "Conecta tu cuenta en Ajustes › Cuenta de Google para que Nuvex lea el código."
         case .llaveroNoDisponible:
-            return "Abre Ajustes › Cuenta de Google y pulsa Recuperar acceso. Desbloquea el Llavero o permite el acceso de Nuvex; no hace falta crear otra cuenta."
+            return "Pulsa Permitir… y acepta el aviso de macOS. Tu cuenta de Google se conserva; no hace falta volver a iniciar sesión."
+        case .cuentaDanada:
+            return "Configúrala de nuevo en Ajustes › Códigos por correo para leer códigos. Mientras tanto, puedes escribirlos al conectar."
         case .inicioPendiente:
             return "Completa el inicio de sesión en el navegador y vuelve a buscar el código."
         case .remitenteNoConfigurado:
@@ -84,14 +91,14 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
         case .sinPermiso:
             return "Al iniciar sesión no se concedió la lectura de Gmail. Desconecta la cuenta y vuelve a conectarla marcando ese permiso."
         case .apiDesactivada:
-            return "Actívala en la consola de Google Cloud, en el mismo proyecto del cliente OAuth, y vuelve a intentarlo en un minuto."
+            return "En Google Cloud, activa «Gmail API» en el mismo proyecto del archivo que importaste y vuelve a intentarlo en un minuto."
         case .limite:
             return "Nuvex volverá a intentarlo en unos segundos."
         case .sinRed:
             return "Revisa tu conexión a Internet. Nuvex sigue intentándolo mientras espera el código."
-        case .servidor(let codigo):
-            let respuesta = codigo > 0 ? "Google respondió con el código \(codigo)." : "Google devolvió un error inesperado."
-            return respuesta + " Nuvex sigue intentándolo mientras espera el código."
+        case .servidor:
+            // El código HTTP va al registro, no a la persona.
+            return "Google tuvo un problema momentáneo. Nuvex sigue intentándolo mientras espera el código."
         }
     }
 
@@ -99,7 +106,8 @@ enum ProblemaGmail: LocalizedError, Equatable, Sendable {
 
     var accion: Accion {
         switch self {
-        case .sesionCaducada, .sinCuenta, .llaveroNoDisponible, .inicioPendiente, .clienteNoValido, .sinPermiso: return .cuentaGoogle
+        case .sesionCaducada, .sinCuenta, .llaveroNoDisponible, .cuentaDanada, .inicioPendiente, .clienteNoValido, .sinPermiso:
+            return .cuentaGoogle
         case .remitenteNoConfigurado: return .conexion
         case .apiDesactivada: return .activarAPI
         case .limite, .sinRed, .servidor: return .reintentar

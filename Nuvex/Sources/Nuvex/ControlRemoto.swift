@@ -167,6 +167,9 @@ final class ControlRemoto {
             return .resultado(.error, vpn: info.id, motivo: .estadoNoConfirmado,
                               titulo: "No se pudo leer el estado de «\(info.nombre)»")
         }
+        // Mientras se desconecta, el túnel aún aparece activo: no está «ya
+        // conectada», y conectar ahora chocaría con la detención.
+        if let enCurso = desconexionEnCurso(vpn) { return enCurso }
         if DecisionRemota.conectar(confirmado: estadoVigente, conectada: vpn.connected) == .yaConectada {
             return .resultado(.ok, vpn: vpn.id, estado: .conectada, motivo: .yaConectada,
                               titulo: "«\(vpn.name)» ya estaba conectada",
@@ -185,7 +188,8 @@ final class ControlRemoto {
             return .resultado(.tiempoAgotado, vpn: vpn.id, motivo: .tiempoAgotado,
                               titulo: "La petición terminó antes de iniciar la conexión")
         }
-        modelo.conectar(vpn)
+        modelo.conectar(vpn, desdeAsistente: true)
+        if modelo.conexionEnCurso(vpn.id) { modelo.atribuirIntento(vpn.id, origen: cliente.origen) }
         guard modelo.conexionEnCurso(vpn.id) else {
             operaciones.liberar(ids)
             return .resultado(.error, vpn: vpn.id, estado: .desconectada, motivo: .estadoNoConfirmado,
@@ -237,7 +241,18 @@ final class ControlRemoto {
                     enviar(.evento(.codigoCorreo, vpn: vpn.id, titulo: "Código recibido por correo de \(remitente)"))
                 }
             }
+            if let enCurso = desconexionEnCurso(vpn) { return enCurso }
             switch modelo.estado(id: vpn.id) {
+            case .conectada where modelo.cancelacionesSinConfirmar.contains(vpn.id):
+                // Se pidió cancelar desde la Mac y no se pudo detener: no es un
+                // éxito de esta solicitud, aunque el túnel siga activo.
+                return .resultado(.error, vpn: vpn.id, estado: .conectada, motivo: .cancelada,
+                                  titulo: "Se canceló la conexión desde la Mac, pero la VPN sigue conectada",
+                                  detalle: Fallo.cancelacionSinConfirmar.detalle)
+            case .conectada where modelo.cancelando.contains(vpn.id) || modelo.canceladas.contains(vpn.id):
+                // Una cancelación pedida o confirmada nunca termina en éxito:
+                // se espera a que su resultado llegue a la fila.
+                continue
             case .conectada where !estadoVigente:
                 // Sondeo fallido o red cambiada: no se anuncia éxito con un
                 // dato anterior; se espera la consulta nueva.
@@ -276,6 +291,14 @@ final class ControlRemoto {
     }
 
     /// Lo que impide conectar sin la persona delante.
+    /// Una desconexión pedida (en la Mac u otra orden) que aún no termina.
+    private func desconexionEnCurso(_ vpn: VPNStatus) -> Mensaje? {
+        guard modelo.desconectando.contains(vpn.id) || modelo.desconexionesAtascadas.contains(vpn.id) else { return nil }
+        return .resultado(.error, vpn: vpn.id, estado: .conectada, motivo: .operacionEnCurso,
+                          titulo: "«\(vpn.name)» se está desconectando",
+                          detalle: "Espera a que termine y vuelve a conectar.")
+    }
+
     private func impedimento(_ vpn: VPNStatus) -> Mensaje? {
         if !vpn.enabled {
             return .resultado(.uso, vpn: vpn.id, motivo: .configuracionIncompleta, titulo: "«\(vpn.name)» está oculta",
@@ -431,6 +454,7 @@ final class ControlRemoto {
                               titulo: "No se pudo confirmar la desconexión de \(nombres)",
                               detalle: "El motor no confirmó que todos los túneles estén detenidos. Consulta el estado antes de volver a intentarlo.")
         }
+        objetivo.forEach { modelo.registrarAutoria($0.id, .desconecto, origen: cliente.origen) }
         avisar(cliente, accion: "desconectar", titulo: "\(cliente.origen) desconectó \(nombres)")
         return .resultado(.ok, estado: .desconectada, motivo: conectando.isEmpty ? .desconectada : .cancelada,
                           titulo: conectando.isEmpty ? "Desconectada: \(nombres)" : "Cancelada o desconectada: \(nombres)",
@@ -556,7 +580,7 @@ final class ControlRemoto {
             var estado: EstadoConexionRemota = .desconectada
             var error: String?
             if let vpn = item.vpn {
-                let efectivo = modelo.estadoEfectivo(vpn)
+                let efectivo = modelo.estadoEfectivo(vpn, sinPlazo: true)
                 // Una desconexión pendiente no oculta lo que dijo la consulta:
                 // si el túnel ya no está, no se informa «conectada».
                 let remoto = efectivo == .desconectando && !vpn.connected
@@ -617,26 +641,65 @@ final class ControlRemoto {
         return lista.enumerated().sorted { (indice($0.element), $0.offset) < (indice($1.element), $1.offset) }.map(\.element)
     }
 
-    func diagnostico() -> [Comprobacion] {
-        var lista: [(AreaDiagnostico, Comprobacion)] = [
-            (.app, Comprobacion(nombre: "Nuvex", ok: true, detalle: "Versión \(InfoVersion.actual.descripcion)")),
+    func diagnostico() -> [Comprobacion] { entradasDiagnostico().map(\.comprobacion) }
+
+    /// Lo que `impedimento` trata como «El Llavero requiere tu intervención».
+    static func pidePermisoContrasena(_ acceso: AccesoLlavero?) -> Bool {
+        acceso == .requiereInteraccion || acceso == .cancelado
+    }
+
+    /// Si Nuvex puede usar las contraseñas sin pedir nada. Tras actualizar,
+    /// macOS pide permiso una vez para su clave; hasta entonces, conectar
+    /// desde Terminal o un asistente se detiene con «El Llavero requiere tu
+    /// intervención».
+    static func permisoContrasenas(requierePermiso: Bool, ilegible: Bool)
+        -> (AreaDiagnostico, Comprobacion, ReparacionDiagnostico?) {
+        if ilegible {
+            return (.contrasenas, Comprobacion(nombre: "Permiso para usar las contraseñas", ok: false,
+                                               detalle: "No se puede abrir el archivo de contraseñas; en la Mac, revisa General"), nil)
+        }
+        if requierePermiso {
+            return (.contrasenas, Comprobacion(nombre: "Permiso para usar las contraseñas", ok: false,
+                                               detalle: "Pendiente tras actualizar: en la Mac, pulsa Permitir… en General o conecta desde el menú"),
+                    .permitirContrasenas)
+        }
+        return (.contrasenas, Comprobacion(nombre: "Permiso para usar las contraseñas", ok: true,
+                                           detalle: "Sin permiso pendiente"), nil)
+    }
+
+    /// Comprobaciones locales con la reparación que ofrece la app para cada
+    /// fallo. Terminal recibe solo las comprobaciones: el protocolo no cambia.
+    func entradasDiagnostico() -> [EntradaDiagnostico] {
+        let noResponde = modelo.motivoSinComprobar == .ayudanteNoResponde
+        let ayudanteOk = modelo.ayudanteListo == true && modelo.errorConsulta == nil
+        let reparacionAyudante: ReparacionDiagnostico? = ayudanteOk || modelo.profiles.isEmpty ? nil
+            : noResponde || modelo.ayudanteListo == false ? .prepararAyudante : .comprobarEstado
+        let politica = preferencias.politicaAsistentes
+        var lista: [(AreaDiagnostico, Comprobacion, ReparacionDiagnostico?)] = [
+            (.app, Comprobacion(nombre: "Nuvex", ok: true, detalle: "Versión \(InfoVersion.actual.descripcion)"), nil),
             (.automatizacion, Comprobacion(nombre: "Control remoto", ok: disponible,
-                         detalle: disponible ? "Disponible" : "No pudo iniciar; cierra otras copias de Nuvex y vuelve a abrir la app")),
-            (.red, Comprobacion(nombre: "Ayudante de red", ok: modelo.ayudanteListo == true && modelo.errorConsulta == nil,
-                         detalle: modelo.motivoSinComprobar == .ayudanteNoResponde
+                         detalle: disponible ? "Disponible" : "No pudo iniciar; cierra otras copias de Nuvex y vuelve a abrir la app"), nil),
+            (.red, Comprobacion(nombre: "Ayudante de red", ok: ayudanteOk,
+                         detalle: noResponde
                             ? "No responde; en la Mac, abre Nuvex y pulsa Preparar…"
-                            : modelo.ayudanteListo == true ? "Al día" : "No está vigente o no pudo comprobarse; revisa el ayudante en la Mac")),
-            (.automatizacion, Comprobacion(nombre: "Permiso para asistentes", ok: preferencias.politicaAsistentes == .permitir,
+                            : ayudanteOk ? "Al día"
+                            : modelo.ayudanteListo == false ? "Necesita prepararse de nuevo; macOS pedirá autorización"
+                            : "Aún no se pudo consultar"), reparacionAyudante),
+            // Pedir confirmación o no permitir son decisiones válidas, no fallos.
+            (.automatizacion, Comprobacion(nombre: "Permiso para asistentes", ok: true,
                          detalle: ["noPermitir": "No permitido", "preguntar": "Pide confirmación en la Mac",
-                                   "permitir": "Conectan sin preguntar"][preferencias.politicaAsistentes.rawValue] ?? "")),
+                                   "permitir": "Conectan sin preguntar"][politica.rawValue] ?? ""), nil),
             (.contrasenas, Comprobacion(nombre: "Confirmación inicial con Touch ID", ok: !SecurityPreferences.needsInitialConfirmation(),
-                         detalle: SecurityPreferences.needsInitialConfirmation() ? "Pendiente: autoriza desde General en la Mac" : "Sin confirmación pendiente")),
+                         detalle: SecurityPreferences.needsInitialConfirmation() ? "Pendiente: autoriza desde General en la Mac" : "Sin confirmación pendiente"),
+             SecurityPreferences.needsInitialConfirmation() ? .confirmacionInicial : nil),
+            Self.permisoContrasenas(requierePermiso: SaludNuvex.shared.requierePermiso,
+                                    ilegible: SaludNuvex.shared.almacenIlegible),
             (.app, Comprobacion(nombre: "Firma de la app", ok: modelo.chequeo?.firmaEstable ?? false,
-                         detalle: modelo.chequeo?.firmaEstable == true ? "Estable" : "Identidad estable no comprobada; el Llavero puede preguntar tras actualizar")),
+                         detalle: modelo.chequeo?.firmaEstable == true ? "Estable" : "Identidad estable no comprobada; el Llavero puede preguntar tras actualizar"), nil),
             (.app, Comprobacion(nombre: "Cambio de identidad de la app", ok: modelo.chequeo != nil && modelo.chequeo?.llaveroPendiente == false,
                          detalle: modelo.chequeo?.llaveroPendiente == true
                             ? "Identidad cambiada; comprueba el acceso a cada contraseña en General"
-                            : "Sin cambio comprobado; esto no acredita acceso al Llavero")),
+                            : "Sin cambio comprobado; esto no acredita acceso al Llavero"), nil),
         ]
         for vpn in modelo.vpns where vpn.enabled {
             var problemas: [String] = []
@@ -647,28 +710,46 @@ final class ControlRemoto {
             case .saved: break
             case nil: problemas.append("estado de contraseña desconocido")
             }
+            // La misma comprobación sin interacción que hace conectar desde
+            // Terminal: una contraseña que aún sigue en el Llavero de 3.x
+            // puede pedir permiso aunque el almacén no lo pida.
+            if modelo.passwordStatuses[vpn.id] == .saved,
+               Self.pidePermisoContrasena(SaludNuvex.shared.accesos[vpn.id]) {
+                problemas.append("macOS pide tu permiso para usar su contraseña; conecta una vez desde el menú de Nuvex")
+            }
             if modelo.passwordStatuses[vpn.id] == .saved && !modelo.credencialVigente(vpn.id) {
                 problemas.append("vuelve a escribir la contraseña en Ajustes: no se confirmó que sea de este servidor")
             }
-            if preferencias.bloqueadasParaAsistentes.contains(vpn.id) { problemas.append("no disponible para asistentes") }
             let correo = preferencias.correo[vpn.id] != nil ? "código por correo" : "código a mano si lo pide"
+            // Excluirla de los asistentes es una decisión: se informa, no falla.
+            let excluida = preferencias.bloqueadasParaAsistentes.contains(vpn.id) ? " · no disponible para asistentes" : ""
             lista.append((.conexiones, Comprobacion(nombre: "«\(vpn.name)»", ok: problemas.isEmpty,
                                       detalle: problemas.isEmpty
-                                        ? "Configurada localmente · \(correo) · servidor y credenciales no probados"
-                                        : problemas.joined(separator: ", "))))
+                                        ? "Configurada localmente · \(correo)\(excluida) · servidor y credenciales no probados"
+                                        : problemas.joined(separator: ", ")),
+                          problemas.isEmpty ? nil : .abrirConexion(vpn.id)))
         }
-        return Self.porAreas(lista)
+        // `porAreas` ordena por área: se ordena antes para conservar la
+        // reparación de cada comprobación.
+        let ordenada = AreaDiagnostico.allCases.flatMap { area in lista.filter { $0.0 == area } }
+        return zip(Self.porAreas(ordenada.map { ($0.0, $0.1) }), ordenada).map {
+            EntradaDiagnostico(comprobacion: $0, reparacion: $1.2)
+        }
     }
 
     private func diagnostico(profundo: Bool) async -> [Comprobacion] {
+        // Tras actualizar, macOS pide permiso para la clave de las contraseñas
+        // y Terminal no puede mostrar ese diálogo: se comprueba al momento.
+        await SaludNuvex.shared.refrescarAlmacen()
+        await SaludNuvex.shared.refrescarAccesos(modelo)
         var lista = diagnostico()
         guard profundo else { return lista }
+        // Lee cada contraseña igual que `conectar` desde Terminal: sin Touch ID
+        // ni diálogos de macOS. Si hace falta la persona, se explica, no se pide.
         for vpn in modelo.vpns where vpn.enabled && vpn.configured {
             guard modelo.passwordStatuses[vpn.id] == .saved else { continue }
             do {
-                _ = try await VPNModel.leerDelLlavero(
-                    id: vpn.id, name: vpn.name,
-                    reason: "Comprobar que Automatización puede usar la contraseña de \(vpn.name)")
+                _ = try await VPNModel.leerDelLlavero(id: vpn.id, name: vpn.name, sinInteraccion: true)
                 lista += Self.porAreas([(.contrasenas, Comprobacion(nombre: "Lectura del Llavero · «\(vpn.name)»", ok: true,
                                           detalle: "Nuvex pudo leerla; el valor no se mostró ni se guardó"))])
             } catch {

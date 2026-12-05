@@ -24,7 +24,7 @@ las ventanas redimensionables y los controles del sistema. macOS 27 refina el
 tratamiento de barras laterales, barras de herramientas y bordes de
 desplazamiento. Nuvex aprovecha ese comportamiento a través de
 `MenuBarExtra`, `NavigationSplitView`, `List`, `Form` y `safeAreaBar`.
-El producto declara macOS 14 como mínimo y conserva los respaldos existentes.
+El producto declara macOS 26 como mínimo y conserva los respaldos existentes.
 [Diseñar para macOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos) ·
 [Modernize your AppKit app](https://developer.apple.com/videos/play/wwdc2026/289/) ·
 [What’s new in SwiftUI](https://developer.apple.com/videos/play/wwdc2026/269/).

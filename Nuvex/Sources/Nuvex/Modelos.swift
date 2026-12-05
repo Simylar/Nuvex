@@ -68,7 +68,7 @@ enum ConsultaEstadoMotor {
                 .filter { !$0.isEmpty }.joined(separator: " ")
                 .replacingOccurrences(of: "nuvex: ", with: "")
             return .failure(.respuestaNoValida(detalle.isEmpty
-                ? "El motor devolvió una respuesta vacía (código \(codigo))." : detalle))
+                ? "El servicio de conexión no respondió. Vuelve a intentarlo." : detalle))
         }
         return .success(lista)
     }
@@ -84,12 +84,14 @@ enum ConsultaEstadoMotor {
 /// consulta falló.
 enum EstadoEfectivo: Equatable {
     case desconectando
+    /// La desconexión no terminó en su plazo o no se pudo confirmar.
+    case desconexionSinConfirmar
     case esperandoCodigo(desde: Date?)
     case conectando(desde: Date?)
     case recuperando
     case sinComprobar(Motivo)
     case conectada(desde: Date?)
-    case caida(Date)
+    case caida(Date, alSuspender: Bool = false)
     case error(Fallo)
     case faltaConfigurar
     case faltaContrasena
@@ -111,11 +113,12 @@ enum EstadoEfectivo: Equatable {
         case cancelar
         case introducirCodigo
         case reconectar
+        /// Vuelve a pedir una desconexión que no se confirmó.
+        case reintentarDesconexion
         case comprobar
         case prepararAyudante
         case reintentar(String)
         case ajustes(String)
-        case descartar
         case ninguna
 
         var titulo: String {
@@ -125,10 +128,10 @@ enum EstadoEfectivo: Equatable {
             case .cancelar: return "Cancelar"
             case .introducirCodigo: return "Código…"
             case .reconectar: return "Reconectar"
+            case .reintentarDesconexion: return "Reintentar"
             case .comprobar: return "Comprobar"
             case .prepararAyudante: return "Preparar…"
             case .reintentar(let titulo), .ajustes(let titulo): return titulo
-            case .descartar: return "Descartar"
             case .ninguna: return ""
             }
         }
@@ -142,14 +145,17 @@ enum EstadoEfectivo: Equatable {
         var credencialVigente = true
         var consulta: Motivo?
         var desconectando = false
+        var desconexionAtascada = false
         var esperandoCodigo = false
         var recuperando = false
         var conectandoDesde: Date?
         var caida: Date?
+        var caidaAlSuspender = false
         var inicioTunel: Date?
     }
 
     static func calcular(_ e: Entrada) -> EstadoEfectivo {
+        if e.desconexionAtascada { return .desconexionSinConfirmar }
         if e.desconectando { return .desconectando }
         if e.esperandoCodigo { return .esperandoCodigo(desde: e.conectandoDesde) }
         if e.recuperando { return .recuperando }
@@ -160,7 +166,7 @@ enum EstadoEfectivo: Equatable {
         case .error(let fallo): return .error(fallo)
         case .conectando, .desconectada: break
         }
-        if let caida = e.caida { return .caida(caida) }
+        if let caida = e.caida { return .caida(caida, alSuspender: e.caidaAlSuspender) }
         if !e.configurada { return .faltaConfigurar }
         if e.contrasena == .missing { return .faltaContrasena }
         if !e.credencialVigente { return .credencialDeOtroDestino }
@@ -170,6 +176,7 @@ enum EstadoEfectivo: Equatable {
     var accion: Accion {
         switch self {
         case .desconectando: return .ninguna
+        case .desconexionSinConfirmar: return .reintentarDesconexion
         case .esperandoCodigo: return .introducirCodigo
         case .conectando, .recuperando: return .cancelar
         case .sinComprobar(.ayudanteNoResponde): return .prepararAyudante
@@ -181,7 +188,8 @@ enum EstadoEfectivo: Equatable {
             switch fallo.accion {
             case .reintentar(let titulo): return .reintentar(titulo)
             case .ajustes(let titulo): return .ajustes(titulo)
-            case .ninguna: return .descartar
+            // Un estado en duda se resuelve consultando el túnel, no ocultándolo.
+            case .ninguna: return .comprobar
             }
         case .faltaConfigurar: return .ajustes("Completar…")
         case .faltaContrasena: return .ajustes("Añadir…")
@@ -203,13 +211,15 @@ enum EstadoEfectivo: Equatable {
     /// La persona tiene algo que resolver en esta conexión.
     var requiereAtencion: Bool {
         switch self {
-        case .error, .caida, .credencialDeOtroDestino, .faltaContrasena, .faltaConfigurar: return true
+        case .error, .caida, .credencialDeOtroDestino, .faltaContrasena, .faltaConfigurar,
+             .desconexionSinConfirmar: return true
         default: return false
         }
     }
 
     /// Texto de estado compartido por la fila, Ajustes y VoiceOver.
-    func descripcion(ahora: Date = Date()) -> String {
+    /// `autoria`: el asistente que conectó o desconectó por última vez.
+    func descripcion(ahora: Date = Date(), autoria: Autoria? = nil) -> String {
         func cronometro(_ base: String, _ desde: Date?) -> String {
             guard let desde else { return base + "…" }
             let segundos = max(0, Int(ahora.timeIntervalSince(desde)))
@@ -217,6 +227,7 @@ enum EstadoEfectivo: Equatable {
         }
         switch self {
         case .desconectando: return "Desconectando…"
+        case .desconexionSinConfirmar: return "No se pudo confirmar la desconexión"
         case .esperandoCodigo(let desde): return cronometro("Esperando el código", desde)
         case .conectando(let desde): return cronometro("Conectando", desde)
         case .recuperando: return "Reconectando en unos segundos…"
@@ -224,15 +235,23 @@ enum EstadoEfectivo: Equatable {
         case .sinComprobar(.consultaFallida): return "Estado sin comprobar"
         case .sinComprobar(.comprobando): return "Comprobando el estado…"
         case .conectada(let desde):
-            guard let desde else { return "Conectada" }
-            return "Conectada · \(Formato.duracion(desde: desde, hasta: ahora))"
-        case .caida(let fecha): return "Se desconectó a las \(fecha.formatted(date: .omitted, time: .shortened))"
+            let base = autoria?.accion == .conecto ? "Conectada por \(autoria!.origen)" : "Conectada"
+            guard let desde else { return base }
+            return "\(base) · \(Formato.duracion(desde: desde, hasta: ahora))"
+        case .caida(let fecha, let alSuspender):
+            let ayer = Calendar.current.isDate(fecha, inSameDayAs: ahora.addingTimeInterval(-86_400))
+            return "Se desconectó \(ayer ? "ayer " : "")a las \(fecha.formatted(date: .omitted, time: .shortened))"
+                + (alSuspender ? " al suspender la Mac" : "")
         case .error(let fallo): return fallo.titulo
         case .faltaConfigurar: return "Falta el servidor o el usuario"
         case .faltaContrasena: return "Falta la contraseña"
         case .credencialDeOtroDestino: return "La contraseña guardada es de otro servidor"
         case .desconectada(let requiereAyudante):
-            return requiereAyudante ? "Se pedirá autorización de macOS al conectar" : "Desconectada"
+            if requiereAyudante { return "Se pedirá autorización de macOS al conectar" }
+            if let autoria, autoria.accion == .desconecto, let hace = autoria.vigente(ahora: ahora) {
+                return "Desconectada por \(autoria.origen) · \(hace)"
+            }
+            return "Desconectada"
         }
     }
 
@@ -273,7 +292,7 @@ extension EstadoEfectivo {
         case .conectada, .desconectando: return ("conectada", nil)
         case .caida: return ("caida", nil)
         case .error(let fallo): return ("error", fallo.titulo)
-        case .sinComprobar, .credencialDeOtroDestino: return ("error", descripcion())
+        case .sinComprobar, .credencialDeOtroDestino, .desconexionSinConfirmar: return ("error", descripcion())
         case .faltaConfigurar, .faltaContrasena, .desconectada: return ("desconectada", nil)
         }
     }
@@ -405,6 +424,14 @@ struct VPNProfile: Codable, Identifiable, Equatable {
     var manageDNS: Bool
     var enabled: Bool
 
+    /// «intermediate:<certificado>»: autoridades del sistema más el intermedio
+    /// que el servidor no envía, que Nuvex obtuvo y verificó.
+    static let prefijoIntermedio = "intermediate:"
+
+    /// Nuvex decide la confianza: las autoridades del sistema, completadas si
+    /// hizo falta. Para la persona es la misma opción.
+    var confianzaAutomatica: Bool { trust == "system" || trust.hasPrefix(Self.prefijoIntermedio) }
+
     static func nuevo() -> VPNProfile {
         VPNProfile(id: "vpn-" + UUID().uuidString.lowercased(), name: "", server: "", username: "",
                    trust: "system", realm: "", manageRoutes: true, manageDNS: true, enabled: true)
@@ -485,6 +512,54 @@ enum PasswordStatus: Equatable {
 
 /// Fallo de conexión explicado para personas: un título corto para la fila
 /// del panel, un detalle completo y la acción que lo resuelve.
+/// Campo de la página de una conexión que resuelve un problema: Ajustes la
+/// abre con ese campo visible, desplegado y con el foco.
+enum CampoConexion: Hashable { case nombre, servidor, usuario, contrasena, remitente, opciones }
+
+struct DestinoCampo: Equatable {
+    let id: String
+    let campo: CampoConexion
+}
+
+extension EstadoEfectivo {
+    /// El dato que hay que corregir para resolver este estado, si es uno.
+    func campo(perfil: VPNProfile?) -> CampoConexion? {
+        switch self {
+        case .faltaConfigurar: return perfil.map(Validacion.primerCampo) ?? .servidor
+        case .faltaContrasena, .credencialDeOtroDestino: return .contrasena
+        case .error(let fallo):
+            switch fallo.codigo {
+            case .autenticacion, .credencial: return .contrasena
+            case .servidorNoEncontrado: return .servidor
+            case .certificado, .tunelRechazado: return .opciones
+            case .incompleta: return perfil.map(Validacion.primerCampo) ?? .servidor
+            default: return nil
+            }
+        default: return nil
+        }
+    }
+}
+
+/// Lo que resuelve un error general del panel. Cada caso es una acción
+/// concreta; nunca «Revisa los permisos» sin decir cuáles.
+enum AccionAviso: Equatable {
+    case prepararAyudante
+    case comprobarEstado
+    case buscarActualizacion
+    case desconectar(String)
+    case abrirAjustes(String?)
+
+    var titulo: String {
+        switch self {
+        case .prepararAyudante: return "Preparar ayudante…"
+        case .comprobarEstado: return "Comprobar"
+        case .buscarActualizacion: return "Buscar actualización…"
+        case .desconectar: return "Desconectar"
+        case .abrirAjustes: return "Abrir Ajustes…"
+        }
+    }
+}
+
 struct Fallo: Equatable {
     enum Codigo: String, Equatable {
         case cancelada
@@ -498,6 +573,9 @@ struct Fallo: Equatable {
         case tunelActivo
         case agotado
         case credencial
+        case almacen
+        /// Falta el servidor o el usuario.
+        case incompleta
         case desconocido
     }
 
@@ -539,6 +617,69 @@ struct Fallo: Equatable {
     static let canceladaPorPersona = Fallo(titulo: "Conexión cancelada", detalle: "Cancelaste el intento de conexión.",
                                            accion: .reintentar("Conectar"), codigo: .cancelada)
 
+    /// Precisa una verificación incompleta cuando el código llegó tarde. El
+    /// servidor Fortinet acepta el código del correo durante 60 s por defecto
+    /// (`two-factor-email-expiry`), aunque cada servidor puede cambiarlo; por
+    /// eso el retraso se presenta como causa probable, no segura. La hora del
+    /// correo viene del reloj de Gmail: si no es coherente con los relojes de
+    /// esta Mac (llegó antes de pedirse o después de usarse), se descarta.
+    /// Sin tiempos fiables se conserva el fallo genérico.
+    static func conCodigoTardio(_ fallo: Fallo, solicitado: Date?, entregado: Date?, llegadaCorreo: Date?) -> Fallo {
+        guard fallo.codigo == .verificacionIncompleta, let solicitado else { return fallo }
+        if let llegada = llegadaCorreo,
+           llegada >= solicitado.addingTimeInterval(-toleranciaReloj),
+           entregado.map({ llegada <= $0.addingTimeInterval(toleranciaReloj) }) ?? true {
+            let retraso = llegada.timeIntervalSince(solicitado)
+            guard retraso > plazoCodigoCorreo else { return fallo }
+            return Fallo(titulo: "El correo con el código llegó tarde",
+                         detalle: "El correo tardó \(duracion(retraso)) en llegar desde que el servidor pidió el código. Los servidores suelen aceptarlo durante 1 minuto, así que probablemente ya había caducado. Reintenta para recibir un código nuevo; no hace falta cambiar nada.",
+                         accion: .reintentar("Reintentar"), codigo: .verificacionIncompleta)
+        }
+        guard let entregado else { return fallo }
+        let retraso = entregado.timeIntervalSince(solicitado)
+        guard retraso > plazoCodigoCorreo else { return fallo }
+        // Escrito a mano: no se sabe cuándo llegó el correo, solo cuánto
+        // tardó en enviarse. Se conserva el título genérico.
+        return Fallo(titulo: fallo.titulo,
+                     detalle: "Pasaron \(duracion(retraso)) desde que el servidor pidió el código hasta que se envió. Los servidores suelen aceptarlo durante 1 minuto, así que probablemente ya había caducado. Reintenta para recibir un código nuevo.",
+                     accion: .reintentar("Reintentar"), codigo: .verificacionIncompleta)
+    }
+
+    /// Desfase admitido entre el reloj de Gmail y el de esta Mac.
+    static let toleranciaReloj: TimeInterval = 30
+
+    /// Plazo por defecto del servidor para aceptar el código del correo.
+    static let plazoCodigoCorreo: TimeInterval = 60
+
+    /// «45 s», «3 min 47 s» o «4 min».
+    static func duracion(_ segundos: TimeInterval) -> String {
+        let total = max(0, Int(segundos.rounded()))
+        let minutos = total / 60, resto = total % 60
+        if minutos == 0 { return "\(resto) s" }
+        return resto == 0 ? "\(minutos) min" : "\(minutos) min \(resto) s"
+    }
+
+    /// El almacén cifrado existe pero no se puede abrir con la clave del
+    /// Llavero. Nuvex no lo sobrescribe; la persona decide qué hacer.
+    static let almacenIlegible = Fallo(
+        titulo: "No se pudieron abrir tus contraseñas",
+        detalle: "El archivo cifrado con tus contraseñas no se puede abrir con la clave guardada en el Llavero. Nuvex no lo modifica para no perder nada; en General puedes empezar de nuevo.",
+        accion: .ajustes("Abrir General…"), codigo: .almacen)
+
+    static let cancelacionSinConfirmar = Fallo(
+        titulo: "No se pudo confirmar la cancelación",
+        detalle: "Nuvex pidió detener el intento, pero el túnel no confirmó que se detuviera. Nuvex vuelve a comprobarlo.",
+        accion: .ninguna)
+
+    /// Con una huella fijada, el único certificado que la VPN rechaza es otro
+    /// distinto del aceptado: se dice así y se lleva a revisarlo.
+    static func conHuellaFijada(_ fallo: Fallo, trust: String?) -> Fallo {
+        guard fallo.codigo == .certificado, let trust, trust.hasPrefix("sha256:") else { return fallo }
+        return Fallo(titulo: "El certificado del servidor cambió",
+                     detalle: "Revísalo antes de aceptarlo.",
+                     accion: .ajustes("Revisar…"), codigo: .certificado)
+    }
+
     /// Clasifica la salida del motor (openfortivpn y nuvexctl). La salida
     /// original queda en el registro para diagnóstico.
     static func interpretar(_ salida: String, codigoCancelado: Bool = false) -> Fallo {
@@ -551,12 +692,12 @@ struct Fallo: Equatable {
         if tiene("NUVEX_TLS_VERIFY_FAILED") || tiene("Gateway certificate validation failed") {
             return Fallo(titulo: "Certificado no verificado",
                          detalle: "El certificado del servidor no coincide con la confianza TLS de esta conexión. Revísala o actualiza el ayudante.",
-                         accion: .ajustes("Revisar…"), codigo: .certificado)
+                         accion: .ajustes("Opciones…"), codigo: .certificado)
         }
         if tiene("tunnel mode is allowed") {
             return Fallo(titulo: "El servidor rechazó el túnel",
-                         detalle: "El portal no inició el túnel SSL VPN. Revisa el realm y confirma con el administrador que tu usuario tenga permiso para el modo túnel.",
-                         accion: .ajustes("Revisar…"), codigo: .tunelRechazado)
+                         detalle: "El servidor no abrió la VPN para tu usuario. Comprueba el grupo de acceso en Opciones del servidor o pregunta a tu organización si tu usuario puede usar la VPN.",
+                         accion: .ajustes("Opciones…"), codigo: .tunelRechazado)
         }
         let rechazada = tiene("Could not authenticate to gateway") || tiene("Authentication failed")
         // El servidor solo pide el código después de aceptar usuario y
@@ -571,12 +712,12 @@ struct Fallo: Equatable {
         if rechazada {
             return Fallo(titulo: "Autenticación rechazada",
                          detalle: "Revisa el usuario, la contraseña y el código si se solicitó. Si son correctos, consulta si el servidor exige un certificado de cliente u otro método de acceso.",
-                         accion: .ajustes("Cambiar…"), codigo: .autenticacion)
+                         accion: .ajustes("Contraseña…"), codigo: .autenticacion)
         }
         if tiene("getaddrinfo") {
             return Fallo(titulo: "No se encuentra el servidor",
                          detalle: "No se pudo resolver la dirección del servidor. Revisa cómo está escrita o tu conexión a Internet.",
-                         accion: .ajustes("Revisar…"), codigo: .servidorNoEncontrado)
+                         accion: .ajustes("Servidor…"), codigo: .servidorNoEncontrado)
         }
         if tiene("timed out") || tiene("Connection refused") || tiene("Network is unreachable")
             || tiene("no establecio el tunel") {
@@ -586,12 +727,17 @@ struct Fallo: Equatable {
         }
         if tiene("instala o actualiza el ayudante") {
             return Fallo(titulo: "El ayudante necesita actualizarse",
-                         detalle: "La configuración cambió desde que se instaló el ayudante de red. Nuvex pedirá autorización a macOS para actualizarlo.",
+                         detalle: "Nuvex o la configuración cambiaron desde que se instaló el ayudante de red. Nuvex pedirá autorización a macOS para actualizarlo.",
                          accion: .reintentar("Preparar"), codigo: .ayudante)
+        }
+        if tiene("otra operación sobre esta VPN sigue en curso") {
+            return Fallo(titulo: "Otra operación sigue en curso",
+                         detalle: "Esta VPN se está conectando o desconectando desde otro lugar, como la Terminal. Espera a que termine y vuelve a intentarlo.",
+                         accion: .reintentar("Reintentar"), codigo: .desconocido)
         }
         if tiene("la VPN ya esta activa") {
             return Fallo(titulo: "Ya hay un túnel activo",
-                         detalle: "Esta VPN ya tiene un túnel en marcha. Desconéctala antes de volver a conectar.",
+                         detalle: "Esta VPN ya tiene un túnel en marcha. Nuvex comprueba su estado para que puedas desconectarla.",
                          accion: .ninguna, codigo: .tunelActivo)
         }
         return Fallo(titulo: "No se pudo conectar",
@@ -604,6 +750,8 @@ struct Fallo: Equatable {
 struct ErrorVPN: LocalizedError {
     let mensaje: String
     var fallo: Fallo? = nil
+    /// Salida y código de la consulta `list` que confirmó que el túnel quedó detenido.
+    var detencionConfirmada: (salida: String, codigo: Int32)? = nil
     var errorDescription: String? { mensaje }
 
     var falloParaFila: Fallo {
@@ -705,6 +853,11 @@ enum Validacion {
             guard perfil.id.range(of: "^[a-z][a-z0-9-]{0,47}$", options: .regularExpression) != nil else {
                 throw ErrorVPN(mensaje: "La configuración contiene un identificador de conexión inválido.")
             }
+            // La sesión de Google se guarda como «nuvex.google» / «cuenta»: una
+            // conexión con ese mismo destino compartiría su secreto.
+            guard !(perfil.id == "google" && perfil.username == "cuenta") else {
+                throw ErrorVPN(mensaje: "La conexión «\(perfil.name)» usa un identificador reservado por Nuvex. Impórtala con otro identificador.")
+            }
             if let motivo = motivo(perfil) { throw ErrorVPN(mensaje: motivo) }
         }
     }
@@ -720,11 +873,30 @@ enum Validacion {
         return true
     }
 
+    /// El motor solo conecta por IPv4. El formulario no acepta direcciones
+    /// IPv6; la configuración guardada no se bloquea por ellas, para no
+    /// impedir cambios en las demás conexiones.
+    static let avisoIPv6 = "Nuvex conecta por IPv4. Escribe el nombre del servidor o su dirección IPv4."
+
+    static func esIPv6(_ servidor: String) -> Bool {
+        servidor.trimmingCharacters(in: .whitespaces).contains("[")
+    }
+
     static func huellaValida(_ trust: String) -> Bool {
+        // «bundle» llega de exportaciones anteriores; nuvexconfig.py lo convierte al guardar.
         if trust == "system" || trust == "bundle" { return true }
+        if trust.hasPrefix(VPNProfile.prefijoIntermedio) { return intermedioValido(trust) }
         guard trust.hasPrefix("sha256:") else { return false }
         let huella = trust.dropFirst(7)
         return huella.count == 64 && huella.allSatisfy { "0123456789abcdefABCDEF".contains($0) }
+    }
+
+    /// Misma forma que exige nuvexconfig.py: un certificado en base64 canónico.
+    /// La firma ya la comprobó el sondeo y la vuelve a exigir el motor.
+    static func intermedioValido(_ trust: String) -> Bool {
+        let texto = String(trust.dropFirst(VPNProfile.prefijoIntermedio.count))
+        guard let der = Data(base64Encoded: texto), der.base64EncodedString() == texto else { return false }
+        return (256...8192).contains(der.count) && der.first == 0x30
     }
 
     private static func contieneControles(_ texto: String) -> Bool {
@@ -733,6 +905,15 @@ enum Validacion {
 
     static func vacio(_ texto: String) -> Bool {
         texto.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// El primer campo con error, en el orden del formulario.
+    static func primerCampo(_ perfil: VPNProfile) -> CampoConexion {
+        let errores = errores(perfil)
+        if errores[.servidor] != nil { return .servidor }
+        if errores[.usuario] != nil { return .usuario }
+        if errores[.nombre] != nil { return .nombre }
+        return .opciones
     }
 
     /// Campos del alta, en el orden en que aparecen y reciben el foco.
@@ -749,6 +930,8 @@ enum Validacion {
             errores[.servidor] = "El servidor admite hasta 255 caracteres."
         } else if !vacio(normalizado.server) && !servidorValido(normalizado.server) {
             errores[.servidor] = "Escribe la dirección del servidor, por ejemplo vpn.empresa.com. Añade :puerto solo si te lo indicaron."
+        } else if esIPv6(normalizado.server) {
+            errores[.servidor] = avisoIPv6
         }
         if perfil.enabled && vacio(normalizado.username) {
             errores[.usuario] = "Escribe tu usuario de la VPN."
@@ -784,8 +967,8 @@ enum Validacion {
         if perfil.enabled && vacio(normalizado.username) { return "Falta el usuario." }
         if normalizado.username.unicodeScalars.count > 128 { return "El usuario admite hasta 128 caracteres." }
         if contieneControles(normalizado.username) { return "El usuario contiene caracteres no permitidos." }
-        if perfil.realm.unicodeScalars.count > 128 { return "El realm admite hasta 128 caracteres." }
-        if contieneControles(perfil.realm) { return "El realm contiene caracteres no permitidos." }
+        if perfil.realm.unicodeScalars.count > 128 { return "El grupo de acceso admite hasta 128 caracteres." }
+        if contieneControles(perfil.realm) { return "El grupo de acceso tiene caracteres no permitidos." }
         if !huellaValida(perfil.trust) {
             return perfil.trust.hasPrefix("sha256:")
                 ? "La huella SHA-256 debe tener 64 caracteres hexadecimales."
@@ -818,6 +1001,15 @@ enum BusquedaConexiones {
 }
 
 enum Formato {
+    /// Separa la primera frase de un mensaje del resto, que va en Detalles.
+    static func primeraFrase(_ texto: String) -> (frase: String, resto: String?) {
+        let limpio = texto.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let fin = limpio.range(of: ". ") else { return (limpio, nil) }
+        let frase = String(limpio[..<fin.lowerBound]) + "."
+        let resto = String(limpio[fin.upperBound...]).trimmingCharacters(in: .whitespaces)
+        return (frase, resto.isEmpty ? nil : resto)
+    }
+
     /// "ahora", "12 min", "1 h 12 min", "2 d 3 h".
     static func duracion(desde inicio: Date, hasta fin: Date = Date()) -> String {
         let minutos = max(0, Int(fin.timeIntervalSince(inicio) / 60))
@@ -875,9 +1067,9 @@ enum ResumenAutomatizacion {
         switch comando {
         case .instalado: break
         case .ausente: return "Falta instalar el comando nuvex."
-        case .otraCopia: return "El comando nuvex apunta a otra copia de Nuvex."
-        case .noIncluido: return "Esta compilación no incluye el comando nuvex."
-        case .ajeno: return "Ya existe otro comando nuvex. Revisa el diagnóstico."
+        case .otraCopia: return "El comando nuvex usa otra copia de Nuvex. Repáralo para que la Terminal y los asistentes usen esta."
+        case .noIncluido: return "Esta copia de Nuvex no incluye el comando nuvex."
+        case .ajeno: return "Hay otro programa llamado nuvex que Nuvex no modifica."
         }
         guard let asistente = asistentes.first(where: { $0.detectado && !$0.preparado }) else { return nil }
         return asistente.ajeno
@@ -902,7 +1094,7 @@ enum ResumenAutomatizacion {
         let permitidas = max(conexiones - excluidas, 0)
         if politica == .noPermitir {
             return .init(nivel: .bloqueada, titulo: "Automatización bloqueada",
-                         detalle: "Los asistentes no pueden conectar ni desconectar. Cámbialo en «Terminal y asistentes».")
+                         detalle: "Los asistentes no pueden conectar ni desconectar. Cámbialo en Ajustes de Nuvex › Automatización.")
         }
         if conexiones > 0 && permitidas == 0 {
             return .init(nivel: .bloqueada, titulo: "Automatización bloqueada",
@@ -928,4 +1120,27 @@ enum ResumenAutomatizacion {
         if nombres.count == 1 { return "\(ultimo) puede usar el comando oficial." }
         return nombres.dropLast().joined(separator: ", ") + " y \(ultimo) pueden usar el comando oficial."
     }
+}
+
+/// Un asistente (Codex o Claude Code) conectó o desconectó una VPN mediante
+/// `nuvex`. La fila lo dice hasta que la persona conecta o desconecta por su
+/// cuenta; «Desconectada por…» se muestra durante una hora.
+struct Autoria: Equatable {
+    enum Accion: Equatable { case conecto, desconecto }
+    let accion: Accion
+    let origen: String
+    let fecha: Date
+
+    static let vigencia: TimeInterval = 3600
+
+    /// «hace 3 min» mientras sigue vigente; nil al cumplirse la hora.
+    func vigente(ahora: Date) -> String? {
+        let segundos = ahora.timeIntervalSince(fecha)
+        guard segundos < Self.vigencia else { return nil }
+        let minutos = max(0, Int(segundos / 60))
+        return minutos == 0 ? "ahora" : "hace \(minutos) min"
+    }
+
+    /// Solo los asistentes dejan constancia: Terminal es la propia persona.
+    static func registrable(_ origen: String) -> Bool { origen == "Codex" || origen == "Claude Code" }
 }

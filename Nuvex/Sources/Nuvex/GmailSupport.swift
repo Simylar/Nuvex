@@ -24,27 +24,39 @@ struct CandidatoMensajeGmail: Equatable {
 
 /// Estado local de una espera de OTP. Gmail puede listar un mensaje nuevo
 /// antes de que todas sus partes MIME estén disponibles. En ese caso se vuelve
-/// a leer un número pequeño y acotado de veces; los mensajes definitivamente
-/// descartados y los ya usados se excluyen desde el primer momento.
+/// a leer de forma acotada: al menos unas pocas veces y durante unos segundos,
+/// sea cual sea el ritmo de consulta. Los mensajes definitivamente descartados
+/// y los ya usados se excluyen desde el primer momento.
 struct RegistroInspeccionGmail {
     static let maximoLecturasSinCodigo = 3
+    /// Margen mínimo desde la primera lectura antes de dejar de releer: con
+    /// consultas cada segundo, tres lecturas no bastarían para que Gmail
+    /// termine de propagar el mensaje.
+    /// Se mide con un reloj monotónico: un ajuste de la hora del sistema no
+    /// acorta ni alarga el margen.
+    static let margenSinCodigo: Duration = .seconds(10)
 
     private var lecturasSinCodigo: [String: Int] = [:]
+    private var primeraLectura: [String: ContinuousClock.Instant] = [:]
     private var descartados: Set<String> = []
 
-    mutating func registrarSinCodigo(_ ids: Set<String>) {
-        for id in ids { lecturasSinCodigo[id, default: 0] += 1 }
+    mutating func registrarSinCodigo(_ ids: Set<String>, ahora: ContinuousClock.Instant = .now) {
+        for id in ids {
+            lecturasSinCodigo[id, default: 0] += 1
+            if primeraLectura[id] == nil { primeraLectura[id] = ahora }
+        }
     }
 
     mutating func descartar(_ ids: Set<String>) {
         descartados.formUnion(ids)
     }
 
-    func excluidos(usados: Set<String>) -> Set<String> {
+    func excluidos(usados: Set<String>, ahora: ContinuousClock.Instant = .now) -> Set<String> {
         usados
             .union(descartados)
             .union(lecturasSinCodigo.compactMap { id, lecturas in
-                lecturas >= Self.maximoLecturasSinCodigo ? id : nil
+                let desde = (primeraLectura[id] ?? ahora).duration(to: ahora)
+                return lecturas >= Self.maximoLecturasSinCodigo && desde >= Self.margenSinCodigo ? id : nil
             })
     }
 
@@ -139,10 +151,23 @@ enum SoporteGmail {
         ExtractorCodigo.extraer(de: asunto + "\n" + cuerpo, patron: patron)
     }
 
+    /// A partir de cuándo el correo «tarda más de lo habitual»: el doble de lo
+    /// que suele tardar, nunca antes de 15 s para no avisar por un sondeo lento.
+    static func umbralTardanza(habitual: Int) -> TimeInterval {
+        max(TimeInterval(habitual) * 2, 15)
+    }
+
+    /// Hasta cuándo se consulta cada segundo: casi todos los códigos llegan
+    /// en ese margen.
+    static let sondeoAgil: TimeInterval = 20
+
     /// Sondeo normal cuando Gmail respondió correctamente pero el mensaje aún
-    /// no llega. Empieza ágil y reduce consultas conforme pasa el tiempo.
+    /// no llega. Cada segundo mientras suele llegar el código: un sondeo cuesta
+    /// dos listas y, con las cabeceras recordadas, casi nada más. Después
+    /// reduce consultas conforme pasa el tiempo.
     static func pausaSinCorreo(segundosTranscurridos: TimeInterval) -> TimeInterval {
-        segundosTranscurridos < 30 ? 3 : segundosTranscurridos < 90 ? 5 : 8
+        segundosTranscurridos < sondeoAgil ? 1 : segundosTranscurridos < 30 ? 3
+            : segundosTranscurridos < 90 ? 5 : 8
     }
 
     /// Backoff exponencial truncado con jitter para fallos transitorios. Un
@@ -282,5 +307,38 @@ enum ValidacionCorreo {
             errores[.patron] = "La expresión regular no es válida."
         }
         return errores
+    }
+}
+
+/// Cómo se dice cuándo funcionó la lectura: «hoy», «ayer», «hace 3 días».
+enum TextoLectura {
+    /// «A», «A y B», «A, B y C».
+    static func lista(_ nombres: [String]) -> String {
+        guard nombres.count > 1 else { return nombres.first ?? "" }
+        return nombres.dropLast().joined(separator: ", ") + " y " + nombres.last!
+    }
+
+    static func cuando(_ fecha: Date, ahora: Date = Date(), calendario: Calendar = .current) -> String {
+        if calendario.isDate(fecha, inSameDayAs: ahora) { return "hoy" }
+        let dias = calendario.dateComponents([.day], from: calendario.startOfDay(for: fecha),
+                                             to: calendario.startOfDay(for: ahora)).day ?? 0
+        switch dias {
+        case ..<0: return "hoy"
+        case 1: return "ayer"
+        case 2...30: return "hace \(dias) días"
+        default:
+            return "el " + fecha.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "es")))
+        }
+    }
+}
+
+/// Lo que el lector necesita para descartar mensajes ya usados sin volver a
+/// leer los ajustes en cada candidato.
+struct ExclusionReservasGmail: Sendable {
+    let reservas: ReservasGmail?
+    let cuenta: String
+
+    func contiene(_ mensaje: String) -> Bool {
+        reservas?.contiene(cuenta: cuenta, mensaje: mensaje) ?? false
     }
 }

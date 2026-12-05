@@ -193,7 +193,8 @@ servidor.serve_forever()
 PY
 servidor_pid=$!
 
-for _ in $(seq 1 100); do
+# En la CI, Python puede tardar varios segundos en arrancar: hasta 60 s.
+for _ in $(seq 1 1200); do
   [ -s "$puerto_archivo" ] && break
   if ! kill -0 "$servidor_pid" 2>/dev/null; then
     echo 'El servidor local de actualizaciones terminó antes de iniciar.' >&2
@@ -215,11 +216,14 @@ CFFIXED_USER_HOME="$usuario_temporal" "$GENERAR" --ed-key-file "$privada" \
   --embed-release-notes --maximum-versions 2 --maximum-deltas 1 \
   "$actualizaciones" >/dev/null
 
+# generate_appcast declara el macOS mínimo de la app: Sparkle no ofrece la
+# versión a un macOS anterior.
 python3 "$ROOT/Nuvex/scripts/verificar_appcast.py" \
   "$actualizaciones/appcast.xml" 9.9.1 901 \
   --url-esperada "$url_publicacion/Nuvex-9.9.1.zip" \
   --archivo "$actualizaciones/Nuvex-9.9.1.zip" \
-  --directorio-archivos "$actualizaciones"
+  --directorio-archivos "$actualizaciones" \
+  --minimo-sistema "$(source "$ROOT/Nuvex/scripts/plataforma.sh" && printf '%s' "$MACOS_MINIMO")"
 
 # Producción conserva HTTPS. Solo la copia consumida por esta prueba usa el
 # servidor loopback para no depender de red, certificados ni servicios externos.

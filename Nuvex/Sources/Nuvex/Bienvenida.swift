@@ -33,7 +33,8 @@ enum Bienvenida {
         let ventana = ventana ?? crearVentana()
         Self.ventana = ventana
         ventana.contentViewController = NSHostingController(
-            rootView: BienvenidaView(modelo: modelo, borrador: borrador, cerrar: { ventana.close() }))
+            rootView: BienvenidaView(modelo: modelo, borrador: borrador, verificacion: borrador.verificacion,
+                                     cerrar: { ventana.close() }))
         ventana.center()
         NSApp.activate(ignoringOtherApps: true)
         ventana.makeKeyAndOrderFront(nil)
@@ -58,12 +59,28 @@ enum Bienvenida {
 struct BienvenidaView: View {
     @ObservedObject var modelo: VPNModel
     @ObservedObject var borrador: BorradorBienvenida
+    /// Comprueba el servidor sin credenciales mientras se rellena el resto.
+    @ObservedObject var verificacion: VerificacionServidor
     let cerrar: () -> Void
     private enum Campo: Hashable { case servidor, usuario, password, nombre }
     @FocusState private var foco: Campo?
     @State private var cambiarContrasena = false
+    /// Lo pide el botón tras un fallo: el campo que lo corrige.
+    @State private var campoPedido: Campo?
+    @State private var solicitudOpciones = 0
+    /// Conectar espera a que termine la comprobación del servidor.
+    @State private var esperandoComprobacion = false
+    @State private var avisoComprobacion: String?
 
-    private var busy: Bool { modelo.guardandoConfiguracion || modelo.instalandoAyudante }
+    init(modelo: VPNModel, borrador: BorradorBienvenida, verificacion: VerificacionServidor? = nil,
+         cerrar: @escaping () -> Void) {
+        self.modelo = modelo
+        self.borrador = borrador
+        self.verificacion = verificacion ?? borrador.verificacion
+        self.cerrar = cerrar
+    }
+
+    private var busy: Bool { modelo.guardandoConfiguracion || modelo.instalandoAyudante || esperandoComprobacion }
     private var perfilParaGuardar: VPNProfile { borrador.perfil.conNombreSugerido }
     private var guardado: VPNProfile? { modelo.profiles.first { $0.id == borrador.perfil.id } }
     /// La contraseña guardada solo se reutiliza para el mismo servidor y usuario.
@@ -100,8 +117,23 @@ struct BienvenidaView: View {
         }
         .frame(minWidth: 520, idealWidth: 520, minHeight: 520, idealHeight: 620)
         .onAppear { foco = .servidor }
+        .task(id: borrador.perfil.server + "|" + borrador.perfil.trust) { comprobarServidor() }
+        .onChange(of: borrador.perfil.server) { anterior, nuevo in
+            // Pegar una dirección completa la lee al momento; al escribir, al
+            // salir del campo, para no recortar lo que aún se está tecleando.
+            if nuevo.count - anterior.count > 1 { leerDireccion() }
+            avisoComprobacion = nil
+            // El intermedio completado era de otro servidor.
+            if borrador.perfil.trust.hasPrefix(VPNProfile.prefijoIntermedio) { borrador.perfil.trust = "system" }
+        }
+        .onChange(of: verificacion.estado) { _, estado in completarCadena(estado.veredicto) }
+        .onChange(of: foco) { anterior, _ in
+            if anterior == .servidor { leerDireccion() }
+        }
         .onChange(of: borrador.paso) { _, paso in
-            if paso == .formulario { foco = primerCampoConError ?? (contrasenaGuardada ? .servidor : .password) }
+            guard paso == .formulario else { return }
+            foco = campoPedido ?? primerCampoConError ?? (contrasenaGuardada ? .servidor : .password)
+            campoPedido = nil
         }
     }
 
@@ -173,7 +205,12 @@ struct BienvenidaView: View {
                     .textContentType(.URL).focused($foco, equals: .servidor)
                     .onSubmit { foco = .usuario }
                     .accessibilityHint(error(.servidor) ?? "")
-                if let aviso = error(.servidor) { AvisoCampoAlta(aviso) }
+                if let aviso = error(.servidor) {
+                    AvisoCampoAlta(aviso)
+                } else {
+                    EstadoServidorVista(estado: verificacion.estado, alAccion: accionVerificacion,
+                                        alConfiar: confiar, huellaOrganizacionInicial: borrador.huellaOrganizacionMuestra)
+                }
                 TextField("Usuario", text: $borrador.perfil.username)
                     .textContentType(.username).focused($foco, equals: .usuario)
                     .onSubmit { foco = .password }
@@ -206,7 +243,8 @@ struct BienvenidaView: View {
             } footer: {
                 Text("Si lo dejas vacío, usaremos la dirección del servidor para reconocer la conexión.")
             }
-            OpcionesServidor(perfil: $borrador.perfil)
+            OpcionesServidor(perfil: $borrador.perfil, solicitud: solicitudOpciones,
+                             grupoDeDireccion: borrador.grupoDeDireccion)
             if let aviso = error(.opciones) {
                 Section { AvisoCampoAlta(aviso) }
             }
@@ -216,7 +254,14 @@ struct BienvenidaView: View {
 
     private var barraFormulario: some View {
             VStack(alignment: .leading, spacing: Espacio.s) {
-                if let mensaje = mensajeFormulario {
+                if esperandoComprobacion {
+                    HStack(spacing: Espacio.m) {
+                        ProgressView().controlSize(.small)
+                        Text("Comprobando el servidor antes de conectar…")
+                            .font(Tipo.apoyo).foregroundStyle(Paleta.textoSecundario)
+                    }
+                    .accessibilityElement(children: .combine)
+                } else if let mensaje = avisoComprobacion ?? mensajeFormulario {
                     Label(mensaje, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(Paleta.avisoTexto).font(Tipo.apoyo)
                         .fixedSize(horizontal: false, vertical: true)
@@ -260,13 +305,43 @@ struct BienvenidaView: View {
 
     private func guardar() {
         guard !busy else { return }
+        leerDireccion()
         borrador.intento = true
         borrador.error = nil
+        avisoComprobacion = nil
         guard errores.isEmpty, !borrador.password.isEmpty || contrasenaGuardada else {
             // El foco va al primer campo que corregir; los datos se conservan.
             foco = primerCampoConError ?? foco
             return
         }
+        guard verificacion.activa else { guardarYConectar(); return }
+        // Antes de pedir la autorización de administrador: si el servidor no
+        // existe o no es una VPN Fortinet, se corrige primero. Cualquier otra
+        // duda deja conectar.
+        let servidor = perfilParaGuardar.server, trust = perfilParaGuardar.trust
+        esperandoComprobacion = true
+        Task { @MainActor in
+            let veredicto = await verificacion.confirmar(servidor: servidor, trust: trust)
+            esperandoComprobacion = false
+            // La cadena completada mientras tanto no cambia lo que se pidió.
+            completarCadena(veredicto)
+            guard perfilParaGuardar.server == servidor,
+                  [trust, veredicto?.trustCompletada].contains(perfilParaGuardar.trust) else { return }
+            if let veredicto, veredicto.bloquea {
+                avisoComprobacion = "Corrige el servidor para continuar."
+                foco = .servidor
+                return
+            }
+            // La VPN rechazaría el certificado: primero la decisión de la persona.
+            if let veredicto, veredicto.pideDecision {
+                avisoComprobacion = "Indica si confías en este servidor para continuar."
+                return
+            }
+            guardarYConectar()
+        }
+    }
+
+    private func guardarYConectar() {
         borrador.perfil = perfilParaGuardar
         borrador.conexionCompletada = false
         borrador.paso = .preparando
@@ -278,9 +353,77 @@ struct BienvenidaView: View {
         }
     }
 
+    private func comprobarServidor() {
+        let perfil = borrador.perfil
+        if errores[.servidor] != nil || Validacion.vacio(perfil.server) {
+            verificacion.olvidar()
+        } else {
+            verificacion.solicitar(servidor: perfil.server, trust: perfil.trust, grupo: borrador.grupoDeDireccion)
+        }
+    }
+
+    /// Una dirección copiada del navegador se queda en servidor y puerto; una
+    /// ruta que parece un grupo de acceso se propone en Opciones del servidor.
+    private func leerDireccion() {
+        guard let lectura = LecturaServidor.leer(borrador.perfil.server) else { return }
+        borrador.perfil.server = lectura.servidor
+        if let grupo = lectura.grupo, Validacion.vacio(borrador.perfil.realm) {
+            borrador.perfil.realm = grupo
+            borrador.grupoDeDireccion = grupo
+            solicitudOpciones += 1
+        }
+    }
+
+    /// Nuvex completó la cadena del servidor con un intermedio verificado: la
+    /// conexión lo guarda, sin preguntar. Nunca sustituye una huella elegida.
+    private func completarCadena(_ veredicto: VeredictoServidor?) {
+        guard let completada = veredicto?.trustCompletada, borrador.perfil.confianzaAutomatica,
+              borrador.perfil.trust != completada else { return }
+        borrador.perfil.trust = completada
+    }
+
+    /// Confiar en el certificado de la tarjeta: la conexión usará su huella.
+    private func confiar(_ huella: String) {
+        borrador.perfil.trust = "sha256:" + huella
+        avisoComprobacion = nil
+    }
+
+    private func accionVerificacion(_ accion: VeredictoServidor.Accion) {
+        switch accion {
+        case .usarPuerto(let puerto):
+            if let direccion = DireccionServidor(borrador.perfil.server) {
+                borrador.perfil.server = "\(direccion.host):\(puerto)"
+            }
+        case .opciones:
+            solicitudOpciones += 1
+        }
+    }
+
     private var estadoConexion: EstadoUI { modelo.estado(id: borrador.perfil.id) }
     private var esperandoCodigo: Bool { modelo.esperandoCodigo.contains(borrador.perfil.id) }
     private var sinComprobar: Bool { modelo.errorConsulta != nil }
+
+    /// Tras un fallo que se corrige en el formulario, el botón nombra el dato.
+    private func tituloCorregir(_ fallo: Fallo) -> String {
+        switch fallo.codigo {
+        case .autenticacion, .credencial: return "Cambiar contraseña"
+        case .servidorNoEncontrado: return "Corregir servidor"
+        case .certificado, .tunelRechazado: return "Opciones del servidor"
+        default: return "Editar datos"
+        }
+    }
+
+    private func corregir(_ fallo: Fallo) {
+        switch fallo.codigo {
+        case .autenticacion, .credencial:
+            cambiarContrasena = true
+            campoPedido = .password
+        case .servidorNoEncontrado: campoPedido = .servidor
+        case .certificado, .tunelRechazado: solicitudOpciones += 1
+        default: break
+        }
+        borrador.paso = .formulario
+    }
 
     private var simboloResultado: String {
         if sinComprobar { return "questionmark.circle" }
@@ -364,13 +507,19 @@ struct BienvenidaView: View {
                     .keyboardShortcut(.defaultAction)
             } else if sinComprobar {
                 Button("Cerrar", action: cerrar).estiloBoton(.secundario).keyboardShortcut(.cancelAction)
-                Button("Comprobar estado") { modelo.refrescar() }.estiloBoton(.principal)
-                    .keyboardShortcut(.defaultAction)
+                if modelo.motivoSinComprobar == .ayudanteNoResponde {
+                    // Consultar de nuevo no basta: el ayudante debe prepararse.
+                    Button("Preparar ayudante…") { modelo.instalarAyudante() }.estiloBoton(.principal)
+                        .keyboardShortcut(.defaultAction).disabled(busy)
+                } else {
+                    Button("Comprobar estado") { modelo.refrescar() }.estiloBoton(.principal)
+                        .keyboardShortcut(.defaultAction)
+                }
             } else if case .error(let fallo) = estadoConexion {
                 Button("Cerrar", action: cerrar).estiloBoton(.secundario).keyboardShortcut(.cancelAction)
                 switch fallo.accion {
                 case .ajustes:
-                    Button("Revisar datos") { borrador.paso = .formulario; foco = .servidor }
+                    Button(tituloCorregir(fallo)) { corregir(fallo) }
                         .estiloBoton(.principal).keyboardShortcut(.defaultAction)
                 case .reintentar(let titulo):
                     Button(titulo) { modelo.conectar(id: borrador.perfil.id) }

@@ -13,10 +13,14 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
     var ignorar: ((String) -> Void)?
     var abrirAjustes: ((String?) -> Void)?
     var abrirActualizacion: (() -> Void)?
+    var prepararAyudante: (() -> Void)?
+    var abrirAyudante: (() -> Void)?
 
     private enum Categoria {
         static let desconexion = "VPN_DISCONNECTED"
         static let reconexionFallida = "VPN_RECONEXION_FALLIDA"
+        /// El fallo se corrige en los ajustes (contraseña, servidor…): reintentar no lo arreglaría.
+        static let reconexionCorregir = "VPN_RECONEXION_CORREGIR"
         static let actualizacion = "ACTUALIZACION"
         static let ayudante = "AYUDANTE"
         static let asistente = "ASISTENTE"
@@ -27,10 +31,12 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
         static let ignorar = "IGNORAR"
         static let ajustes = "AJUSTES"
         static let ver = "VER"
+        static let preparar = "PREPARAR"
     }
 
     /// Sin paquete .app (compilaciones de depuración) el centro de avisos no existe.
-    private var disponible: Bool { Bundle.main.bundleIdentifier != nil }
+    /// En pruebas y depuración tampoco se usa: los avisos son de la Mac real.
+    private var disponible: Bool { Bundle.main.bundleIdentifier != nil && !EntornoNuvex.aislado }
 
     func start() {
         guard disponible else { return }
@@ -41,13 +47,17 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
         let ignorar = UNNotificationAction(identifier: Accion.ignorar, title: "Ignorar", options: [])
         let ajustes = UNNotificationAction(identifier: Accion.ajustes, title: "Abrir Ajustes", options: [.foreground])
         let ver = UNNotificationAction(identifier: Accion.ver, title: "Ver novedades", options: [.foreground])
+        let corregir = UNNotificationAction(identifier: Accion.ajustes, title: "Corregir…", options: [.foreground])
+        // macOS muestra su propio diálogo de autorización: la app pasa al frente.
+        let preparar = UNNotificationAction(identifier: Accion.preparar, title: "Preparar ayudante…", options: [.foreground])
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.setNotificationCategories([
             UNNotificationCategory(identifier: Categoria.desconexion, actions: [reconectar, ignorar], intentIdentifiers: []),
             UNNotificationCategory(identifier: Categoria.reconexionFallida, actions: [reintentar, ajustes], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Categoria.reconexionCorregir, actions: [corregir], intentIdentifiers: []),
             UNNotificationCategory(identifier: Categoria.actualizacion, actions: [ver], intentIdentifiers: []),
-            UNNotificationCategory(identifier: Categoria.ayudante, actions: [], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Categoria.ayudante, actions: [preparar], intentIdentifiers: []),
             UNNotificationCategory(identifier: Categoria.asistente, actions: [], intentIdentifiers: []),
         ])
         // La autorización se pide desde Ajustes, en contexto. Solicitarla al
@@ -74,7 +84,11 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
         let content = UNMutableNotificationContent()
         content.title = "No se pudo reconectar «\(name)»"
         content.body = "\(fallo.titulo). \(fallo.detalle)"
-        content.categoryIdentifier = Categoria.reconexionFallida
+        if case .ajustes = fallo.accion {
+            content.categoryIdentifier = Categoria.reconexionCorregir
+        } else {
+            content.categoryIdentifier = Categoria.reconexionFallida
+        }
         content.threadIdentifier = "vpn"
         content.userInfo = ["profile": id]
         content.sound = .default
@@ -87,7 +101,7 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
     func avisoAyudante() {
         let content = UNMutableNotificationContent()
         content.title = "Nuvex necesita tu autorización"
-        content.body = "Esta versión actualiza el ayudante de red. Ábrelo desde el menú de Nuvex y pulsa Autorizar."
+        content.body = "Esta versión actualiza el ayudante de red. Pulsa Preparar ayudante; macOS pedirá tu autorización."
         content.categoryIdentifier = Categoria.ayudante
         content.sound = .default
         publicar(content, id: "ayudante-pendiente")
@@ -118,7 +132,7 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
         let content = UNMutableNotificationContent()
         content.title = "«Oficina» se desconectó"
         content.body = "Así se verá el aviso cuando una VPN pierda la conexión. Este es solo un ejemplo."
-        content.categoryIdentifier = Categoria.ayudante
+        content.categoryIdentifier = Categoria.asistente
         content.sound = .default
         publicar(content, id: "prueba")
     }
@@ -144,6 +158,16 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
         case alertas
         case banners
         case sinPresentacion
+
+        /// General solo muestra el estilo cuando el aviso de desconexión no se
+        /// vería. Banners es el estilo que macOS da por defecto a cada app y el
+        /// aviso se ve: cambiar a Alertas es una sugerencia de Diagnóstico.
+        var requiereAccion: Bool {
+            switch self {
+            case .sinAutorizar, .desactivados, .sinPresentacion: return true
+            case .noDisponible, .alertas, .banners: return false
+            }
+        }
     }
 
     func estilo() async -> Estilo {
@@ -183,13 +207,17 @@ final class VPNNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
         switch (contenido.categoryIdentifier, response.actionIdentifier) {
         case (Categoria.actualizacion, _):
             abrirActualizacion?()
+        case (Categoria.ayudante, Accion.preparar):
+            prepararAyudante?()
+        case (Categoria.ayudante, _):
+            abrirAyudante?()
         case (_, Accion.ignorar):
             if let id { ignorar?(id) }
         case (_, Accion.ajustes):
             abrirAjustes?(id)
         case (Categoria.desconexion, _), (Categoria.reconexionFallida, Accion.reconectar):
             if let id { reconnect?(id) }
-        case (Categoria.reconexionFallida, _):
+        case (Categoria.reconexionFallida, _), (Categoria.reconexionCorregir, _):
             abrirAjustes?(id)
         default:
             break

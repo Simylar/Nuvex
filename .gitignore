@@ -17,3 +17,7 @@ __pycache__/
 profiles.json
 .env
 .env.*
+
+# Cliente de Google de Nuvex: vive fuera del repositorio (docs/publicar.md)
+client_secret*.json
+cliente-google.json

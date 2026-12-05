@@ -31,10 +31,13 @@ class AppcastTests(unittest.TestCase):
         tamano=123,
         extra="",
         deltas="",
+        minimo="",
     ):
         if firma is None:
             firma = base64.b64encode(bytes(64)).decode("ascii")
         canal_xml = f"<sparkle:channel>{canal}</sparkle:channel>" if canal else ""
+        if minimo:
+            canal_xml += f"<sparkle:minimumSystemVersion>{minimo}</sparkle:minimumSystemVersion>"
         self.ruta.write_text(
             f'''<?xml version="1.0"?>
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item>
@@ -49,6 +52,16 @@ class AppcastTests(unittest.TestCase):
 
     def test_acepta_version_estable_firmada(self):
         self.escribir()
+        MODULO.verificar(self.ruta, "3.2.0", "131")
+
+    def test_exige_el_macos_minimo_de_la_app(self):
+        self.escribir(minimo="26.0")
+        MODULO.verificar(self.ruta, "3.2.0", "131", minimo_sistema="26.0")
+        with self.assertRaisesRegex(ValueError, "mínimo es 27.0"):
+            MODULO.verificar(self.ruta, "3.2.0", "131", minimo_sistema="27.0")
+        self.escribir()
+        with self.assertRaisesRegex(ValueError, "sin mínimo"):
+            MODULO.verificar(self.ruta, "3.2.0", "131", minimo_sistema="26.0")
         MODULO.verificar(self.ruta, "3.2.0", "131")
 
     def test_exige_canal_esperado(self):

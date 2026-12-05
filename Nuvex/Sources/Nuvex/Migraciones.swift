@@ -67,7 +67,7 @@ enum Migraciones {
 
     /// Se llama al arrancar, antes de leer la configuración.
     @discardableResult
-    static func ejecutar(defaults: UserDefaults = .standard,
+    static func ejecutar(defaults: UserDefaults = EntornoNuvex.defaults,
                          version: InfoVersion = .actual,
                          base: URL = Preferencias.directorio,
                          perfiles: URL = URL(fileURLWithPath: Paths.perfiles),
@@ -98,11 +98,15 @@ enum Migraciones {
         return Resultado(versionNueva: versionAnterior != nil, anterior: versionAnterior, copia: copia)
     }
 
-    /// Copia profiles.json y ajustes.json. Devuelve nil si no hay nada que copiar.
+    /// Copia profiles.json, ajustes.json y el almacén cifrado de contraseñas
+    /// (que solo se abre con la clave del Llavero). Devuelve nil si no hay
+    /// nada que copiar. Restaurar no devuelve el almacén a su sitio: la copia
+    /// solo conserva una versión legible si el actual se estropea.
     static func crearCopia(etiqueta: String, base: URL, perfiles: URL, ahora: Date = Date()) throws -> URL? {
         let archivos = FileManager.default
         let ajustes = base.appendingPathComponent("ajustes.json")
-        let origen = [perfiles, ajustes].filter { archivos.fileExists(atPath: $0.path) }
+        let secretos = perfiles.deletingLastPathComponent().appendingPathComponent("secretos.json")
+        let origen = [perfiles, ajustes, secretos].filter { archivos.fileExists(atPath: $0.path) }
         guard !origen.isEmpty else { return nil }
         let formato = DateFormatter()
         formato.locale = Locale(identifier: "en_US_POSIX")

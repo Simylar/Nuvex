@@ -98,6 +98,9 @@ struct CorreoChecks {
 
     static func main() async throws {
         try comprobarPreferenciaPapelera()
+        try comprobarCodigoObservado()
+        try comprobarReservasGmail()
+        await comprobarReservasEntreInstancias()
         comprobarUsoCorreo()
         comprobarAtribucionCodigo()
         comprobarRedaccion()
@@ -244,20 +247,32 @@ struct CorreoChecks {
 
         // Un mensaje nuevo sin código se relee de forma acotada: Gmail puede
         // haber listado su ID antes de terminar de propagar las partes MIME.
+        // Con consultas cada segundo, el margen es de tiempo, no solo de
+        // lecturas.
         var inspeccion = RegistroInspeccionGmail()
+        let primera = ContinuousClock.now
+        func tras(_ segundos: Int) -> ContinuousClock.Instant { primera.advanced(by: .seconds(segundos)) }
         precondition(!inspeccion.excluidos(usados: []).contains("nuevo"))
-        inspeccion.registrarSinCodigo(["nuevo"])
-        inspeccion.registrarSinCodigo(["nuevo"])
-        precondition(!inspeccion.excluidos(usados: []).contains("nuevo"))
-        inspeccion.registrarSinCodigo(["nuevo"])
-        precondition(inspeccion.excluidos(usados: []).contains("nuevo"),
+        inspeccion.registrarSinCodigo(["nuevo"], ahora: tras(0))
+        inspeccion.registrarSinCodigo(["nuevo"], ahora: tras(1))
+        precondition(!inspeccion.excluidos(usados: [], ahora: tras(2)).contains("nuevo"))
+        inspeccion.registrarSinCodigo(["nuevo"], ahora: tras(2))
+        precondition(!inspeccion.excluidos(usados: [], ahora: tras(3)).contains("nuevo"),
+                     "tres lecturas en tres segundos no bastan para que Gmail termine de propagarlo")
+        precondition(inspeccion.excluidos(usados: [], ahora: primera.advanced(by: RegistroInspeccionGmail.margenSinCodigo)).contains("nuevo"),
                      "un mensaje sin código no debe releerse indefinidamente")
+        var lento = RegistroInspeccionGmail()
+        lento.registrarSinCodigo(["nuevo"], ahora: tras(0))
+        precondition(!lento.excluidos(usados: [], ahora: tras(60)).contains("nuevo"),
+                     "una sola lectura no basta aunque pase el tiempo")
         inspeccion.descartar(["antiguo"])
         precondition(inspeccion.excluidos(usados: []).contains("antiguo"))
         precondition(inspeccion.excluidos(usados: ["usado"]).contains("usado"))
 
         // Sondeo normal y backoff truncado, con jitter y Retry-After.
-        precondition(SoporteGmail.pausaSinCorreo(segundosTranscurridos: 0) == 3)
+        precondition(SoporteGmail.pausaSinCorreo(segundosTranscurridos: 0) == 1)
+        precondition(SoporteGmail.pausaSinCorreo(segundosTranscurridos: 19.9) == 1)
+        precondition(SoporteGmail.pausaSinCorreo(segundosTranscurridos: 20) == 3)
         precondition(SoporteGmail.pausaSinCorreo(segundosTranscurridos: 45) == 5)
         precondition(SoporteGmail.pausaSinCorreo(segundosTranscurridos: 120) == 8)
         precondition(SoporteGmail.pausaTrasError(fallosConsecutivos: 1, problema: .sinRed, jitter: 0) == 1)
@@ -292,9 +307,221 @@ struct CorreoChecks {
         precondition(ProblemaGmail.sinRed.codigoDiagnostico == "sin_red")
         precondition(ProblemaGmail.apiDesactivada.definitivo && ProblemaGmail.sesionCaducada.definitivo)
         precondition(!ProblemaGmail.sinRed.definitivo && !ProblemaGmail.limite.definitivo)
-        precondition(ProblemaGmail.servidor(0).detalle.hasPrefix("Google devolvió un error inesperado."))
+        // Los códigos técnicos van al registro, no al texto que lee la persona.
+        precondition(ProblemaGmail.servidor(0).detalle.hasPrefix("Google tuvo un problema momentáneo."))
+        precondition(!ProblemaGmail.servidor(503).detalle.contains("503"))
 
         print("Correo: comprobaciones superadas")
+    }
+
+    /// La sección del código depende de lo que pidió el servidor al conectar.
+    /// Los correos ya usados se reconocen tras reiniciar sin guardar el
+    /// mensaje, el código ni la cuenta, y sin crecer sin límite.
+    private static func comprobarReservasGmail() throws {
+        let ahora = Date()
+        var reservas = ReservasGmail.nuevas()
+        precondition(reservas.valida && reservas.sal != ReservasGmail.nuevas().sal, "cada instalación tiene su sal")
+        reservas.reservar(cuenta: " Persona@Example.invalid", mensaje: "18c0ffee", ahora: ahora)
+        precondition(reservas.contiene(cuenta: "persona@example.invalid", mensaje: "18c0ffee", ahora: ahora))
+        precondition(!reservas.contiene(cuenta: "otra@example.invalid", mensaje: "18c0ffee", ahora: ahora),
+                     "la reserva es de una cuenta")
+        precondition(!reservas.contiene(cuenta: "persona@example.invalid", mensaje: "18c0fff0", ahora: ahora))
+        var otraSal = reservas
+        otraSal.sal = ReservasGmail.nuevas().sal
+        precondition(otraSal.huella(cuenta: "a", mensaje: "b") != reservas.huella(cuenta: "a", mensaje: "b"))
+        // Reservar dos veces el mismo mensaje no duplica la entrada.
+        reservas.reservar(cuenta: "persona@example.invalid", mensaje: "18c0ffee", ahora: ahora)
+        precondition(reservas.entradas.count == 1)
+        // Caduca y se poda; nunca pasa del máximo, quitando primero las más antiguas.
+        let tarde = ahora.addingTimeInterval(ReservasGmail.vigencia)
+        precondition(!reservas.contiene(cuenta: "persona@example.invalid", mensaje: "18c0ffee", ahora: tarde))
+        reservas.reservar(cuenta: "persona@example.invalid", mensaje: "otro", ahora: tarde)
+        precondition(reservas.entradas.count == 1)
+        for numero in 0...ReservasGmail.maximo {
+            reservas.reservar(cuenta: "persona@example.invalid", mensaje: "m\(numero)", ahora: tarde)
+        }
+        precondition(reservas.entradas.count == ReservasGmail.maximo)
+        precondition(!reservas.contiene(cuenta: "persona@example.invalid", mensaje: "m0", ahora: tarde))
+        precondition(reservas.contiene(cuenta: "persona@example.invalid", mensaje: "m\(ReservasGmail.maximo)", ahora: tarde))
+
+        // Viajan en ajustes.json sin el identificador ni la cuenta, y una
+        // versión anterior las conserva como clave desconocida.
+        var ajustes = AjustesApp()
+        ajustes.reservasGmail = reservas
+        let datos = try ArchivoAjustes.escribir(ajustes, sobre: ["deOtraVersion": true])
+        let texto = String(decoding: datos, as: UTF8.self)
+        precondition(!texto.contains("persona@example.invalid") && !texto.contains("\"m0\""))
+        let leidos = try ArchivoAjustes.leer(datos)
+        precondition(leidos.ajustes.reservasGmail == reservas && leidos.crudo["deOtraVersion"] as? Bool == true)
+        // Sin reservas no se escribe el bloque.
+        let vacios = try ArchivoAjustes.escribir(AjustesApp(), sobre: [:])
+        precondition(!String(decoding: vacios, as: UTF8.self).contains("reservasGmail"))
+        // Un bloque dañado no impide leer el resto de los ajustes.
+        for danado: Any in ["texto", ["sal": "", "entradas": []], ["sal": "x", "entradas": [["huella": "zz", "fecha": 0]]],
+                            ["entradas": []]] {
+            let crudo: [String: Any] = ["version": AjustesApp.versionActual, "avisarAccionesAsistentes": true,
+                                        "reservasGmail": danado]
+            let leido = try ArchivoAjustes.leer(try JSONSerialization.data(withJSONObject: crudo))
+            precondition(leido.ajustes.reservasGmail == nil && leido.ajustes.avisarAccionesAsistentes)
+        }
+    }
+
+    /// Dos copias de Nuvex con el mismo archivo: la reserva guardada decide,
+    /// aunque una tenga en memoria ajustes anteriores, y guardar otro ajuste
+    /// no borra las reservas de la otra.
+    @MainActor
+    private static func comprobarReservasEntreInstancias() async {
+        let carpeta = FileManager.default.temporaryDirectory.appendingPathComponent("nuvex-reservas-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: carpeta) }
+        let archivo = carpeta.appendingPathComponent("ajustes.json")
+        let primera = Preferencias(url: archivo)
+        let segunda = Preferencias(url: archivo)
+        precondition(primera.reservarCorreoGmail(cuenta: "persona@example.invalid", mensaje: "m1") == .reservada)
+        precondition(segunda.reservarCorreoGmail(cuenta: "Persona@example.invalid", mensaje: "m1") == .yaReservada,
+                     "la otra instancia no usa el mismo correo")
+        precondition(segunda.reservarCorreoGmail(cuenta: "persona@example.invalid", mensaje: "m2") == .reservada)
+        // La primera guarda otro ajuste con sus datos en memoria: no borra «m2».
+        precondition(primera.modificar { $0.avisarAccionesAsistentes = true })
+        let tercera = Preferencias(url: archivo)
+        precondition(tercera.ajustes.avisarAccionesAsistentes)
+        precondition(tercera.ajustes.reservasGmail?.contiene(cuenta: "persona@example.invalid", mensaje: "m1") == true
+                     && tercera.ajustes.reservasGmail?.contiene(cuenta: "persona@example.invalid", mensaje: "m2") == true,
+                     "se conservan las reservas de ambas")
+        // Reservar no deshace lo que otra instancia guardó después de que
+        // esta cargara los ajustes.
+        precondition(!segunda.ajustes.enviarCorreoPapelera && tercera.modificar { $0.enviarCorreoPapelera = true })
+        precondition(segunda.reservarCorreoGmail(cuenta: "persona@example.invalid", mensaje: "m4") == .reservada)
+        precondition(Preferencias(url: archivo).ajustes.enviarCorreoPapelera, "se conserva el ajuste de la otra")
+        // Un archivo que ya no se puede leer, o que guardó una versión más
+        // nueva, no se sobrescribe ni por una reserva ni por otro ajuste.
+        for ajeno in [Data("{".utf8), Data(#"{"version":99}"#.utf8)] {
+            try! ajeno.write(to: archivo)
+            precondition(tercera.reservarCorreoGmail(cuenta: "persona@example.invalid", mensaje: "m3") == .noGuardada)
+            precondition(!tercera.modificar { $0.avisarAccionesAsistentes.toggle() })
+            precondition((try? Data(contentsOf: archivo)) == ajeno)
+        }
+    }
+
+    private static func comprobarCodigoObservado() throws {
+        let servidor = "VPN.example.invalid:10443 "
+        var ajustes = AjustesApp()
+        // Sin conectar todavía, no se sabe: no se muestra nada.
+        precondition(ajustes.seccionCodigo(de: "a", servidor: servidor) == .oculta)
+        ajustes.registrarPeticion(de: "a", servidor: servidor, pideCodigo: false)
+        precondition(ajustes.seccionCodigo(de: "a", servidor: servidor) == .oculta)
+        ajustes.registrarPeticion(de: "a", servidor: servidor, pideCodigo: true)
+        precondition(ajustes.seccionCodigo(de: "a", servidor: "vpn.example.invalid:10443") == .pideCodigo)
+        // Otro servidor, u otra conexión, no hereda lo aprendido.
+        precondition(ajustes.seccionCodigo(de: "a", servidor: "otra.example.invalid") == .oculta)
+        precondition(ajustes.seccionCodigo(de: "b", servidor: servidor) == .oculta)
+        ajustes.registrarCorreo(de: "a", servidor: servidor, remitente: ConfigCorreo.fortinet.remitente, segundos: -3)
+        precondition(ajustes.seccionCodigo(de: "a", servidor: servidor)
+                     == .correoDetectado(remitente: ConfigCorreo.fortinet.remitente, segundos: 0))
+        // Pedir otra vez el código conserva el correo visto; conectar sin código lo olvida.
+        ajustes.registrarPeticion(de: "a", servidor: servidor, pideCodigo: true)
+        precondition(ajustes.seccionCodigo(de: "a", servidor: servidor)
+                     == .correoDetectado(remitente: ConfigCorreo.fortinet.remitente, segundos: 0))
+        ajustes.registrarPeticion(de: "a", servidor: servidor, pideCodigo: false)
+        precondition(ajustes.seccionCodigo(de: "a", servidor: servidor) == .oculta)
+        precondition(ajustes.codigoServidor["a"]?.remitenteCorreo == nil)
+        // Quien ya lee Gmail conserva la sección aunque el servidor no lo pida.
+        ajustes.correo["a"] = .fortinet
+        precondition(ajustes.seccionCodigo(de: "a", servidor: servidor) == .gmail)
+        ajustes.registrarPeticion(de: "a", servidor: "", pideCodigo: true)
+        precondition(ajustes.codigoServidor["a"]?.pideCodigo == false, "un servidor vacío no cambia lo aprendido")
+
+        // «Prefiero escribirlo yo» deja la sección y deja de proponer Gmail;
+        // activar la lectura otra vez manda sobre esa decisión.
+        var rechazo = AjustesApp()
+        precondition(rechazo.proponerDesdeCorreo(de: "c", servidor: servidor))
+        rechazo.correo["c"] = .fortinet
+        precondition(!rechazo.proponerDesdeCorreo(de: "c", servidor: servidor), "con lectura no hace falta proponer")
+        rechazo.registrarCorreo(de: "c", servidor: servidor, remitente: ConfigCorreo.fortinet.remitente, segundos: 2)
+        rechazo.rechazarLectura(de: "c", servidor: servidor, olvidarCorreo: true)
+        precondition(rechazo.correo["c"] == nil && rechazo.seccionCodigo(de: "c", servidor: servidor) == .pideCodigo)
+        precondition(!rechazo.proponerDesdeCorreo(de: "c", servidor: servidor))
+        rechazo.registrarPeticion(de: "c", servidor: servidor, pideCodigo: false)
+        rechazo.registrarPeticion(de: "c", servidor: servidor, pideCodigo: true)
+        precondition(!rechazo.proponerDesdeCorreo(de: "c", servidor: servidor), "la decisión se conserva entre conexiones")
+        precondition(rechazo.proponerDesdeCorreo(de: "c", servidor: "otra.example.invalid"), "otro servidor, otra decisión")
+        // Desmarcar la casilla del panel conserva el aviso del correo en Ajustes.
+        rechazo.registrarCorreo(de: "d", servidor: servidor, remitente: ConfigCorreo.fortinet.remitente, segundos: 2)
+        rechazo.rechazarLectura(de: "d", servidor: servidor, olvidarCorreo: false)
+        precondition(rechazo.seccionCodigo(de: "d", servidor: servidor)
+                     == .correoDetectado(remitente: ConfigCorreo.fortinet.remitente, segundos: 2))
+        precondition(!rechazo.proponerDesdeCorreo(de: "d", servidor: servidor))
+
+        // Se guarda en ajustes.json, se conserva al releer y un valor ilegible
+        // se olvida sin perder el resto de los ajustes.
+        ajustes.registrarCorreo(de: "b", servidor: servidor, remitente: "noreply@example.invalid", segundos: 4)
+        let leido = try ArchivoAjustes.leer(try ArchivoAjustes.escribir(ajustes, sobre: [:]))
+        precondition(leido.ajustes.codigoServidor == ajustes.codigoServidor && leido.ajustes.correo == ajustes.correo)
+        let roto = try ArchivoAjustes.leer(Data(#"{"version":3,"correo":{"a":{"remitente":"x@example.invalid"}},"codigoServidor":{"a":7}}"#.utf8))
+        precondition(roto.ajustes.codigoServidor.isEmpty && roto.ajustes.correo["a"]?.remitente == "x@example.invalid")
+        let mixto = try ArchivoAjustes.leer(Data(#"{"version":3,"codigoServidor":{"a":7,"b":{"servidor":"vpn.example.invalid","pideCodigo":true,"lecturaRechazada":true}}}"#.utf8))
+        precondition(mixto.ajustes.codigoServidor["a"] == nil
+                     && !mixto.ajustes.proponerDesdeCorreo(de: "b", servidor: "vpn.example.invalid"),
+                     "una entrada ilegible no borra el rechazo de otra conexión")
+        precondition(ConfigCorreo.descubrimiento.remitente == ConfigCorreo.fortinet.remitente
+                     && ConfigCorreo.descubrimiento.espera < ConfigCorreo.fortinet.espera)
+
+        // Cada lectura correcta afina «Suele llegar en N s» sin que un caso
+        // aislado lo cambie de golpe, y guarda cuándo funcionó.
+        var lectura = AjustesApp()
+        let ayer = Date(timeIntervalSince1970: 1_800_000_000)
+        lectura.registrarLectura(de: "e", servidor: servidor, segundos: 4, fecha: ayer)
+        precondition(lectura.segundosHabituales(de: "e", servidor: servidor) == 4)
+        precondition(lectura.ultimaLectura(de: "e", servidor: servidor) == ayer)
+        precondition(lectura.seccionCodigo(de: "e", servidor: servidor) == .pideCodigo, "una lectura implica que el servidor pidió código")
+        lectura.registrarLectura(de: "e", servidor: servidor, segundos: 10, fecha: ayer.addingTimeInterval(60))
+        precondition(lectura.segundosHabituales(de: "e", servidor: servidor) == 6, "media ponderada: (4·2 + 10) / 3")
+        lectura.registrarLectura(de: "e", servidor: servidor, segundos: nil, fecha: ayer.addingTimeInterval(120))
+        precondition(lectura.segundosHabituales(de: "e", servidor: servidor) == 6, "sin segundos medidos se conserva la media")
+        precondition(lectura.ultimaLectura(de: "e", servidor: servidor) == ayer.addingTimeInterval(120))
+        lectura.registrarLectura(de: "e", servidor: servidor, segundos: -5, fecha: ayer)
+        precondition(lectura.segundosHabituales(de: "e", servidor: servidor) == 4, "un reloj desfasado cuenta como cero")
+        // Ver el correo otra vez no borra cuándo funcionó; otro servidor no lo hereda.
+        lectura.registrarCorreo(de: "e", servidor: servidor, remitente: ConfigCorreo.fortinet.remitente, segundos: 3)
+        precondition(lectura.ultimaLectura(de: "e", servidor: servidor) == ayer)
+        precondition(lectura.segundosHabituales(de: "e", servidor: servidor) == 4,
+                     "un correo propuesto sin confirmar no cambia lo habitual")
+        var descubierto = AjustesApp()
+        descubierto.registrarCorreo(de: "g", servidor: servidor, remitente: ConfigCorreo.fortinet.remitente, segundos: 12)
+        precondition(descubierto.segundosHabituales(de: "g", servidor: servidor) == nil,
+                     "sin una lectura que abriera el túnel no hay «Suele llegar»")
+        descubierto.registrarLectura(de: "g", servidor: servidor, segundos: 3, fecha: ayer)
+        precondition(descubierto.segundosHabituales(de: "g", servidor: servidor) == 3, "la primera lectura no hereda lo propuesto")
+        precondition(lectura.ultimaLectura(de: "e", servidor: "otra.example.invalid") == nil
+                     && lectura.segundosHabituales(de: "e", servidor: "otra.example.invalid") == nil)
+        lectura.registrarLectura(de: "e", servidor: "", segundos: 9, fecha: ayer)
+        precondition(lectura.segundosHabituales(de: "e", servidor: servidor) != 9, "un servidor vacío no cambia lo aprendido")
+        // Se guarda como campo opcional: los ajustes anteriores siguen leyéndose.
+        let releido = try ArchivoAjustes.leer(try ArchivoAjustes.escribir(lectura, sobre: [:]))
+        precondition(releido.ajustes.ultimaLectura(de: "e", servidor: servidor) == ayer)
+        precondition(releido.ajustes.codigoServidor == lectura.codigoServidor)
+        let antiguo = try ArchivoAjustes.leer(Data(#"{"version":3,"codigoServidor":{"f":{"servidor":"vpn.example.invalid","pideCodigo":true,"segundosCorreo":5}}}"#.utf8))
+        precondition(antiguo.ajustes.segundosHabituales(de: "f", servidor: "vpn.example.invalid") == nil
+                     && antiguo.ajustes.codigoServidor["f"]?.segundosCorreo == 5
+                     && antiguo.ajustes.ultimaLectura(de: "f", servidor: "vpn.example.invalid") == nil)
+
+        // «Está tardando»: el doble de lo habitual, nunca antes de 15 s.
+        precondition(SoporteGmail.umbralTardanza(habitual: 4) == 15 && SoporteGmail.umbralTardanza(habitual: 20) == 40)
+
+        // «funcionó hoy / ayer / hace N días / el 3 de octubre».
+        var calendario = Calendar(identifier: .gregorian)
+        calendario.timeZone = TimeZone(identifier: "America/Mexico_City")!
+        let ahora = calendario.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 9))!
+        func dias(_ n: Int) -> Date { calendario.date(byAdding: .day, value: -n, to: ahora)! }
+        precondition(TextoLectura.cuando(ahora.addingTimeInterval(-3_600), ahora: ahora, calendario: calendario) == "hoy")
+        precondition(TextoLectura.cuando(calendario.date(from: DateComponents(year: 2026, month: 11, day: 30, hour: 23))!,
+                                         ahora: ahora, calendario: calendario) == "ayer", "ayer por calendario, no por 24 h")
+        precondition(TextoLectura.cuando(dias(3), ahora: ahora, calendario: calendario) == "hace 3 días")
+        precondition(TextoLectura.cuando(dias(30), ahora: ahora, calendario: calendario) == "hace 30 días")
+        precondition(TextoLectura.cuando(ahora.addingTimeInterval(600), ahora: ahora, calendario: calendario) == "hoy", "reloj adelantado")
+        let antigua = TextoLectura.cuando(dias(59), ahora: ahora, calendario: calendario)
+        precondition(antigua.hasPrefix("el ") && antigua.contains("octubre"), antigua)
+        precondition(TextoLectura.lista([]) == "" && TextoLectura.lista(["A"]) == "A"
+                     && TextoLectura.lista(["A", "B"]) == "A y B" && TextoLectura.lista(["A", "B", "C"]) == "A, B y C")
     }
 
     private static func comprobarPreferenciaPapelera() throws {

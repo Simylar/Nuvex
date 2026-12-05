@@ -207,6 +207,13 @@ public final class ServidorSocket: @unchecked Sendable {
 
         let emisor = Emisor(fd: cliente)
         let pid = Socket.pidRemoto(cliente)
+        // Sondeo de disponibilidad (`ClienteControl.disponibilidad`): el
+        // cliente conecta y cierra sin pedir nada. Ya no hay a quién responder
+        // ni a quién identificar; no es un rechazo y no se registra como tal.
+        if pid == 0, Socket.cerradoPorElOtroLado(cliente) {
+            close(cliente)
+            return
+        }
         let info = InfoCliente(pid: pid, origen: Procesos.origen(de: pid),
                                ejecutable: Procesos.rutaEjecutable(pid))
         guard autorizarCliente(info) else {
@@ -358,6 +365,13 @@ enum Socket {
             linea.append(byte)
         }
         return nil
+    }
+
+    /// El otro extremo cerró sin enviar nada (lectura de fin de flujo). No
+    /// consume datos ni espera: un cliente que aún no escribió no cuenta.
+    static func cerradoPorElOtroLado(_ fd: Int32) -> Bool {
+        var byte: UInt8 = 0
+        return recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 0
     }
 
     static func pidRemoto(_ fd: Int32) -> pid_t {

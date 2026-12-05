@@ -190,6 +190,7 @@ enum AjustesDelGuardado: Sendable {
                 for (id, config) in correo where ids.contains(id) { actuales.correo[id] = config }
             case .restaurarCorreo(let correo):
                 actuales.correo = (correo ?? actuales.correo).filter { ids.contains($0.key) }
+                actuales.codigoServidor = actuales.codigoServidor.filter { ids.contains($0.key) }
             }
         }) else {
             throw ErrorVPN(mensaje: "No se pudieron guardar los ajustes de lectura de códigos. Revisa el acceso al archivo de ajustes y vuelve a intentarlo.")

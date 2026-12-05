@@ -89,10 +89,48 @@ enum IntegracionAsistentes {
         case noIncluido
         case ausente
         case instalado
-        /// Apunta a otra copia de Nuvex.
+        /// Apunta a otra copia de Nuvex que sigue existiendo.
         case otraCopia(String)
+        /// Apunta a una copia de Nuvex que ya no existe.
+        case huerfano(String)
         /// Hay un archivo que no creó Nuvex.
         case ajeno
+
+        /// Lo que necesita saber la persona: una copia que ya no existe es
+        /// un comando ausente.
+        var resumen: ResumenAutomatizacion.Comando {
+            switch self {
+            case .instalado: return .instalado
+            case .ausente, .huerfano: return .ausente
+            case .otraCopia: return .otraCopia
+            case .noIncluido: return .noIncluido
+            case .ajeno: return .ajeno
+            }
+        }
+    }
+
+    /// Ruta del ejecutable dentro de un paquete .app: `…/X.app/Contents/Resources/bin/nuvex`.
+    private static func paqueteDe(_ ejecutable: String) -> URL? {
+        let sufijo = "/Contents/Resources/bin/nuvex"
+        guard ejecutable.hasPrefix("/"), ejecutable.hasSuffix(sufijo) else { return nil }
+        let paquete = URL(fileURLWithPath: String(ejecutable.dropLast(sufijo.count)))
+        return paquete.pathExtension == "app" ? paquete : nil
+    }
+
+    /// Un enlace es de Nuvex si apunta al comando de un paquete de Nuvex. Si
+    /// el paquete existe, debe tener el identificador de esta app; si ya no
+    /// existe, basta con que su nombre sea el de Nuvex.
+    static func clasificarDestino(_ destino: String, incluido: String,
+                                  identificador: String? = Bundle.main.bundleIdentifier) -> EstadoComando {
+        if destino == incluido { return .instalado }
+        guard let paquete = paqueteDe(destino) else { return .ajeno }
+        guard FileManager.default.fileExists(atPath: paquete.path) else {
+            return paquete.lastPathComponent.localizedCaseInsensitiveContains("nuvex") ? .huerfano(destino) : .ajeno
+        }
+        let esperado = identificador ?? EntornoNuvex.identificadorPublicado
+        guard Bundle(url: paquete)?.bundleIdentifier == esperado,
+              FileManager.default.isExecutableFile(atPath: destino) else { return .ajeno }
+        return .otraCopia(destino)
     }
 
     static func estadoComando() -> EstadoComando {
@@ -100,25 +138,85 @@ enum IntegracionAsistentes {
         guard let destino = try? FileManager.default.destinationOfSymbolicLink(atPath: enlace.path) else {
             return FileManager.default.fileExists(atPath: enlace.path) ? .ajeno : .ausente
         }
-        if destino == incluido.path { return .instalado }
-        return destino.contains("Nuvex") && destino.hasSuffix("/bin/nuvex") ? .otraCopia(destino) : .ajeno
+        return clasificarDestino(destino, incluido: incluido.path)
     }
 
+    /// Apunta el comando a esta copia. El enlace nuevo se crea aparte y
+    /// sustituye al anterior con un solo `rename`: nunca queda ausente a
+    /// medias. Un archivo ajeno no se toca.
     static func instalarComando() throws {
         guard let incluido = comandoIncluido else { throw CocoaError(.fileNoSuchFile) }
         switch estadoComando() {
         case .ajeno: throw CocoaError(.fileWriteFileExists)
-        case .otraCopia: try FileManager.default.removeItem(at: enlace)
         case .instalado: return
-        default: break
+        case .noIncluido: throw CocoaError(.fileNoSuchFile)
+        case .ausente: try enlazar(enlace, a: incluido, reemplazando: nil)
+        case .otraCopia(let anterior), .huerfano(let anterior): try enlazar(enlace, a: incluido, reemplazando: anterior)
         }
-        try FileManager.default.createDirectory(at: enlace.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FileManager.default.createSymbolicLink(at: enlace, withDestinationURL: incluido)
+    }
+
+    /// Sin `anterior`, crea el enlace solo si no existe nada en su lugar. Con
+    /// `anterior`, sustituye únicamente el enlace que se identificó: si otro
+    /// proceso lo cambió entretanto, no se toca.
+    static func enlazar(_ enlace: URL, a destino: URL, reemplazando anterior: String?) throws {
+        let archivos = FileManager.default
+        let carpeta = enlace.deletingLastPathComponent()
+        try archivos.createDirectory(at: carpeta, withIntermediateDirectories: true)
+        guard let anterior else {
+            try archivos.createSymbolicLink(at: enlace, withDestinationURL: destino)
+            return
+        }
+        let temporal = carpeta.appendingPathComponent(".nuvex-\(UUID().uuidString)")
+        try archivos.createSymbolicLink(at: temporal, withDestinationURL: destino)
+        guard (try? archivos.destinationOfSymbolicLink(atPath: enlace.path)) == anterior else {
+            try? archivos.removeItem(at: temporal)
+            throw CocoaError(.fileWriteFileExists)
+        }
+        // Intercambio atómico: lo que había en `enlace` pasa a `temporal` y
+        // nunca se pierde. Si no era el enlace identificado (otro proceso lo
+        // cambió en el último instante), se devuelve a su sitio.
+        guard renamex_np(temporal.path, enlace.path, UInt32(RENAME_SWAP)) == 0 else {
+            let codigo = errno
+            try? archivos.removeItem(at: temporal)
+            throw POSIXError(POSIXErrorCode(rawValue: codigo) ?? .EIO)
+        }
+        if (try? archivos.destinationOfSymbolicLink(atPath: temporal.path)) == anterior {
+            try? archivos.removeItem(at: temporal)
+            return
+        }
+        _ = renamex_np(temporal.path, enlace.path, UInt32(RENAME_SWAP))
+        // Solo se borra el enlace nuevo de Nuvex. Riesgo residual aceptado: si
+        // otro proceso escribió de nuevo en ese instante, lo ajeno no se borra
+        // sino que queda en `temporal`, y el error dice dónde.
+        if (try? archivos.destinationOfSymbolicLink(atPath: temporal.path)) == destino.path {
+            try? archivos.removeItem(at: temporal)
+            throw CocoaError(.fileWriteFileExists)
+        }
+        Log.escribir("automatizacion comando=conflicto conservado=\(temporal.lastPathComponent)")
+        throw CocoaError(.fileWriteFileExists, userInfo: [
+            NSLocalizedDescriptionKey: "Otro programa cambió el comando nuvex mientras Nuvex lo reparaba. Nada se borró: el archivo anterior quedó en \(temporal.path)."])
+    }
+
+    /// Si el comando que creó Nuvex apunta a una copia que ya no existe (por
+    /// ejemplo, tras mover o borrar la app), lo vuelve a apuntar a esta sin
+    /// preguntar. No toca archivos ajenos ni las reglas de los agentes, que
+    /// autorizan la ruta estable del comando y no su destino.
+    @discardableResult
+    static func repararSiQuedoHuerfano() -> Bool {
+        guard case .huerfano = estadoComando() else { return false }
+        do {
+            try instalarComando()
+            Log.escribir("automatizacion comando=reparado motivo=copia_desaparecida")
+            return true
+        } catch {
+            Log.escribir("automatizacion comando=reparacion_fallida")
+            return false
+        }
     }
 
     static func quitarComando() throws {
         switch estadoComando() {
-        case .instalado, .otraCopia:
+        case .instalado, .otraCopia, .huerfano:
             // Una regla fuera del sandbox nunca debe quedar apuntando a una
             // ruta que Nuvex ya no administra.
             for destino in destinos { try revocar(destino) }
@@ -307,11 +405,11 @@ enum IntegracionAsistentes {
 
     private static func descripcionComando(_ estado: EstadoComando) -> String {
         switch estado {
-        case .noIncluido: return "Esta compilación no incluye el comando"
-        case .ausente: return "No instalado"
+        case .noIncluido: return "Esta copia de Nuvex no incluye el comando"
+        case .ausente, .huerfano: return "No está instalado. La Terminal y los asistentes lo necesitan."
         case .instalado: return "Instalado"
-        case .otraCopia: return "Apunta a otra copia de Nuvex"
-        case .ajeno: return "Ya existe un comando ajeno que Nuvex no modifica"
+        case .otraCopia: return "Usa otra copia de Nuvex. Repararlo no cambia los permisos de los asistentes."
+        case .ajeno: return "Hay otro programa llamado nuvex que Nuvex no modifica"
         }
     }
 }
@@ -324,24 +422,16 @@ struct AjustesAutomatizacion: View {
     @State private var estadoComando: IntegracionAsistentes.EstadoComando = ModoDemostracion.activo ? .instalado : IntegracionAsistentes.estadoComando()
     @State private var estados: [String: IntegracionAsistentes.Estado] = [:]
     @State private var autorizaciones: [String: AutorizacionAgentes.Estado] = [:]
-    @State private var comprobaciones: [Comprobacion]?
+    /// Cambia tras preparar o reparar: el diagnóstico se vuelve a comprobar.
+    @State private var revisionDiagnostico = 0
     @State private var error: String?
     @State private var errorPreferencias: String?
-    @State private var comprobando = false
     /// Resultado por componente de la última preparación desde esta pantalla.
     @State private var pasos: [PasoPreparacion]?
     @State private var inicioActivo = false
     private var hayPendiente: Bool { pasos?.contains { $0.estado.pendiente } == true }
 
-    private var comandoResumen: ResumenAutomatizacion.Comando {
-        switch estadoComando {
-        case .instalado: return .instalado
-        case .ausente: return .ausente
-        case .otraCopia: return .otraCopia
-        case .noIncluido: return .noIncluido
-        case .ajeno: return .ajeno
-        }
-    }
+    private var comandoResumen: ResumenAutomatizacion.Comando { estadoComando.resumen }
 
     /// La muestra de depuración no depende del registro real de inicio de sesión.
     private var inicioResumen: ResumenAutomatizacion.Inicio {
@@ -407,6 +497,19 @@ struct AjustesAutomatizacion: View {
         })
     }
 
+    /// Apunta a otra copia o a una que ya no existe: un clic lo repara.
+    private var comandoReparable: Bool {
+        switch estadoComando {
+        case .otraCopia, .huerfano: return true
+        default: return false
+        }
+    }
+
+    private func repararComando() {
+        intentar { try IntegracionAsistentes.instalarComando() }
+        comprobarPreparacion()
+    }
+
     private func intentar(_ accion: () throws -> Void) {
         do { try accion(); error = nil } catch { self.error = "No se pudo completar: \(error.localizedDescription)" }
         refrescar()
@@ -418,26 +521,9 @@ struct AjustesAutomatizacion: View {
             : "No se pudo guardar el cambio. Revisa los permisos del archivo de ajustes e inténtalo de nuevo."
     }
 
-    private func comprobarPreparacion() async {
-        comprobando = true
-        defer { comprobando = false }
+    private func comprobarPreparacion() {
         refrescar()
-        if ModoDemostracion.activo {
-            comprobaciones = [Comprobacion(nombre: "Integraciones", ok: true, detalle: "Configuradas para esta muestra.")]
-            return
-        }
-        let base = modelo.control?.diagnostico() ?? ControlRemoto.porAreas([(.automatizacion,
-            Comprobacion(nombre: "Control remoto", ok: false,
-                         detalle: "El servicio de automatización todavía no está disponible."))])
-        var extras: [Comprobacion] = [await IntegracionAsistentes.comprobarComando()]
-        extras.append(contentsOf: IntegracionAsistentes.destinos.compactMap(comprobacionHabilidad))
-        extras.append(contentsOf: IntegracionAsistentes.destinos.compactMap(comprobacionAutorizacion))
-        extras.append(Comprobacion(
-            nombre: "Abrir al iniciar sesión", ok: InicioDeSesion.activo,
-            detalle: InicioDeSesion.activo ? "Activado" : InicioDeSesion.requiereAprobacion
-                ? "Pendiente de aprobación en Ajustes del Sistema" : "Desactivado"
-        ))
-        comprobaciones = ControlRemoto.ordenarPorArea(base + ControlRemoto.porAreas(extras.map { (.automatizacion, $0) }))
+        revisionDiagnostico += 1
     }
 
     /// Una sola acción: aplica cada componente por separado y, al repetirla,
@@ -452,7 +538,7 @@ struct AjustesAutomatizacion: View {
         error = pendientes.isEmpty ? nil
             : "Quedó pendiente: \(pendientes.map(\.nombre).joined(separator: ", ")). Lo demás se aplicó; pulsa «Reintentar lo pendiente»."
         refrescar()
-        Task { await comprobarPreparacion() }
+        comprobarPreparacion()
     }
 
     var body: some View {
@@ -474,12 +560,19 @@ struct AjustesAutomatizacion: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
-                    Button(hayPendiente ? "Reintentar lo pendiente" : automatizacionLista ? "Actualizar" : "Configurar") {
-                        configurarAutomaticamente()
-                    }
+                    if comandoReparable && !hayPendiente {
+                        // Solo el enlace: no reinstala habilidades ni cambia permisos.
+                        Button("Reparar comando") { repararComando() }
+                            .estiloBoton(.principal)
+
+                    } else {
+                        Button(hayPendiente ? "Reintentar lo pendiente" : automatizacionLista ? "Actualizar" : "Configurar") {
+                            configurarAutomaticamente()
+                        }
                         // Con tinte solo si falta algo; si ya está lista, una acción secundaria.
                         .estiloBoton(automatizacionLista && !hayPendiente ? .secundario : .principal)
-                        .disabled(comprobando || estadoComando == .noIncluido || estadoComando == .ajeno)
+                        .disabled(estadoComando == .noIncluido || estadoComando == .ajeno)
+                    }
                 }
                 .padding(.vertical, Espacio.xs)
                 if let pasos {
@@ -550,9 +643,23 @@ struct AjustesAutomatizacion: View {
             }
 
             Section {
-                LabeledContent("Comando nuvex") {
-                    Text(descripcion(estadoComando))
-                        .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                LabeledContent {
+                    if comandoReparable {
+                        Button("Reparar comando") { repararComando() }
+                    } else if estadoComando == .ausente {
+                        Button("Instalar comando") { repararComando() }
+                    } else if estadoComando == .ajeno {
+                        Button("Mostrar en Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([IntegracionAsistentes.enlace])
+                        }
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: Espacio.xxs) {
+                        Text("Comando nuvex")
+                        Text(descripcion(estadoComando))
+                            .font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 ForEach(IntegracionAsistentes.destinos) { destino in
                     LabeledContent {
@@ -562,7 +669,7 @@ struct AjustesAutomatizacion: View {
                             // Prepara solo esta integración (y el comando si falta).
                             Button("Preparar") { configurarAutomaticamente(solo: ["acceso.\(destino.id)"]) }
                                 .accessibilityLabel("Preparar \(destino.nombre)")
-                                .disabled(comprobando || estadoComando == .noIncluido || estadoComando == .ajeno)
+                                .disabled(estadoComando == .noIncluido || estadoComando == .ajeno)
                         }
                     } label: {
                         VStack(alignment: .leading, spacing: Espacio.xxs) {
@@ -582,44 +689,12 @@ struct AjustesAutomatizacion: View {
                     .foregroundStyle(Paleta.textoSecundario)
             }
 
-            Section {
-                DisclosureGroup("Diagnóstico y comprobaciones") {
-                    Button { Task { await comprobarPreparacion() } } label: {
-                        if comprobando { ProgressView().controlSize(.small) }
-                        else { Text("Volver a comprobar") }
-                    }
-                    .disabled(comprobando)
-                    if let comprobaciones {
-                        ForEach(Array(comprobaciones.enumerated()), id: \.offset) { indice, comprobacion in
-                            // Un título por área; el nombre se muestra sin repetirla.
-                            let partes = comprobacion.nombre.components(separatedBy: " · ")
-                            let area = partes.count > 1 ? partes[0] : nil
-                            let previa = indice > 0 ? comprobaciones[indice - 1].nombre.components(separatedBy: " · ").first : nil
-                            if let area, area != previa {
-                                Text(area).font(Tipo.cuerpoEnfasis).accessibilityAddTraits(.isHeader)
-                                    .padding(.top, Espacio.s)
-                            }
-                            Label {
-                                VStack(alignment: .leading, spacing: Espacio.xxs) {
-                                    Text(area == nil ? comprobacion.nombre : partes.dropFirst().joined(separator: " · "))
-                                    Text(comprobacion.detalle).font(Tipo.nota).foregroundStyle(Paleta.textoSecundario)
-                                }
-                            } icon: {
-                                Image(systemName: comprobacion.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                    .foregroundStyle(comprobacion.ok ? Paleta.exito : Paleta.aviso)
-                            }
-                        }
-                    }
-                }
-            } header: {
-                Text("Opciones avanzadas")
-            } footer: {
-                Text("Comprueba localmente permisos, ayudante, Llavero, conexiones, comando y habilidades. No intenta conectar ninguna VPN.")
-                    .foregroundStyle(Paleta.textoSecundario)
+            Section("Diagnóstico") {
+                ListaDiagnostico(modelo: modelo, revision: revisionDiagnostico, alReparar: refrescar)
             }
 
             Section {
-                DisclosureGroup("Comandos de Terminal") {
+                Desplegable("Comandos de Terminal") {
                     ForEach(["~/.local/bin/nuvex estado", "~/.local/bin/nuvex conectar oficina", "~/.local/bin/nuvex desconectar --todas", "~/.local/bin/nuvex diagnostico"], id: \.self) { ejemplo in
                         HStack {
                             Text(ejemplo).font(Tipo.mono).textSelection(.enabled)
@@ -633,37 +708,16 @@ struct AjustesAutomatizacion: View {
         .formularioNuvex()
         .navigationTitle("Automatización")
         .onAppear(perform: refrescar)
-        .task { await comprobarPreparacion() }
     }
 
     private func descripcion(_ estado: IntegracionAsistentes.EstadoComando) -> String {
         switch estado {
-        case .noIncluido: return "Esta compilación no incluye el comando."
+        case .noIncluido: return "Esta copia de Nuvex no incluye el comando."
         case .ausente: return "No instalado"
         case .instalado: return "Instalado"
-        case .otraCopia: return "Apunta a otra copia de Nuvex; instálalo para usar esta."
-        case .ajeno: return "Ya existe otro comando con ese nombre. Revisa el diagnóstico antes de configurarlo."
-        }
-    }
-
-    private func descripcion(_ estado: IntegracionAsistentes.Estado, _ destino: IntegracionAsistentes.Destino) -> String {
-        switch estado {
-        case .sinHerramienta: return "\(destino.nombre) no está instalado en esta Mac."
-        case .ausente: return "No instalada"
-        case .instalada: return "Instalada"
-        case .desactualizada: return "Hay una versión más nueva de la habilidad."
-        case .ajena: return "Ya existe una habilidad nuvex-vpn que no creó Nuvex; no se modifica."
-        }
-    }
-
-    private func descripcion(_ estado: AutorizacionAgentes.Estado,
-                             _ destino: IntegracionAsistentes.Destino) -> String {
-        switch estado {
-        case .noDisponible: return "Instala primero el comando y \(destino.nombre)."
-        case .ausente: return "Pedirá autorización del agente al salir de su sandbox."
-        case .parcial: return "La regla está incompleta o pertenece a otra versión; puedes repararla."
-        case .instalada: return "Autorizado para las operaciones rutinarias del CLI de Nuvex."
-        case .ajena: return "La configuración existente no tiene una estructura segura para modificarla."
+        case .otraCopia: return "Usa otra copia de Nuvex. Repararlo no cambia los permisos de los asistentes."
+        case .huerfano: return "Apunta a una copia de Nuvex que ya no existe."
+        case .ajeno: return "Hay otro programa llamado nuvex en la carpeta .local/bin. Nuvex no lo modifica."
         }
     }
 
@@ -680,19 +734,6 @@ struct AjustesAutomatizacion: View {
         return "Falta autorizar el CLI de Nuvex"
     }
 
-    private func comprobacionHabilidad(_ destino: IntegracionAsistentes.Destino) -> Comprobacion? {
-        let estado = IntegracionAsistentes.estado(destino)
-        guard estado != .sinHerramienta else { return nil }
-        return Comprobacion(nombre: "Habilidad para \(destino.nombre)", ok: estado == .instalada,
-                            detalle: descripcion(estado, destino))
-    }
-
-    private func comprobacionAutorizacion(_ destino: IntegracionAsistentes.Destino) -> Comprobacion? {
-        let estado = IntegracionAsistentes.estadoAutorizacion(destino)
-        guard estado != .noDisponible else { return nil }
-        return Comprobacion(nombre: "Acceso persistente para \(destino.nombre)", ok: estado == .instalada,
-                            detalle: descripcion(estado, destino))
-    }
 }
 
 /// Una línea por componente tras preparar la automatización.

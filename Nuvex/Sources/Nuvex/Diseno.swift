@@ -225,12 +225,12 @@ extension View {
         formStyle(.grouped)
     }
 
-    /// Barra de acciones al pie de un contenido desplazable. En macOS 26 o
-    /// posterior es una barra del sistema con efecto de borde: el contenido se
-    /// desvanece bajo ella. Antes, una barra con material y separador.
+    /// Barra de acciones al pie de un contenido desplazable: una barra del
+    /// sistema con efecto de borde, bajo la que se desvanece el contenido. Las
+    /// muestras de depuración sin vidrio usan una barra con material y separador.
     @ViewBuilder
     func barraAcciones(@ViewBuilder _ contenido: () -> some View) -> some View {
-        if #available(macOS 26.0, *), Diseno.vidrioDelSistema {
+        if Diseno.vidrioDelSistema {
             safeAreaBar(edge: .bottom, spacing: 0) {
                 contenido()
                     .frame(maxWidth: Tamano.columnaFormulario)
@@ -347,6 +347,53 @@ struct IconoCuadrado: View {
                     .shadow(color: .black.opacity(0.15), radius: 0.5, y: 0.5)
             }
             .accessibilityHidden(true)
+    }
+}
+
+/// Desplegable del sistema cuyo título también lo abre y lo cierra. En los
+/// formularios de macOS, `DisclosureGroup` solo responde a la flecha. Se
+/// conservan sus filas, su flecha y su único control accesible: el título es
+/// texto con zona de clic, no un segundo botón.
+struct Desplegable<Contenido: View>: View {
+    private let titulo: String
+    /// Qué hay dentro, en gris a la derecha del título.
+    private let resumen: String?
+    private let externo: Binding<Bool>?
+    private let contenido: Contenido
+    @State private var interno = false
+    @Environment(\.accessibilityReduceMotion) private var reducir
+
+    init(_ titulo: String, abierto: Binding<Bool>? = nil, resumen: String? = nil,
+         @ViewBuilder contenido: () -> Contenido) {
+        self.titulo = titulo
+        self.resumen = resumen
+        externo = abierto
+        self.contenido = contenido()
+    }
+
+    private var abierto: Binding<Bool> { externo ?? $interno }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: abierto) {
+            // Un formulario centra lo que no ocupa el ancho de la fila: el
+            // modificador de Group se aplica a cada fila del contenido.
+            Group { contenido }.frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            HStack(spacing: Espacio.m) {
+                Text(titulo)
+                Spacer(minLength: Espacio.m)
+                if let resumen {
+                    Text(resumen).foregroundStyle(Paleta.textoSecundario).lineLimit(1)
+                }
+            }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(reducir ? Movimiento.reducida : Movimiento.estandar) {
+                        abierto.wrappedValue.toggle()
+                    }
+                }
+        }
     }
 }
 

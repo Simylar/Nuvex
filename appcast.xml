@@ -3,6 +3,77 @@
     <channel>
         <title>Nuvex</title>
         <item>
+            <title>4.0.0</title>
+            <pubDate>Sat, 05 Dec 2026 19:39:19 +0000</pubDate>
+            <link>https://github.com/Simylar/Nuvex</link>
+            <sparkle:version>215</sparkle:version>
+            <sparkle:shortVersionString>4.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[### Novedades
+- **Nuevo icono Hexa**: tres nodos que se completan al conectar, con el núcleo en verde cuando hay una VPN activa y una insignia con el número cuando hay varias. El sobre indica que se espera un código y el signo de admiración, que algo necesita atención. Con «Reducir movimiento» las animaciones se sustituyen por un dibujo fijo.
+- **General con un solo estado**: arriba aparece «Todo listo» o lo primero que falta, con el botón que lo resuelve. Debajo están Actualización de software, con un globo cuando hay una versión nueva, y «Avanzado», que reúne el ayudante, las copias de seguridad y el diagnóstico. Automatización sigue en la barra lateral, debajo de Códigos por correo.
+- **Desplegables más fáciles**: el título abre y cierra cada desplegable, no solo la flecha.
+- **Un problema, un botón**: si el comando `nuvex` usa otra copia de Nuvex, **Reparar comando** lo arregla con un clic y sin tocar los permisos de los asistentes; si la copia ya no existe, Nuvex lo repara solo.
+- **Gmail sin configuración**: Nuvex trae su propio cliente de Google. Para leer los códigos del correo basta con **Iniciar sesión con Google**, sin crear nada en Google Cloud. Quien ya usaba un cliente propio lo conserva; en **Códigos por correo › Avanzado** se puede cambiar entre uno propio y el de Nuvex.
+- **Cada aviso lleva a su solución**: los botones «Revisar…» se sustituyen por la acción concreta. **Contraseña…**, **Servidor…** u **Opciones…** abren la conexión con ese campo listo para escribir; **Preparar ayudante…**, **Preparar Codex**, **Iniciar sesión con Google** o **Permitir…** lo resuelven desde el propio aviso.
+- **Diagnóstico más claro**: primero lo que necesita atención, cada problema con su botón; las comprobaciones correctas quedan resumidas y plegadas.
+- **El código de Gmail, al instante**: Nuvex revisa los correos recientes desde la primera consulta, sin esperar a que la búsqueda de Gmail los indexe; en las pruebas reales, 3 de cada 7 códigos tardaban 9–10 s por esa espera. Consulta cada segundo mientras suele llegar el código, con pocas peticiones a la vez y sin repetir las ya hechas, para que Gmail no lo frene. La ventana del código dice cuánto suele tardar y, si tarda el doble, propone escribirlo a mano.
+- **Gmail sencillo**: cada conexión muestra «Código automático con Gmail · Suele llegar en 4 s · funcionó hoy» y pliega remitente, prueba y espera en **Detalles**. La cuenta dice «Funciona» solo después de leer un código, qué conexiones la usan, y separa **Cambiar de cuenta…** de **Olvidar cuenta…**, que pide confirmación.
+- **Resolver aquí**: si Google pide volver a iniciar sesión o falta el permiso, la ventana del código lo explica con **Iniciar sesión con Google…** y, al volver, sigue buscando el código en el mismo intento. Sin cuenta de Google, ofrece «¿Te llega por correo?» con **Leerlo de Gmail…** o **No, lo escribo yo**; si la ventana se cierra mientras inicias sesión, la conexión queda leyendo Gmail para el próximo **Conectar**.
+- **Permiso tras actualizar**: si macOS necesita tu permiso para usar las contraseñas, el panel y General lo explican con **Permitir…**. Mientras tanto, las conexiones indican «Esperando tu permiso» en lugar de fallar al conectar.
+
+### Mejoras
+- **Textos sin jerga**: los avisos dejan de mostrar códigos de error, «cliente OAuth», «realm» o «autorización conjunta». Dicen qué pasa y qué hacer; los detalles técnicos quedan en «Detalles del problema» y en el registro. En General, la sección se llama **Permisos**, con **Autorizar todo…** y **Retirar autorización…**.
+- **Diagnóstico al día tras actualizar**: `nuvex diagnostico` y General › Diagnóstico avisan si macOS aún espera tu permiso para usar las contraseñas, con **Permitir…**, en lugar de decir que todo está listo mientras conectar desde Terminal se detiene.
+- **Sin diálogos inesperados del Llavero**: tras actualizar, Nuvex ya no abre por su cuenta el diálogo de macOS para usar las contraseñas al arrancar; General lo explica con **Permitir…**. Mientras ese diálogo está abierto, Terminal y el diagnóstico responden que falta tu permiso en lugar de quedarse esperando.
+- **Diagnóstico profundo sin diálogos**: `nuvex diagnostico --profundo` lee cada contraseña igual que `conectar` desde Terminal, sin Touch ID ni diálogos de macOS; si hace falta tu permiso, lo indica.
+- **Menos falsos cambios de red**: Nuvex ya no trata como cambio de red los avisos internos de macOS en los que no cambia nada, y el registro deja de anotar como «cliente no autorizado» la comprobación que hace `nuvex` antes de cada orden.
+- **Sin parpadeos al desconectar**: al desconectar una VPN, las demás conservan su estado y sus botones mientras Nuvex vuelve a comprobar la red; «Comprobando el estado…» solo aparece si tarda más de 3 segundos.
+- Las contraseñas y la sesión de Google se guardan cifradas con una sola clave en el Llavero. Tras cada actualización, macOS pide permiso una vez para todas, en lugar de una vez por contraseña.
+- Cuenta de Google pasa a llamarse «Códigos por correo» y muestra qué conexiones la usan.
+- La página de cada conexión reúne nombre, servidor, usuario y contraseña en un solo bloque, y explica el último fallo junto a su estado.
+- Si el archivo de contraseñas no se puede abrir, «Empezar de nuevo…» lo guarda aparte, sin borrarlo, y conserva las conexiones.
+- **Añadir conexión** queda al final de la lista de conexiones; importar perfiles se hace desde Copias de seguridad.
+- Guardar o cerrar la sesión de Google ya no bloquea la interfaz mientras macOS pide permiso para el Llavero.
+- **El servidor se comprueba solo**: al escribir el servidor, Nuvex comprueba sin tu contraseña que existe, que es una VPN Fortinet y si la VPN aceptará su certificado, y lo explica bajo el campo. Si pegas la dirección del navegador, se queda con el servidor y el puerto, y propone el grupo de acceso. **Conectar** espera la comprobación y, si el nombre no existe o no es una VPN Fortinet, no pide la autorización de administrador.
+- **Certificado propio en un clic**: si el servidor usa su propio certificado, como el de fábrica de FortiGate, Nuvex pregunta «¿Confías en este servidor?» y basta con **Confiar en este servidor**; los detalles y la comparación con la huella de tu organización quedan plegados. Si después el servidor cambia de certificado, Nuvex lo dice y la decisión vuelve a ser tuya.
+- **El certificado completo, sin pasos**: si el servidor no envía su certificado intermedio, Nuvex lo obtiene, comprueba que lo firma una autoridad de confianza y lo guarda con la conexión. Desaparece «Certificado incluido (Prepa)»: las conexiones que lo usaban pasan a la verificación automática sin hacer nada.
+- **Ajustes sin saltos**: el título y el contenido ya no se mueven al pasar de General a Diagnóstico u otra página; el botón para volver está siempre en el mismo sitio y solo se activa donde sirve. **Opciones del servidor** empieza plegada y su título indica si están personalizadas.
+- General ya no avisa por el estilo «Banners», que macOS pone por defecto: solo aparece si los avisos de Nuvex no se verían. **Cambiar a Alertas…** sigue en Diagnóstico.
+- **Certificados más estrictos**: cada conexión confía solo en lo que eliges en **Opciones del servidor**. Con una huella, Nuvex acepta únicamente ese certificado; con la verificación automática, solo las autoridades públicas incluidas en macOS.
+- **El código, solo donde hace falta**: Nuvex aprende en el primer Conectar si el servidor pide un código. Las conexiones que no lo piden ya no muestran la sección. Si el código llega a tu Gmail, la ventana del código lo propone y basta con **Enviar código** para leerlo también las próximas veces; si llega por SMS o FortiToken, lo escribes al conectar.
+- Si escribes una dirección IPv6, el formulario explica que Nuvex conecta por IPv4 en lugar de fallar al conectar.
+
+### Correcciones
+- Una cancelación o un túnel sin confirmar ya no se «descartan»: Nuvex vuelve a comprobar el túnel y, si sigue activo, ofrece **Desconectar**.
+- El aviso general del panel explica el problema concreto y ofrece su solución, en lugar de «Revisa los permisos».
+- El ayudante sin comprobar ya no aparece como «Sin instalar», y el aviso de autorización tras actualizar incluye **Preparar ayudante…**.
+- Si tus conexiones las guardó una versión más nueva, el panel ofrece **Buscar actualización…**.
+- Si una reconexión falla por un dato que hay que corregir (contraseña, servidor…), la notificación ofrece **Corregir…** en lugar de **Reintentar**.
+- El aviso de varias VPN que comparten rutas o DNS nombra las conexiones y abre sus opciones.
+- Si el servidor rechaza un código que llegó más de un minuto después de pedirlo, Nuvex lo señala como causa probable: «El correo con el código llegó tarde», con cuánto tardó, y ofrece **Reintentar**.
+- **Cancelar** solo informa de que se canceló cuando el estado del túnel lo confirma. Si el túnel sigue activo, Nuvex vuelve a detenerlo y, si no lo consigue, lo indica en lugar de darlo por cancelado.
+- Dos órdenes de conectar a la vez sobre la misma VPN (por ejemplo, desde la app y la Terminal) ya no pueden arrancar dos motores. Cancelar detiene justo ese intento, aunque aún no hubiera llegado al ayudante, y solo se anuncia como cancelado si el túnel no quedó activo.
+- Las consultas de detalles del túnel tienen un tiempo límite y no pueden bloquear la actualización del estado.
+- Un código de Gmail ya usado no se vuelve a enviar después de reiniciar Nuvex, aunque haya varias copias abiertas.
+- Si la cuenta de Google guardada está dañada, Códigos por correo lo explica y ofrece **Configurar de nuevo…**, que pide confirmación y borra solo esa cuenta.
+- El motor y sus bibliotecas funcionan en todas las versiones de macOS que Nuvex admite: en 3.5.0 el motor exigía macOS 27.2 aunque la app declaraba macOS 14.
+
+### Compatibilidad
+- **Requiere macOS 26 o posterior** (antes, macOS 14). Todas las Mac con Apple Silicon pueden instalarlo. La app, el motor y sus bibliotecas se compilan para ese mínimo y la compilación falla si alguno exige más.
+- El motor usa OpenSSL 3.5, la versión con soporte extendido hasta abril de 2030, compilado desde su código oficial en lugar de tomarlo de Homebrew.
+- El ayudante de red pasa a la versión 4. Al actualizar, macOS pide una vez la autorización de administrador para instalarlo.
+- Las contraseñas guardadas con cualquier 3.x se copian cifradas la primera vez que se usan; los originales del Llavero se conservan. La primera vez puede pedir un permiso por cada una.
+- `nuvexctl.sh connect` sin `--password-stdin` deja de leer el Llavero cuando existe el almacén cifrado; usa `nuvex conectar`.
+
+]]></description>
+            <enclosure url="https://github.com/Simylar/Nuvex/releases/download/v4.0.0/Nuvex-4.0.0.zip" length="6999699" type="application/octet-stream" sparkle:edSignature="N+ourfXiyenHrHBBk54UIg68DQXt4Yw5Nu+njIv1Httu3MXGIfq3lFtdeu7ijHz4hB1jcIE3VS2hbmL5/pTuCw=="/>
+            <sparkle:deltas>
+                <enclosure url="https://github.com/Simylar/Nuvex/releases/download/v4.0.0/Nuvex215-180.delta" sparkle:deltaFrom="180" length="2522354" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977616" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="mfyMsg77W2w3WAKFLpylRTsTKGQxeo/rWLV9eSP7zL9xI1BJYsNiHU6SL19ZMakYLgGYNwBZ32Whs4hhkpoTAw=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>3.5.0</title>
             <pubDate>Sat, 28 Nov 2026 08:52:21 +0000</pubDate>
             <link>https://github.com/Simylar/Nuvex</link>

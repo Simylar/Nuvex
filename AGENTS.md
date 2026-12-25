@@ -11,7 +11,7 @@
 
 - `Nuvex/Sources/Nuvex/`: app SwiftUI, ventanas AppKit y coordinación mediante `VPNModel`.
 - `NuvexControl` y `nuvex-cli`: contrato de automatización. Conserva la compatibilidad del protocolo.
-- `nuvexctl.sh`, `nuvexconfig.py` y el ayudante: configuración y operaciones privilegiadas acotadas.
+- `nuvexctl.sh`, `nuvex-config` y el ayudante: configuración y operaciones privilegiadas acotadas.
 - Las contraseñas y la cuenta de Google se guardan cifradas en `AlmacenSecretos`, con la clave maestra en el Llavero; los perfiles no contienen secretos. Nunca incluyas contraseñas, códigos, tokens, datos personales o enlaces de acceso en mensajes, capturas o documentación.
 
 ## Principios de producto

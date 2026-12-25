@@ -10,4 +10,4 @@ La compilación incorpora `libssl.3.dylib` y `libcrypto.3.dylib` de OpenSSL 3.5,
 
 ## Certificado de CA
 
-`nuvexconfig.py` contiene el certificado público de la CA intermedia RapidSSL TLS RSA CA G1 (DigiCert). Solo se usa para convertir las conexiones de versiones anteriores que elegían «Certificado incluido»: pasan a usar las autoridades del sistema más ese intermedio. No contiene claves privadas.
+`nuvex-config` contiene el certificado público de la CA intermedia RapidSSL TLS RSA CA G1 (DigiCert). Solo se usa para convertir las conexiones de versiones anteriores que elegían «Certificado incluido»: pasan a usar las autoridades del sistema más ese intermedio. No contiene claves privadas.

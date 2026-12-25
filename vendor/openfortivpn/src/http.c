@@ -37,6 +37,11 @@
  * Initial size of the buffer for incoming HTTP responses.
  */
 #define HTTP_BUFFER_SIZE 0x10000
+/*
+ * Gateway replies (login pages, the XML configuration) are kilobytes. Without
+ * a cap, a reply that never ends grows the buffer towards 4 GiB.
+ */
+#define HTTP_MAX_RESPONSE_SIZE (8U * 1024 * 1024)
 
 
 /*
@@ -226,7 +231,9 @@ int http_receive(struct tunnel *tunnel,
 		if (bytes_read == capacity) {
 			char *new_buffer;
 
-			if ((UINT32_MAX - 1) / capacity < 2) {
+			if (capacity >= HTTP_MAX_RESPONSE_SIZE) {
+				log_error("Response from the gateway is larger than %u bytes.\n",
+				          HTTP_MAX_RESPONSE_SIZE);
 				free(buffer);
 				return ERR_HTTP_TOO_LONG;
 			}
@@ -252,7 +259,11 @@ int http_receive(struct tunnel *tunnel,
 	if (response == NULL) {
 		free(buffer);
 	} else {
-		assert(bytes_read < capacity);
+		// A complete response of exactly `capacity` bytes leaves
+		// bytes_read == capacity: the body-end check breaks the loop before
+		// the buffer is grown. buffer has capacity + 1 bytes, so the
+		// terminator below is still in bounds.
+		assert(bytes_read <= capacity);
 		buffer[bytes_read] = '\0';
 		*response = buffer;
 
@@ -392,6 +403,10 @@ static int get_action_url(const char *buf, const char *key,
 		if (strncmp(key, kv_pair, keylen) == 0) {
 			const char *val = strtok_r(NULL, "\"\r\n", &saveptr);
 
+			if (val == NULL) {  // key present but no value after it
+				ret = -1;
+				break;
+			}
 			if (strlen(val) > retbuflen - 1) {  // value too long
 				ret = -2;
 			} else {
@@ -506,6 +521,13 @@ static int try_otp_auth(struct tunnel *tunnel, const char *buffer,
 			if (e - p + 1 < sizeof(prompt)) {
 				strncpy(prompt, p, e - p);
 				prompt[e - p] = '\0';
+				/*
+				 * The prompt is printed as-is: keep line breaks
+				 * and other control bytes from the gateway out.
+				 */
+				for (char *c = prompt; *c; c++)
+					if (!printable_char(*c))
+						*c = ' ';
 				p = prompt;
 			} else {
 				p = NULL;
@@ -905,8 +927,9 @@ static int parse_xml_config(struct tunnel *tunnel, const char *buffer)
 		if (xml_find(' ', "domain=", val, 1)) {
 			tunnel->ipv4.dns_suffix
 			        = xml_get(xml_find(' ', "domain=", val, 1));
-			log_debug("Found dns suffix %s in xml config\n",
-			          tunnel->ipv4.dns_suffix);
+			if (tunnel->ipv4.dns_suffix)
+				log_debug("Found dns suffix %s in xml config\n",
+				          tunnel->ipv4.dns_suffix);
 			break;
 		}
 	}
@@ -916,6 +939,8 @@ static int parse_xml_config(struct tunnel *tunnel, const char *buffer)
 	while ((val = xml_find('<', "dns", val, 2))) {
 		if (xml_find(' ', "ip=", val, 1)) {
 			dns_server = xml_get(xml_find(' ', "ip=", val, 1));
+			if (!dns_server)
+				continue;
 			log_debug("Found dns server %s in xml config\n", dns_server);
 			if (!tunnel->ipv4.ns1_addr.s_addr)
 				tunnel->ipv4.ns1_addr.s_addr = inet_addr(dns_server);

@@ -80,7 +80,7 @@ enum EntornoNuvex {
     /// Procesos que actúan sobre la Mac real: el ayudante, el motor VPN y las
     /// herramientas de privilegios, scripts o Llavero.
     static let procesosDeLaMacReal: Set<String> = [
-        "nuvexctl.sh", "nuvexconfig.py", "openfortivpn",
+        "nuvexctl.sh", "nuvex-config", "openfortivpn",
         "sudo", "osascript", "security", "launchctl", "dscl",
     ]
 

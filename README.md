@@ -20,9 +20,19 @@ Nuvex es una app de barra de menús para macOS con la que puedes configurar y co
 
 La arquitectura, el modelo de permisos, la recuperación y los límites durante el reposo están documentados en [Arquitectura y operación](docs/arquitectura-y-operacion.md).
 
-## Compilar e instalar
+## Instalar
 
-Los artefactos oficiales actuales requieren una Mac con **Apple Silicon (arm64)** y **macOS 26 o posterior**. Para compilar necesitas Swift 6, las Command Line Tools de Xcode, Homebrew, `autoconf`, `automake` y `pkgconf`; las pruebas usan además `openssl@3`. macOS debe proporcionar `/usr/sbin/pppd`. La primera compilación descarga el código oficial de OpenSSL 3.5 LTS, comprueba su SHA-256 y lo compila para macOS 26; después se reutiliza desde `.build-cache`.
+Necesitas una Mac con **Apple Silicon** y **macOS 26 o posterior**.
+
+1. Descarga **Nuvex-X.Y.Z.zip** de la [última versión](https://github.com/Simylar/Nuvex/releases/latest), ábrelo y arrastra **Nuvex** a **Aplicaciones**.
+2. Abre Nuvex. Como no está notarizada por Apple, macOS la detiene la primera vez: ve a **Ajustes del Sistema › Privacidad y seguridad** y pulsa **Abrir de todos modos**.
+3. Escribe servidor, usuario y contraseña, y pulsa **Conectar**.
+
+Los pasos con detalle, las actualizaciones y los problemas frecuentes están en [Instalar Nuvex](INSTALAR.md).
+
+## Compilar desde el código
+
+Para compilar necesitas una Mac con **Apple Silicon (arm64)** y **macOS 26 o posterior**, Swift 6, las Command Line Tools de Xcode, Homebrew, `autoconf`, `automake` y `pkgconf`; las pruebas usan además `openssl@3`. macOS debe proporcionar `/usr/sbin/pppd`. La primera compilación descarga el código oficial de OpenSSL 3.5 LTS, comprueba su SHA-256 y lo compila para macOS 26; después se reutiliza desde `.build-cache`.
 
 ```sh
 brew install autoconf automake pkgconf openssl@3
@@ -43,8 +53,8 @@ El script compila, pasa las pruebas, guarda la versión anterior en un ZIP, reem
 
 1. Al abrir Nuvex sin conexiones aparece directamente **Añadir conexión**. Escribe el servidor, el usuario y la contraseña que te dio tu organización. El nombre es opcional: si lo dejas vacío, Nuvex usa la dirección del servidor. No hace falta escribir el puerto 443. Mientras rellenas el resto, Nuvex comprueba el servidor sin usar tu contraseña y explica bajo el campo si encontró la VPN Fortinet o qué le pasa a su certificado. Puedes pegar la dirección completa del navegador.
 2. Usa **Opciones del servidor** solo si tu organización te dio un certificado, una huella verificada o un grupo de acceso (realm). Las rutas y el DNS tienen valores predeterminados y se pueden ajustar allí. Los certificados del sistema se verifican automáticamente; Nuvex no adivina ni omite la confianza TLS.
-3. Pulsa **Conectar**. Nuvex guarda el perfil y la contraseña en el Llavero, prepara el ayudante y empieza a conectar. macOS pide autorización solo cuando corresponde. Si falla guardar la contraseña, no encadena la autorización del ayudante.
-4. La misma ventana muestra el progreso, permite cancelar y ofrece **Introducir código** cuando hace falta. Solo anuncia **Conectada** al confirmar el túnel. Si cancelas un permiso o falla un paso, conserva el avance y ofrece una acción concreta; no repite el intento automáticamente. Al editar una conexión ya guardada, puedes conservar su contraseña del Llavero.
+3. Pulsa **Conectar**. Nuvex guarda la conexión y su contraseña cifrada, prepara el ayudante y empieza a conectar. macOS pide autorización solo cuando corresponde. Si falla guardar la contraseña, no encadena la autorización del ayudante.
+4. La misma ventana muestra el progreso, permite cancelar y ofrece **Introducir código** cuando hace falta. Solo anuncia **Conectada** al confirmar el túnel. Si cancelas un permiso o falla un paso, conserva el avance y ofrece una acción concreta; no repite el intento automáticamente. Al editar una conexión ya guardada, puedes conservar su contraseña guardada.
 
 Si ya tienes un archivo de Nuvex, **Importar…** permite recuperar sus conexiones sin volver a escribirlas. Gmail y los asistentes se pueden configurar más adelante.
 
@@ -92,7 +102,7 @@ de códigos o ayudante; no muestran éxito por la mera existencia de una conexi�
 
 La interfaz implementa el flujo de usuario, contraseña y código solicitado por el servidor mediante `openfortivpn`. Los portales que exijan SAML, certificados de cliente u otros métodos pueden requerir soporte adicional. La conexión y la convivencia de rutas o DNS deben validarse con cada servidor y red; las pruebas del repositorio no sustituyen esa verificación.
 
-Nuvex no escribe contraseñas ni códigos en los perfiles o argumentos del proceso. El ayudante acepta solo los perfiles configurados y acciones previstas. No desactiva la verificación TLS. Los enlaces `nuvex://` piden confirmación antes de conectar. Consulta [INSTALAR.md](INSTALAR.md) para los detalles del ayudante, privacidad, diagnóstico y límites.
+Nuvex no escribe contraseñas ni códigos en los perfiles o argumentos del proceso. El ayudante acepta solo los perfiles configurados y acciones previstas. No desactiva la verificación TLS. Los enlaces `nuvex://` piden confirmación antes de conectar. Los programas que manejan contraseñas usan el entorno reforzado de macOS, que impide insertarles código ajeno. Consulta [Instalar Nuvex](INSTALAR.md#detalles-técnicos) para los detalles del ayudante, la privacidad y los límites.
 
 ## Desarrollo
 
@@ -108,7 +118,7 @@ La prueba `tests/test_actualizacion_e2e.sh` levanta un servidor local y actualiz
 
 Nuvex se valida y se publica con el Xcode y el SDK de macOS fijados en `Nuvex/TOOLCHAIN`. `Nuvex/scripts/herramientas.sh` muestra los que están en uso, y la publicación se detiene si no coinciden. GitHub Actions pasa las mismas pruebas en cada pull request y en cada cambio de `main` (`.github/workflows/pruebas.yml`).
 
-El lenguaje visual (tokens, componentes del sistema y reglas para pantallas nuevas) está documentado en [STYLE_GUIDE.md](STYLE_GUIDE.md) e implementado en `Nuvex/Sources/Nuvex/Diseno.swift`. El código de la app está en `Nuvex/Sources/Nuvex/`; el protocolo del comando `nuvex` en `Nuvex/Sources/NuvexControl/` y el comando en `Nuvex/Sources/nuvex-cli/`. Para generar capturas con datos ficticios, ejecuta `bash Nuvex/scripts/capturas.sh` desde la raíz; las imágenes quedan en `.build-cache/capturas/`. Los scripts de configuración y del ayudante están en la raíz; el motor `openfortivpn` está en `vendor/openfortivpn/`. El paquete generado `Nuvex/Nuvex.app` y los datos locales quedan fuera de Git.
+El lenguaje visual (tokens, componentes del sistema y reglas para pantallas nuevas) está documentado en [STYLE_GUIDE.md](STYLE_GUIDE.md) e implementado en `Nuvex/Sources/Nuvex/Diseno.swift`. El código de la app está en `Nuvex/Sources/Nuvex/`; el protocolo del comando `nuvex` en `Nuvex/Sources/NuvexControl/` y el comando en `Nuvex/Sources/nuvex-cli/`. Para generar capturas con datos ficticios, ejecuta `bash Nuvex/scripts/capturas.sh` desde la raíz; las imágenes quedan en `.build-cache/capturas/`. `nuvexctl.sh`, que genera el ayudante, está en la raíz; la configuración que valida las conexiones y entrega la contraseña al ayudante, en `Nuvex/Sources/nuvex-config/`; el motor `openfortivpn` está en `vendor/openfortivpn/`. El paquete generado `Nuvex/Nuvex.app` y los datos locales quedan fuera de Git.
 
 Para comprobar una conexión con un servidor real y un recurso interno autorizado, sigue [la guía de validación en vivo](docs/validacion-en-vivo.md). Antes de publicar una versión nueva, ejecuta también el [plan de validación de producción](docs/plan-validacion-produccion.md). Las pruebas automáticas comprueban la configuración y el código; no establecen túneles contra servidores de terceros.
 

@@ -4,11 +4,11 @@ Nada de lo que configuras vive dentro de `Nuvex.app`. Por eso actualizar, reinst
 
 | Dato | Ubicación | Notas |
 | --- | --- | --- |
-| Conexiones (servidor, usuario, opciones) | `~/.config/nuvex/profiles.json` | Sin contraseñas. Lo valida `nuvexconfig.py` y su huella forma parte del ayudante. |
-| Contraseñas VPN | Llavero de inicio de sesión, servicio `nuvex.<id>` | Etiqueta visible `Nuvex: <nombre de la VPN>`. Nunca en archivos ni en argumentos de procesos. |
+| Conexiones (servidor, usuario, opciones) | `~/.config/nuvex/profiles.json` | Sin contraseñas. Lo valida `nuvex-config` y su huella forma parte del ayudante. |
+| Contraseñas VPN | `~/.config/nuvex/secretos.json` | Cifradas. La clave está en el Llavero, servicio `nuvex-almacen`. Nunca en argumentos de procesos. Las copias que dejó la 3.x en el Llavero (`nuvex.<id>`) se conservan. |
 | Ajustes propios de la app | `~/Library/Application Support/Nuvex/ajustes.json` | Esquema 3: correo, `codigoServidor` (qué pidió cada servidor al conectar, por conexión y servidor; se aprende de nuevo si falta o no se puede leer; con lectura de Gmail, `segundosLectura`, lo que suele tardar el correo, y `ultimaLectura`, la fecha de la última lectura que abrió el túnel, sin el código ni el mensaje), opción global `enviarCorreoPapelera` (false por defecto), política, exclusiones y recibo/revocación de capacidades internas. `reservasGmail` recuerda durante 24 h, como mucho 200, los correos cuyo código ya se usó, para no repetirlo tras reiniciar: solo una sal local aleatoria y huellas SHA-256 de cuenta y mensaje, sin el código, el remitente, el asunto ni la dirección. La huella reconoce el mismo mensaje con la misma sal; no es un dato anónimo. Carpeta 0700, archivo 0600. |
-| Cuenta de Google | Llavero, servicio `nuvex.google` | Cliente, sesión y permisos concedidos. Los tokens de acceso y las referencias de mensajes pendientes viven solo en memoria. Si solo esta entrada se daña, Ajustes › Códigos por correo ofrece **Configurar de nuevo…**: tras confirmarlo, borra únicamente esa entrada (un cliente propio se importa otra vez) y conserva conexiones y contraseñas. El token anterior no se puede revocar porque no se puede leer; se retira desde la cuenta de Google. |
-| Copias de seguridad | `~/Library/Application Support/Nuvex/Copias/` | Una antes de cada versión nueva; se conservan 10. Sin contraseñas. |
+| Cuenta de Google | El mismo archivo cifrado, entrada `nuvex.google` | Cliente, sesión y permisos concedidos. Los tokens de acceso y las referencias de mensajes pendientes viven solo en memoria. Si solo esta entrada se daña, Ajustes › Códigos por correo ofrece **Configurar de nuevo…**: tras confirmarlo, borra únicamente esa entrada (un cliente propio se importa otra vez) y conserva conexiones y contraseñas. El token anterior no se puede revocar porque no se puede leer; se retira desde la cuenta de Google. |
+| Copias de seguridad | `~/Library/Application Support/Nuvex/Copias/` | Una antes de cada versión nueva; se conservan 10. Incluye el archivo cifrado de contraseñas, sin su clave; restaurar una copia no lo devuelve a su sitio. |
 | Versiones anteriores de la app | `~/Library/Application Support/Nuvex/Versiones/` | Archivos ZIP guardados por `scripts/instalar.sh`; se conservan 3. |
 | Preferencias de la interfaz | UserDefaults `local.gertcode.nuvex` | Avisos, intervalo, Touch ID, actualizaciones. |
 | Ayudante y motor | `/Library/PrivilegedHelperTools/Nuvex` | Instalado con autorización de administrador. |
@@ -22,7 +22,7 @@ Nada de lo que configuras vive dentro de `Nuvex.app`. Por eso actualizar, reinst
 2. El `id` de cada conexión no cambia nunca: enlaza el perfil con su contraseña del Llavero.
 3. `profiles.json` no recibe campos nuevos. El ayudante firma su contenido completo, así que cualquier campo nuevo obligaría a todos a reautorizarlo. Lo nuevo va a `ajustes.json`.
 4. `ajustes.json` lleva `version`. Las claves que una versión no conoce se ignoran al leer y se conservan al escribir. Si los datos son de una versión más nueva, la app los abre en modo de solo lectura.
-5. Si algún día `profiles.json` necesita cambiar, será con `version: 3`, una migración probada en `nuvexconfig.py`, copia previa automática y una versión marcada como «requiere autorizar el ayudante».
+5. Si algún día `profiles.json` necesita cambiar, será con `version: 3`, una migración probada en `nuvex-config`, copia previa automática y una versión marcada como «requiere autorizar el ayudante».
 6. Los nombres de servicio del Llavero (`nuvex.<id>`) no se renombran.
 
 Solo la ausencia de `ajustes.json` inicia valores de serie. Un archivo vacío,

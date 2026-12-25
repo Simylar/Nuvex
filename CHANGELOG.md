@@ -2,6 +2,19 @@
 
 Este archivo sigue el formato de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y Nuvex usa [versionado semántico](https://semver.org/lang/es/). Cada sección `## [X.Y.Z]` se muestra en la app como «Novedades» y se publica como notas de la versión.
 
+## [4.0.1] - 2026-12-25
+
+### Mejoras
+- **Funciona en cualquier Mac con Apple Silicon y macOS 26**: Nuvex necesitaba sin decirlo las herramientas de desarrollo de Apple. En una Mac sin ellas no podía leer las conexiones y **Conectar** quedaba desactivado. Ahora trae todo lo que usa.
+- **Más protegida**: macOS impide que otros programas se inserten en Nuvex mientras maneja tus contraseñas y códigos.
+- **Motor VPN al día**: openfortivpn 1.24.2 limita la memoria que puede ocupar una respuesta del servidor y rechaza las mal formadas. Como cambia el motor, macOS pedirá una vez tu autorización de administrador para actualizar el ayudante.
+- **Actualizaciones más seguras**: Sparkle 2.11.1 corrige fallos de memoria al aplicar una actualización.
+- **Registro con fecha**: cada línea del registro indica el día además de la hora.
+
+### Correcciones
+- Si la conexión termina mientras Nuvex espera el código, el intento acaba en ese momento con su motivo, sin seguir esperando un código que ya no sirve.
+- La petición del código ya no puede perderse si el mensaje del motor llega cortado en mitad de una letra acentuada.
+
 ## [4.0.0] - 2026-12-05
 
 ### Novedades

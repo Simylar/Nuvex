@@ -861,7 +861,7 @@ enum Validacion {
             if let motivo = motivo(perfil) { throw ErrorVPN(mensaje: motivo) }
         }
     }
-    // Misma regla que nuvexconfig.py para que el aviso aparezca antes de guardar.
+    // Misma regla que nuvex-config para que el aviso aparezca antes de guardar.
     static func servidorValido(_ servidor: String) -> Bool {
         let patron = #"^(?:https://)?(?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9a-fA-F:]+\])(?::([0-9]{1,5}))?/?$"#
         guard let regex = try? NSRegularExpression(pattern: patron),
@@ -883,7 +883,7 @@ enum Validacion {
     }
 
     static func huellaValida(_ trust: String) -> Bool {
-        // «bundle» llega de exportaciones anteriores; nuvexconfig.py lo convierte al guardar.
+        // «bundle» llega de exportaciones anteriores; nuvex-config lo convierte al guardar.
         if trust == "system" || trust == "bundle" { return true }
         if trust.hasPrefix(VPNProfile.prefijoIntermedio) { return intermedioValido(trust) }
         guard trust.hasPrefix("sha256:") else { return false }
@@ -891,7 +891,7 @@ enum Validacion {
         return huella.count == 64 && huella.allSatisfy { "0123456789abcdefABCDEF".contains($0) }
     }
 
-    /// Misma forma que exige nuvexconfig.py: un certificado en base64 canónico.
+    /// Misma forma que exige nuvex-config: un certificado en base64 canónico.
     /// La firma ya la comprobó el sondeo y la vuelve a exigir el motor.
     static func intermedioValido(_ trust: String) -> Bool {
         let texto = String(trust.dropFirst(VPNProfile.prefijoIntermedio.count))

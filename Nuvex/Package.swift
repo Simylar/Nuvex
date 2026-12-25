@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v26)],
     dependencies: [
         // Versión exacta: una actualización de Sparkle se revisa antes de adoptarla.
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.6")
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.1")
     ],
     targets: [
         // Protocolo y socket de control, compartidos por la app y el comando nuvex.
@@ -24,6 +24,8 @@ let package = Package(
             name: "nuvex-cli",
             dependencies: ["NuvexControl"],
             path: "Sources/nuvex-cli"
-        )
+        ),
+        // Configuración y puente con el ayudante, que usa nuvexctl.sh.
+        .executableTarget(name: "nuvex-config", path: "Sources/nuvex-config")
     ]
 )

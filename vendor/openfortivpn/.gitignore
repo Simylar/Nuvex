@@ -12,6 +12,7 @@ install-sh
 Makefile
 Makefile.in
 missing
+configure~
 /openfortivpn
 /etc/openfortivpn/config
 .dirstamp

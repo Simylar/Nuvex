@@ -4,30 +4,34 @@ import hashlib
 import json
 import selectors
 import time
-import importlib.util
-import io
 import os
+import pty
 import shlex
 import shutil
 import subprocess
 import tempfile
 import unittest
-from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "nuvexconfig.py"
+CONFIG_SOURCE = ROOT / "Nuvex" / "Sources" / "nuvex-config" / "main.swift"
 CONTROL = ROOT / "nuvexctl.sh"
-spec = importlib.util.spec_from_file_location("nuvexconnect", ROOT / "nuvexconnect.py")
-CONNECT = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(CONNECT)
+CONFIG = None
+# Certificado público RapidSSL TLS RSA CA G1, que sustituye a «bundle».
+RAPIDSSL_SHA256 = "4422e963ee53cd58cc9f85cd40bf5ffec0095fdf1a154535661c1c06bcadc69b"
 
 
-def load_config_module():
-    config_spec = importlib.util.spec_from_file_location("nuvexconfig_prueba", CONFIG)
-    module = importlib.util.module_from_spec(config_spec)
-    config_spec.loader.exec_module(module)
-    return module
+def setUpModule():
+    """Compila nuvex-config desde el código actual. NUVEX_PRUEBAS solo permite
+    sustituir sudo; el ejecutable de la app no lo incluye."""
+    global CONFIG
+    folder = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(folder.cleanup)
+    CONFIG = Path(folder.name) / "nuvex-config"
+    cache = Path(os.environ.get("CLANG_MODULE_CACHE_PATH", ROOT / ".build-cache" / "clang"))
+    cache.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["swiftc", "-swift-version", "6", "-D", "NUVEX_PRUEBAS", "-module-cache-path", str(cache),
+                    str(CONFIG_SOURCE), "-o", str(CONFIG)], check=True)
 
 
 class NuvexConfigurationTests(unittest.TestCase):
@@ -51,21 +55,23 @@ class NuvexConfigurationTests(unittest.TestCase):
         path.write_text(json.dumps({"version": 2, "profiles": profiles}))
         path.chmod(0o600)
 
-    def write_control(self, replacements):
+    def write_control(self, replacements=None, name="control-test.sh"):
         """Copia nuvexctl.sh con rutas de prueba; la ruta de producción no cambia."""
         source = CONTROL.read_text()
         replacements = {'SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"':
-                            f'SCRIPT_DIR={shlex.quote(str(ROOT))}', **replacements}
+                            f'SCRIPT_DIR={shlex.quote(str(ROOT))}',
+                        'CONFIG_TOOL="${SCRIPT_DIR}/nuvex-config"':
+                            f'CONFIG_TOOL={shlex.quote(str(CONFIG))}', **(replacements or {})}
         for original, replacement in replacements.items():
             self.assertEqual(source.count(original), 1, original)
             source = source.replace(original, replacement)
-        control = Path(self.tmp.name) / "control-test.sh"
+        control = Path(self.tmp.name) / name
         control.write_text(source)
         control.chmod(0o700)
         return control
 
     def run_config(self, *args, expected=0):
-        result = subprocess.run(["/usr/bin/python3", str(CONFIG), *args],
+        result = subprocess.run([str(CONFIG), *args],
                                 env=self.env, text=True, input="", capture_output=True)
         self.assertEqual(result.returncode, expected, result.stderr)
         return result.stdout
@@ -130,11 +136,17 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.run_config("set-all", "[]")
         self.assertEqual(json.loads(self.run_config("list")), [])
 
+    def intermedio_prepa(self):
+        """El intermedio RapidSSL que sustituye a «bundle», en base64."""
+        prefix, text = self.run_config("get", "prepa", "trust").strip().split(":")
+        self.assertEqual(prefix, "intermediate")
+        self.assertEqual(hashlib.sha256(base64.b64decode(text)).hexdigest(), RAPIDSSL_SHA256)
+        return text
+
     def test_legacy_bundle_becomes_verified_intermediate(self):
         # «Certificado incluido (Prepa)» pasa a ser autoridades del sistema más
         # el intermedio RapidSSL que aportaba, al leer, guardar o importar.
-        config = load_config_module()
-        expected = "intermediate:" + config.INTERMEDIO_PREPA
+        expected = "intermediate:" + self.intermedio_prepa()
         self.assertEqual(self.run_config("get", "prepa", "trust").strip(), expected)
         path = Path(self.tmp.name) / "nuvex" / "profiles.json"
         self.assertEqual(json.loads(path.read_text())["profiles"][1]["trust"], "bundle")
@@ -150,24 +162,25 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.assertEqual(json.loads(self.run_config("list"))[0]["trust"], expected)
 
     def test_intermediate_trust_accepts_only_one_certificate_issued_by_another(self):
-        config = load_config_module()
-        der = base64.b64decode(config.INTERMEDIO_PREPA)
-        self.assertEqual(config.intermediate_der("intermediate:" + config.INTERMEDIO_PREPA), der)
+        intermedio = self.intermedio_prepa()
+        der = base64.b64decode(intermedio)
+        self.run_config("set", "sicert", "trust", "intermediate:" + intermedio)
+        self.run_config("set", "sicert", "trust", "sha256:" + "a" * 64)
         root = subprocess.run(["/usr/bin/openssl", "x509", "-in", "/etc/ssl/cert.pem", "-outform", "DER"],
                               capture_output=True, check=True).stdout
         rejected = {
             "autofirmado": base64.b64encode(root).decode(),
             "con datos de más": base64.b64encode(der + b"\x00").decode(),
             "recortado": base64.b64encode(der[:-10]).decode(),
-            "con saltos de línea": config.INTERMEDIO_PREPA[:64] + "\n" + config.INTERMEDIO_PREPA[64:],
-            "sin relleno canónico": config.INTERMEDIO_PREPA.rstrip("=") + "=",
+            "con saltos de línea": intermedio[:64] + "\n" + intermedio[64:],
+            "sin relleno canónico": intermedio.rstrip("=") + "=",
             "vacío": "",
             "texto": "no es base64",
         }
         for name, text in rejected.items():
-            self.assertIsNone(config.intermediate_der("intermediate:" + text), name)
-            profile = dict(json.loads(self.run_config("list"))[0], trust="intermediate:" + text)
-            self.run_config("set-profile", profile["id"], json.dumps(profile), expected=1)
+            with self.subTest(name):
+                profile = dict(json.loads(self.run_config("list"))[0], trust="intermediate:" + text)
+                self.run_config("set-profile", profile["id"], json.dumps(profile), expected=1)
         self.assertEqual(self.run_config("get", "sicert", "trust").strip(), "sha256:" + "a" * 64)
 
     def test_first_connection_can_be_prepared_from_empty_install(self):
@@ -184,7 +197,7 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
         helper = Path(self.tmp.name) / "helper"
-        result = subprocess.run([str(CONTROL), "gen-helper", str(helper)],
+        result = subprocess.run([str(self.write_control(name="control-original.sh")), "gen-helper", str(helper)],
                                 env=self.env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("vpn-first) set --", helper.read_text())
@@ -211,7 +224,7 @@ class NuvexConfigurationTests(unittest.TestCase):
             self.skipTest("Build Nuvex before running helper test")
         base = Path(self.tmp.name)
         helper = base / "helper"
-        result = subprocess.run([str(CONTROL), "gen-helper", str(helper)],
+        result = subprocess.run([str(self.write_control(name="control-original.sh")), "gen-helper", str(helper)],
                                 env=self.env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         # Motor simulado: tarda en levantar el túnel para ensanchar la carrera.
@@ -348,7 +361,7 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.run_config("set", "sicert", "username", "O'Brien")
         self.run_config("set", "prepa", "username", "test.user")
         helper = Path(self.tmp.name) / "helper"
-        result = subprocess.run([str(CONTROL), "gen-helper", str(helper)],
+        result = subprocess.run([str(self.write_control(name="control-original.sh")), "gen-helper", str(helper)],
                                 env=self.env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         syntax = subprocess.run(["/bin/bash", "-n", str(helper)], capture_output=True)
@@ -372,15 +385,15 @@ class NuvexConfigurationTests(unittest.TestCase):
         block = source[start:source.index("\nfi\n", start) + 4]
         state = Path(self.tmp.name) / "estado"
         state.mkdir()
-        config = load_config_module()
+        intermedio = self.intermedio_prepa()
         subprocess.run(["/bin/bash", "-c", f"set -euo pipefail\nSTATE={shlex.quote(str(state))}\n"
-                        f"INTERMEDIO={config.INTERMEDIO_PREPA}\n{block}"], check=True)
+                        f"INTERMEDIO={intermedio}\n{block}"], check=True)
         bundle = (state / "autoridades.pem").read_text()
         system = Path("/etc/ssl/cert.pem").read_text()
         self.assertTrue(bundle.startswith(system))
         last = subprocess.run(["/usr/bin/openssl", "x509", "-outform", "DER"],
                               input=bundle[len(system):].encode(), capture_output=True, check=True).stdout
-        self.assertEqual(last, base64.b64decode(config.INTERMEDIO_PREPA))
+        self.assertEqual(last, base64.b64decode(intermedio))
         self.assertEqual(sorted(p.name for p in state.iterdir()), ["autoridades.pem"])
         self.assertIn("# ssl-sha256:", source)
         self.assertIn("# crypto-sha256:", source)
@@ -390,7 +403,7 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.assertNotIn("--otp=", source)
 
     def test_helper_leaves_out_an_intermediate_that_openssl_rejects(self):
-        # nuvexconfig.py solo comprueba la forma; el motor recibe el intermedio
+        # nuvex-config solo comprueba la forma; el motor recibe el intermedio
         # solo si el sondeo (OpenSSL del motor) confirma que llega a una raíz
         # del sistema. Si no, esa conexión queda fuera y las demás siguen.
         app_engine = ROOT / "Nuvex" / "Nuvex.app" / "Contents" / "Resources" / "openfortivpn"
@@ -408,9 +421,9 @@ class NuvexConfigurationTests(unittest.TestCase):
                                 text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         source = helper.read_text()
-        config = load_config_module()
+        intermedio = self.intermedio_prepa()
         self.assertEqual(asked.read_text().split(), ["--ca-file", "/etc/ssl/cert.pem",
-                                                     "--comprobar-intermedio", config.INTERMEDIO_PREPA])
+                                                     "--comprobar-intermedio", intermedio])
         self.assertNotIn("INTERMEDIO='MII", source)
         self.assertNotIn("autoridades.pem'", source)
         self.assertIn('  prepa) echo "el certificado intermedio guardado ya no es válido', source)
@@ -419,9 +432,9 @@ class NuvexConfigurationTests(unittest.TestCase):
     def test_control_uses_installed_components_without_local_build(self):
         source_dir = Path(self.tmp.name) / "source with (spaces)"
         source_dir.mkdir()
-        shutil.copy2(CONFIG, source_dir / CONFIG.name)
         resources = Path(self.tmp.name) / "installed app" / "Contents" / "Resources"
         resources.mkdir(parents=True)
+        shutil.copy2(CONFIG, resources / "nuvex-config")
         engine = resources / "openfortivpn"
         engine.write_text("#!/bin/sh\nexit 0\n")
         engine.chmod(0o700)
@@ -453,7 +466,7 @@ class NuvexConfigurationTests(unittest.TestCase):
                    "manageRoutes": False, "manageDNS": False, "enabled": True}
         self.run_config("set-profile", profile["id"], json.dumps(profile))
         helper = Path(self.tmp.name) / "helper"
-        generated = subprocess.run([str(CONTROL), "gen-helper", str(helper)], env=self.env,
+        generated = subprocess.run([str(self.write_control(name="control-original.sh")), "gen-helper", str(helper)], env=self.env,
                                    text=True, capture_output=True)
         self.assertEqual(generated.returncode, 0, generated.stderr)
         source = helper.read_text()
@@ -644,7 +657,7 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.run_config("set", "sicert", "username", "test.sicert")
         self.run_config("set", "prepa", "username", "test.prepa")
         helper_path = Path(self.tmp.name) / "generated-helper"
-        result = subprocess.run([str(CONTROL), "gen-helper", str(helper_path)],
+        result = subprocess.run([str(self.write_control(name="control-original.sh")), "gen-helper", str(helper_path)],
                                 env=self.env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         fake = self.motor_compilado("fake-engine",
@@ -683,7 +696,7 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.run_config("set", "sicert", "username", "test.sicert")
         self.run_config("set", "prepa", "username", "test.prepa")
         helper = Path(self.tmp.name) / "helper"
-        generated = subprocess.run([str(CONTROL), "gen-helper", str(helper)], env=self.env,
+        generated = subprocess.run([str(self.write_control(name="control-original.sh")), "gen-helper", str(helper)], env=self.env,
                                    text=True, capture_output=True)
         self.assertEqual(generated.returncode, 0, generated.stderr)
         engine = Path(self.tmp.name) / "fake-engine"
@@ -697,15 +710,8 @@ class NuvexConfigurationTests(unittest.TestCase):
             f'STATE={shlex.quote(self.tmp.name)}/state/${{PROFILE}}'
         )
         helper.write_text(source)
-        runner = Path(self.tmp.name) / "run-connect.py"
-        runner.write_text(
-            "import importlib.util,sys\n"
-            "spec=importlib.util.spec_from_file_location('connect',sys.argv[1])\n"
-            "module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)\n"
-            "sys.exit(module.connect([sys.argv[2],'sicert','start'],'app'))\n"
-        )
-        env = dict(self.env, SUDO_USER=getpass.getuser())
-        process = subprocess.Popen(["/usr/bin/python3", str(runner), str(ROOT / "nuvexconnect.py"), str(helper)],
+        env = dict(self.bridge_env(), SUDO_USER=getpass.getuser())
+        process = subprocess.Popen([str(CONFIG), "connect", str(helper), "sicert", "app"],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, env=env)
         try:
@@ -725,7 +731,7 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.run_config("set", "sicert", "username", "test.sicert")
         self.run_config("set", "prepa", "username", "test.prepa")
         helper = Path(self.tmp.name) / "helper"
-        generated = subprocess.run([str(CONTROL), "gen-helper", str(helper)], env=self.env,
+        generated = subprocess.run([str(self.write_control(name="control-original.sh")), "gen-helper", str(helper)], env=self.env,
                                    text=True, capture_output=True)
         self.assertEqual(generated.returncode, 0, generated.stderr)
         engine = self.motor_compilado("fake-engine",
@@ -755,24 +761,88 @@ class NuvexConfigurationTests(unittest.TestCase):
                 except (OSError, ValueError):
                     pass
 
-    def test_otp_is_requested_only_when_server_challenges(self):
-        no_challenge = Path(self.tmp.name) / "no-challenge"
-        no_challenge.write_text("#!/bin/bash\nIFS= read -r password\n"
-                                "[ \"$password\" = secret ]\n")
-        no_challenge.chmod(0o755)
-        errors = io.StringIO()
-        self.assertEqual(CONNECT.connect([str(no_challenge)], "app", io.StringIO("secret\n"), errors), 0)
-        self.assertNotIn("NUVEX_OTP_REQUIRED", errors.getvalue())
+    def bridge_env(self, sudo='[ "$1" = -n ] || exit 97\nshift\nexec "$@"\n'):
+        """Entorno del puente con un sudo falso que solo ejecuta el ayudante."""
+        path = Path(self.tmp.name) / "sudo-puente"
+        path.write_text("#!/bin/bash\n" + sudo)
+        path.chmod(0o700)
+        return dict(self.env, NUVEX_SUDO_PRUEBAS=str(path))
 
-        fake = Path(self.tmp.name) / "fake-helper"
-        fake.write_text("#!/bin/bash\nIFS= read -r password\n"
-                        "printf 'NUVEX_OTP_REQUIRED\\n' >&2\n"
-                        "IFS= read -r token\n"
-                        "[ \"$password\" = secret ] && [ \"$token\" = 123456 ]\n")
-        fake.chmod(0o755)
-        errors = io.StringIO()
-        self.assertEqual(CONNECT.connect([str(fake)], "app", io.StringIO("secret\n123456\n"), errors), 0)
-        self.assertEqual(errors.getvalue().count("NUVEX_OTP_REQUIRED"), 1)
+    def fake_helper(self, body, name="fake-helper"):
+        helper = Path(self.tmp.name) / name
+        helper.write_text("#!/bin/bash\n" + body)
+        helper.chmod(0o755)
+        return helper
+
+    def bridge(self, helper, mode="app", source="secret\n", env=None, extra=()):
+        return subprocess.run([str(CONFIG), "connect", str(helper), "prepa", mode, *extra], input=source,
+                              env=env or self.bridge_env(), text=True, capture_output=True, timeout=10)
+
+    def test_otp_is_requested_only_when_server_challenges(self):
+        quiet = self.bridge(self.fake_helper('IFS= read -r password\n[ "$password" = secret ]\n'))
+        self.assertEqual(quiet.returncode, 0, quiet.stderr)
+        self.assertNotIn("NUVEX_OTP_REQUIRED", quiet.stderr)
+
+        # Contraseña y código llegan por la entrada; la salida normal no se reenvía.
+        challenge = self.fake_helper("IFS= read -r password\n"
+                                     "printf 'NUVEX_OTP_REQUIRED\\n' >&2\n"
+                                     "IFS= read -r token\necho salida-del-ayudante\n"
+                                     'case "$*" in *secret*|*123456*) exit 8 ;; esac\n'
+                                     '[ "$password" = secret ] && [ "$token" = 123456 ]\n')
+        asked = self.bridge(challenge, source="secret\n123456\n")
+        self.assertEqual(asked.returncode, 0, asked.stderr)
+        self.assertEqual(asked.stderr.count("NUVEX_OTP_REQUIRED"), 1)
+        self.assertEqual(asked.stdout, "")
+
+    def test_bridge_does_not_wait_for_a_code_once_the_helper_ends(self):
+        """El servidor puede cerrar mientras la persona busca el código."""
+        helper = self.fake_helper("IFS= read -r password\nprintf 'NUVEX_OTP_REQUIRED\\n' >&2\n"
+                                  "printf 'Sesión cerrada por el servidor' >&2\nexit 9\n")
+        process = subprocess.Popen([str(CONFIG), "connect", str(helper), "prepa", "app"], env=self.bridge_env(),
+                                   stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            process.stdin.write("secret\n")
+            process.stdin.flush()  # La entrada sigue abierta: aún no hay código.
+            self.assertEqual(process.wait(timeout=8), 9)
+            self.assertIn("Sesión cerrada por el servidor", process.stderr.read())
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            process.stdin.close()
+            process.stderr.close()
+
+    def test_terminal_mode_asks_for_the_code_without_showing_it(self):
+        helper = self.fake_helper("IFS= read -r password\nprintf 'NUVEX_OTP_REQUIRED\\n' >&2\nIFS= read -r token\n"
+                                  '[ "$password" = secret ] && [ "$token" = 123456 ] && echo CORRECTO >&2\n')
+        env = self.bridge_env()
+        order = f"printf 'secret\\n' | {shlex.quote(str(CONFIG))} connect {shlex.quote(str(helper))} prepa terminal"
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.execve("/bin/sh", ["/bin/sh", "-c", order], env)
+        screen, sent, limit = b"", False, time.monotonic() + 10
+        try:
+            with selectors.DefaultSelector() as ready:
+                ready.register(terminal, selectors.EVENT_READ)
+                while time.monotonic() < limit:
+                    if not ready.select(timeout=0.5):
+                        continue
+                    try:
+                        block = os.read(terminal, 1024)
+                    except OSError:
+                        break
+                    if not block:
+                        break
+                    screen += block
+                    if not sent and "Código solicitado por la VPN: ".encode() in screen:
+                        os.write(terminal, b"123456\n")
+                        sent = True
+        finally:
+            os.close(terminal)
+            os.waitpid(pid, 0)
+        self.assertTrue(sent, screen)
+        self.assertIn(b"CORRECTO", screen)
+        self.assertNotIn(b"123456", screen)
 
     def test_terminal_connect_refuses_stale_keychain_copy_once_the_store_exists(self):
         """Con el almacén cifrado, la copia del Llavero de 3.x puede estar
@@ -785,72 +855,92 @@ class NuvexConfigurationTests(unittest.TestCase):
 
     def test_connect_tool_forwards_the_attempt_id_to_the_helper(self):
         """El identificador del intento llega al ayudante para poder cancelarlo."""
-        recibidos = []
-        original = CONNECT.connect
-        CONNECT.connect = lambda command, mode: recibidos.append((command, mode)) or 0
-        try:
-            self.assertEqual(CONNECT.main(["/ayudante", "prepa", "app", "intento-a-0001"]), 0)
-            self.assertEqual(CONNECT.main(["/ayudante", "prepa", "terminal"]), 0)
-            self.assertEqual(CONNECT.main(["/ayudante", "prepa", "otro"]), 2)
-        finally:
-            CONNECT.connect = original
-        self.assertEqual(recibidos, [
-            (["/usr/bin/sudo", "-n", "/ayudante", "prepa", "start", "intento-a-0001"], "app"),
-            (["/usr/bin/sudo", "-n", "/ayudante", "prepa", "start"], "terminal")])
-        malo = subprocess.run([str(CONTROL), "stop", "prepa", "--intento", "../x"],
+        env = self.bridge_env('printf "%s|" "$@" >&2\n')
+        self.assertEqual(self.bridge("/ayudante", extra=["intento-a-0001"], env=env).stderr,
+                         "-n|/ayudante|prepa|start|intento-a-0001|")
+        self.assertEqual(self.bridge("/ayudante", mode="terminal", env=env).stderr, "-n|/ayudante|prepa|start|")
+        self.assertEqual(self.bridge("/ayudante", mode="otro", env=env).returncode, 2)
+        malo = subprocess.run([str(self.write_control()), "stop", "prepa", "--intento", "../x"],
                               env=self.env, text=True, capture_output=True)
         self.assertNotEqual(malo.returncode, 0)
 
     def test_connection_failure_returns_without_waiting_for_optional_code(self):
-        fake = Path(self.tmp.name) / "rejected-helper"
-        fake.write_text("#!/bin/bash\nIFS= read -r password\n"
-                        "for i in {1..16}; do echo \"detalle $i\" >&2; done\n"
-                        "echo 'No se pudo iniciar el túnel' >&2\nexit 7\n")
-        fake.chmod(0o755)
-
-        class PasswordOnly(io.StringIO):
-            def readline(self, *args):
-                self.test_case.assertEqual(self.read_count, 0,
-                                           "se esperó un código sin desafío del servidor")
-                self.read_count += 1
-                return super().readline(*args)
-
-        source = PasswordOnly("secret\n")
-        source.test_case = self
-        source.read_count = 0
-        errors = io.StringIO()
-        self.assertEqual(CONNECT.connect([str(fake)], "app", source, errors), 7)
-        self.assertEqual(source.read_count, 1)
-        self.assertIn("detalle 16", errors.getvalue())
-        self.assertIn("No se pudo iniciar el túnel", errors.getvalue())
+        rejected = self.fake_helper("IFS= read -r password\n"
+                                    'for i in {1..16}; do echo "detalle $i" >&2; done\n'
+                                    "echo 'No se pudo iniciar el túnel' >&2\nexit 7\n")
+        # La línea que sigue a la contraseña no se lee: el servidor no pidió código.
+        reader, writer = os.pipe()
+        os.write(writer, b"secret\nresto\n")
+        os.close(writer)
+        try:
+            result = subprocess.run([str(CONFIG), "connect", str(rejected), "prepa", "app"], stdin=reader,
+                                    env=self.bridge_env(), text=True, capture_output=True, timeout=10)
+            self.assertEqual(os.read(reader, 64), b"resto\n", "se leyó un código sin desafío del servidor")
+        finally:
+            os.close(reader)
+        self.assertEqual(result.returncode, 7)
+        self.assertIn("detalle 16", result.stderr)
+        self.assertIn("No se pudo iniciar el túnel", result.stderr)
 
     def test_connection_reports_missing_or_early_exiting_helper(self):
-        errors = io.StringIO()
-        self.assertEqual(CONNECT.connect(["/no-existe/nuvex-helper"], "app",
-                                         io.StringIO("secret\n"), errors), 5)
-        self.assertIn("No se pudo iniciar el ayudante", errors.getvalue())
+        missing = self.bridge("/ayudante", env=dict(self.env, NUVEX_SUDO_PRUEBAS="/no-existe/sudo"))
+        self.assertEqual(missing.returncode, 5)
+        self.assertIn("No se pudo iniciar el ayudante", missing.stderr)
+        empty = self.bridge("/ayudante", source="")
+        self.assertEqual(empty.returncode, 3)
+        self.assertIn("Falta la contraseña", empty.stderr)
+        # Rechaza el inicio con la entrada ya cerrada, antes de leer la contraseña.
+        early = self.fake_helper("exec 0<&-\necho 'El ayudante rechazó el inicio.' >&2\nexit 7\n")
+        for _ in range(20):
+            result = self.bridge(early)
+            self.assertEqual(result.returncode, 7)
+            self.assertIn("El ayudante rechazó el inicio.", result.stderr)
 
-        class ClosedInput:
-            closed = False
+    def test_fingerprint_matches_the_one_written_in_installed_helpers(self):
+        """La huella se calculaba con json.dumps: si cambiara, macOS pediría
+        reinstalar el ayudante a quien no ha tocado sus conexiones."""
+        profiles = json.loads(self.run_config("list"))
+        for name in ("Oficina «Ñandú» 🏢", 'a"b\\c/d', "e\u0301\u2028~\u00a0<&>"):
+            profiles[0].update(name=name, realm="grupo/á", username="persona ñ", manageDNS=False)
+            self.run_config("set-all", json.dumps(profiles))
+            canonical = json.dumps({"version": 2, "profiles": profiles}, sort_keys=True, separators=(",", ":"))
+            self.assertEqual(self.run_config("fingerprint").strip(), hashlib.sha256(canonical.encode()).hexdigest())
 
-            def write(self, _value):
-                raise BrokenPipeError()
+    def test_saved_file_is_private_and_readable_whatever_the_umask(self):
+        path = Path(self.tmp.name) / "nuvex" / "profiles.json"
+        for umask in (0o000, 0o400, 0o777):
+            result = subprocess.run(["/bin/bash", "-c", f'umask {umask:o}; "$0" set sicert name Otra', str(CONFIG)],
+                                    env=self.env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(self.run_config("get", "sicert", "name"), "Otra\n")
 
-            def close(self):
-                self.closed = True
+    def test_unreadable_configuration_is_never_replaced(self):
+        path = Path(self.tmp.name) / "nuvex" / "profiles.json"
+        profiles = json.loads(self.run_config("list"))
+        for content in ("", "{", '{"version":3,"profiles":[]}', '{"version":2}', '{"version":2,"profiles":[],"x":1}'):
+            path.write_text(content)
+            self.run_config("list", expected=1)
+            self.run_config("set-all", json.dumps(profiles), expected=1)
+            self.assertEqual(path.read_text(), content)
+        path.write_text('{"version":3,"profiles":[]}')
+        future = subprocess.run([str(CONFIG), "list"], env=self.env, text=True, capture_output=True)
+        # VPNModel+Configuracion.swift reconoce este texto.
+        self.assertIn("versión de configuración no compatible", future.stderr)
 
-        class ExitedHelper:
-            stdin = ClosedInput()
-            stderr = io.StringIO("El ayudante rechazó el inicio.\n")
-
-            def wait(self):
-                return 7
-
-        errors = io.StringIO()
-        with mock.patch.object(CONNECT.subprocess, "Popen", return_value=ExitedHelper()):
-            self.assertEqual(CONNECT.connect(["helper"], "app",
-                                             io.StringIO("secret\n"), errors), 7)
-        self.assertIn("El ayudante rechazó el inicio.", errors.getvalue())
+    def test_works_without_apple_developer_tools(self):
+        """/usr/bin/python3 y los compiladores son lanzadores de Xcode: en una
+        Mac sin esas herramientas fallan y Nuvex no podría conectar."""
+        control, env = self.control_with_fake_helper()
+        env = dict(env, DEVELOPER_DIR="/no/existe")
+        shim = subprocess.run(["/usr/bin/python3", "-c", ""], env=env, capture_output=True)
+        self.assertNotEqual(shim.returncode, 0, "la simulación ya no oculta las herramientas de desarrollo")
+        helper = Path(self.tmp.name) / "helper"
+        for args in (["list"], ["config", "set", "sicert", "name", "Otra"], ["gen-helper", str(helper)]):
+            result = subprocess.run([str(control), *args], env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, f"{args}: {result.stderr}")
+        code = "\n".join(line for line in CONTROL.read_text().splitlines() if not line.lstrip().startswith("#"))
+        self.assertNotIn("python", code)
 
     def test_status_is_json_without_privileged_install(self):
         # Ruta temporal sin ayudante: el ayudante instalado en esta Mac no influye.
@@ -1139,6 +1229,51 @@ class NuvexConfigurationTests(unittest.TestCase):
         self.assert_rules(sudoers, migrated=True)
         self.assertFalse((target / ".instalacion-pendiente").exists())
 
+    def test_install_lock_outlives_the_installer_and_rejects_foreign_files(self):
+        _, installer = self.prepare_helper("exit 0\n", '[ "$1" = -n ] && shift\n"$@"\n', False, ["/sbin/launchd"])
+        base = self.privileged_fixture()
+        lock = base / "install.lock"
+
+        def attempt(name, body="echo DENTRO\n"):
+            script = self.privileged_script(base, installer, ["/sbin/launchd"], body, name=name, repair_only=True)
+            return subprocess.run(["/bin/bash", str(script)], text=True, capture_output=True, timeout=5)
+
+        # Una orden del instalador que siga escribiendo conserva el bloqueo,
+        # aunque el instalador que la lanzó ya no exista.
+        pending = base / "orden-en-curso"
+        os.mkfifo(pending)
+
+        def release():
+            """Termina la orden pendiente; sin ella no hay nadie leyendo y falla."""
+            try:
+                os.close(os.open(pending, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                pass
+
+        self.addCleanup(release)
+        orphan = attempt("huerfano", f"/bin/cat {shlex.quote(str(pending))} >/dev/null 2>&1 </dev/null &\nkill -9 $$\n")
+        self.assertNotEqual(orphan.returncode, 0)
+        self.assertEqual(lock.stat().st_mode & 0o777, 0o600)
+        blocked = attempt("durante")
+        self.assertIn("NUVEX_INSTALACION_EN_CURSO", blocked.stderr)
+        self.assertNotIn("DENTRO", blocked.stdout)
+        release()
+        limit = time.monotonic() + 5
+        for number in range(100):
+            free = attempt(f"despues-{number}")
+            if free.returncode == 0 or time.monotonic() > limit:
+                break
+            time.sleep(0.05)
+        self.assertIn("DENTRO", free.stdout, free.stderr)
+
+        lock.chmod(0o644)
+        self.assertIn("NUVEX_BLOQUEO_NO_DISPONIBLE", attempt("permisos").stderr)
+        lock.unlink()
+        other = base / "otro-archivo"
+        other.touch(mode=0o600)
+        lock.symlink_to(other)
+        self.assertIn("NUVEX_BLOQUEO_NO_DISPONIBLE", attempt("enlace").stderr)
+
     def test_current_helper_still_prepares_a_pending_installation(self):
         osascript = Path(self.tmp.name) / "osascript-finalizacion"
         osascript.write_text("#!/bin/bash\necho NUVEX_REGLA_SIN_IDENTIDAD\n")
@@ -1214,7 +1349,7 @@ class NuvexConfigurationTests(unittest.TestCase):
         version = next(line.split("=", 1)[1] for line in CONTROL.read_text().splitlines()
                        if line.startswith("HELPER_VERSION="))
         helper = Path(self.tmp.name) / "helper"
-        generated = subprocess.run([str(CONTROL), "gen-helper", str(helper)], env=self.env,
+        generated = subprocess.run([str(self.write_control(name="control-original.sh")), "gen-helper", str(helper)], env=self.env,
                                    text=True, capture_output=True)
         self.assertEqual(generated.returncode, 0, generated.stderr)
         lines = helper.read_text().splitlines(True)
@@ -1247,7 +1382,12 @@ class NuvexConfigurationTests(unittest.TestCase):
         legacy_ca.write_bytes(subprocess.run(
             ["git", "-C", str(ROOT), "show", "v3.4.0:Nuvex/Resources/prepa-ca-bundle.pem"],
             capture_output=True, check=True).stdout)
+        # Su configurador era un script de Python, que ya no está en el repositorio.
+        legacy_config = Path(self.tmp.name) / "nuvexconfig-3.4.0.py"
+        legacy_config.write_bytes(subprocess.run(["git", "-C", str(ROOT), "show", "v3.4.0:nuvexconfig.py"],
+                                                 capture_output=True, check=True).stdout)
         for original, replacement in (
+                ('CONFIG_TOOL="${SCRIPT_DIR}/nuvexconfig.py"', f'CONFIG_TOOL={shlex.quote(str(legacy_config))}'),
                 ('SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"', f'SCRIPT_DIR={shlex.quote(str(ROOT))}'),
                 ('  CA_SOURCE="${SCRIPT_DIR}/Nuvex/Resources/prepa-ca-bundle.pem"',
                  f'  CA_SOURCE={shlex.quote(str(legacy_ca))}'),

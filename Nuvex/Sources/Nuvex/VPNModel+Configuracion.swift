@@ -18,7 +18,7 @@ extension VPNModel {
             guard let result, result.codigo == 0,
                   let data = result.salida.data(using: .utf8),
                   let profiles = try? JSONDecoder().decode([VPNProfile].self, from: data) else {
-                // nuvexconfig.py rechaza versiones de profiles.json que no conoce:
+                // nuvex-config rechaza versiones de profiles.json que no conoce:
                 // los guardó una Nuvex más nueva y no deben sobrescribirse.
                 let masNuevos = result?.error.contains("versión de configuración no compatible") == true
                 await MainActor.run {

@@ -11,7 +11,8 @@ macOS.
 | App `Nuvex` | Interfaz, estado, Gmail, Llavero y coordinación | Sesión del usuario; no es root |
 | `nuvex` | CLI para Terminal, Codex y Claude Code | No recibe contraseñas; el OTP entra por stdin |
 | Socket Unix | Protocolo JSON por líneas | Carpeta 0700, socket 0600, mismo UID y ejecutable oficial |
-| `nuvexctl.sh` y configurador | Lista, conecta, detiene y aplica perfiles | Acciones acotadas; nunca guarda la contraseña |
+| `nuvexctl.sh` | Lista, conecta, detiene y aplica perfiles; genera el ayudante y su instalador | Acciones acotadas; nunca guarda la contraseña |
+| `nuvex-config` | Valida y guarda `profiles.json`; entrega contraseña y código al ayudante | Sesión del usuario; secretos solo por tuberías, sin argumentos ni disco |
 | Ayudante de red | Ejecuta el motor y operaciones de red necesarias | Instalado como root; valida perfiles, hashes y acciones |
 | `openfortivpn` | Túnel Fortinet SSL VPN | Recibe contraseña y OTP por tubería privada |
 | Gmail API | Encuentra el OTP y puede mover el correo usado a la papelera | OAuth `gmail.readonly` por defecto, `gmail.modify` opcional; cliente del propio usuario |
@@ -19,6 +20,28 @@ macOS.
 La interfaz no llama directamente a operaciones privilegiadas. El ayudante no
 expone una API general y el socket de automatización no acepta binarios
 arbitrarios del mismo usuario.
+
+### Sin herramientas de desarrollo
+
+En una Mac sin las herramientas de Apple, `/usr/bin/python3`, los compiladores
+y otros programas de `/usr/bin` son lanzadores que solo ofrecen instalarlas.
+Nada de lo que se ejecuta en uso normal puede llamarlos: `nuvex-config`
+sustituyó en 4.0.1 a los dos scripts de Python, y el instalador toma su bloqueo
+con `/usr/bin/perl`, que macOS incluye (también lo usa `shasum`). `tests/test_nuvexconfig.py` lo comprueba con
+`DEVELOPER_DIR=/no/existe`. La huella de las conexiones es la misma que
+calculaba Python, así que el cambio por sí solo no invalida un ayudante.
+
+### Entorno reforzado
+
+La app, `nuvex`, `nuvex-config` y `nuvex-sondeo` se firman con
+`--options runtime`: macOS ignora `DYLD_INSERT_LIBRARIES` y no deja adjuntar un
+depurador. La app y el sondeo llevan además
+`com.apple.security.cs.disable-library-validation`, porque Sparkle y OpenSSL no
+están firmados por el mismo equipo de Apple. `openfortivpn` conserva su firma
+ad hoc: se ejecuta desde una carpeta de root, con su hash fijado en el ayudante
+y el entorno que limpia `sudo`. `build.sh` se detiene si falta y
+`tests/test_firma.sh` intenta insertar una biblioteca ajena. No equivale a la
+notarización.
 
 ### Capas dentro de la app
 
@@ -140,7 +163,7 @@ lo comprueba con una copia del motor y un servidor TLS local.
 
 Un intermedio guardado no añade autoridades: el motor no usa
 `X509_V_FLAG_PARTIAL_CHAIN`, así que la cadena tiene que terminar en una raíz
-autofirmada del archivo del sistema. `nuvexconfig.py` solo comprueba la forma
+autofirmada del archivo del sistema. `nuvex-config` solo comprueba la forma
 (un certificado en base64 canónico cuyo emisor no es él mismo, comparando
 bytes); la comprobación que cuenta la hace OpenSSL: al generar el ayudante,
 `nuvexctl.sh` pregunta a `nuvex-sondeo --comprobar-intermedio` si no es su
@@ -152,7 +175,7 @@ autoridades del sistema ya aceptarían. El perfil lo guarda dentro de
 `trust`, así que la huella de configuración del ayudante lo cubre y viaja con
 las copias y exportaciones. La antigua opción `bundle` («Certificado incluido
 (Prepa)», un conjunto fijo de autoridades con el intermedio RapidSSL TLS RSA CA
-G1) desaparece: `nuvexconfig.py` la convierte al leer, guardar o importar en
+G1) desaparece: `nuvex-config` la convierte al leer, guardar o importar en
 `intermediate:` con ese intermedio, y el paquete ya no incluye
 `prepa-ca-bundle.pem`; la instalación completa del ayudante lo retira de
 `/Library/PrivilegedHelperTools/Nuvex`.

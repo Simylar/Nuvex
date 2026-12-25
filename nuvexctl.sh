@@ -3,13 +3,15 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-CONFIG_TOOL="${SCRIPT_DIR}/nuvexconfig.py"
-CONNECT_TOOL="${SCRIPT_DIR}/nuvexconnect.py"
-PYTHON="/usr/bin/python3"
 ENGINE_SOURCE="${SCRIPT_DIR}/openfortivpn"
 SSL_SOURCE="${SCRIPT_DIR}/libssl.3.dylib"
 CRYPTO_SOURCE="${SCRIPT_DIR}/libcrypto.3.dylib"
 INSTALLED_RESOURCES="/Applications/Nuvex.app/Contents/Resources"
+# Configuración y puente con el ayudante. Viaja en la app: nada de lo que se
+# ejecuta aquí puede depender de Python ni de las herramientas de desarrollo.
+CONFIG_TOOL="${SCRIPT_DIR}/nuvex-config"
+if [ ! -x "$CONFIG_TOOL" ]; then CONFIG_TOOL="${SCRIPT_DIR}/Nuvex/Nuvex.app/Contents/Resources/nuvex-config"; fi
+if [ ! -x "$CONFIG_TOOL" ]; then CONFIG_TOOL="$INSTALLED_RESOURCES/nuvex-config"; fi
 if [ ! -x "$ENGINE_SOURCE" ]; then
   ENGINE_SOURCE="${SCRIPT_DIR}/Nuvex/Nuvex.app/Contents/Resources/openfortivpn"
   SSL_SOURCE="${SCRIPT_DIR}/Nuvex/Nuvex.app/Contents/Resources/libssl.3.dylib"
@@ -37,7 +39,7 @@ if [ ! -r "$INSTALLER_SCRIPT" ]; then
   INSTALLER_SCRIPT="${SCRIPT_DIR}/Nuvex/scripts/install_helper.applescript"
 fi
 
-config() { "$PYTHON" "$CONFIG_TOOL" "$@"; }
+config() { "$CONFIG_TOOL" "$@"; }
 die() { printf 'nuvex: %s\n' "$*" >&2; exit 1; }
 PROFILES=$(config ids) || die "no se pudo leer la configuración"
 shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
@@ -100,8 +102,7 @@ cmd_config() {
   case "${1:-}" in
     set-all)
       if [ "$#" -eq 2 ]; then
-        if changed=$("$PYTHON" -c 'import json,sys; print(str(json.loads(sys.argv[1]) != json.loads(sys.argv[2])).lower())' \
-          "$2" "$(config list)" 2>/dev/null); then
+        if changed=$(config changed "$2" 2>/dev/null); then
           if [ "$changed" = true ]; then
             require_no_active_tunnel
           fi
@@ -193,7 +194,7 @@ profile_engine_args() {
 
 # Un intermedio guardado llega al motor solo si OpenSSL confirma que no es su
 # propio emisor, que es una autoridad y que llega a una raíz del sistema. Lo
-# que comprueba nuvexconfig.py es solo su forma.
+# que comprueba nuvex-config es solo su forma.
 intermediate_ok() {
   [ -x "$SONDEO_SOURCE" ] || return 1
   /usr/bin/env -i "$SONDEO_SOURCE" --ca-file /etc/ssl/cert.pem --comprobar-intermedio "$1" >/dev/null 2>&1
@@ -567,27 +568,26 @@ cmd_install_helper() {
     cat <<'INSTALL'
 [ "$(id -u)" = 0 ] || exit 1
 # --- bloqueo de instalación ---
-# El archivo conserva su identidad. El kernel libera el bloqueo al cerrar el
-# descriptor, incluso si se interrumpe el instalador. Se reutiliza el Python
-# de sistema que ya usa Nuvex, con sus módulos de la biblioteca estándar.
-if [ "${1:-}" != --con-bloqueo ]; then
-  exec /usr/bin/python3 -I -S -c '
-import fcntl, os, stat, sys
-
-try:
-    fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-    info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-        sys.exit("NUVEX_BLOQUEO_NO_DISPONIBLE")
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    os.set_inheritable(fd, True)
-    os.execv("/bin/bash", ["/bin/bash", sys.argv[2], "--con-bloqueo"])
-except BlockingIOError:
-    sys.exit("NUVEX_INSTALACION_EN_CURSO")
-except OSError:
-    sys.exit("NUVEX_BLOQUEO_NO_DISPONIBLE")
-' "$INSTALL_LOCK" "$0"
+# Bloqueo del núcleo (flock) sobre un archivo estable, el mismo que usaban las
+# versiones anteriores. Lo toma perl en el descriptor 9, que es de este
+# instalador y de sus órdenes: dura hasta que termina el último, aunque se
+# interrumpa. Con lockf se soltaría si terminara solo el lockf que lo lanza.
+[ -e "$INSTALL_LOCK" ] || [ -L "$INSTALL_LOCK" ] || (umask 077; : > "$INSTALL_LOCK") 2>/dev/null || true
+lock_status=1
+if [ ! -L "$INSTALL_LOCK" ] && [ -f "$INSTALL_LOCK" ] && { exec 9< "$INSTALL_LOCK"; } 2>/dev/null; then
+  lock_status=0
+  # shellcheck disable=SC2016
+  /usr/bin/env -i /usr/bin/perl -e '
+    open(my $f, "<&=", 9) or exit 1;
+    my @s = stat($f) or exit 1;
+    exit 1 unless -f _ && $s[4] == $> && ($s[2] & 07777) == 0600;
+    exit(flock($f, 2 | 4) ? 0 : $!{EWOULDBLOCK} ? 75 : 1);' || lock_status=$?
 fi
+case "$lock_status" in
+  0) ;;
+  75) printf 'NUVEX_INSTALACION_EN_CURSO\n' >&2; exit 1 ;;
+  *) printf 'NUVEX_BLOQUEO_NO_DISPONIBLE\n' >&2; exit 1 ;;
+esac
 # --- fin del bloqueo de instalación ---
 [ -d "$STAGE" ] && [ ! -L "$STAGE" ] || exit 1
 ROOT_STAGE=$(mktemp -d /private/var/tmp/nuvex-stage.XXXXXX)
@@ -895,9 +895,9 @@ cmd_connect() {
     # `--intento ID` identifica el intento para poder cancelarlo con `stop`.
     if [ "${3:-}" = '--intento' ]; then
       valid_attempt "${4:-}" || die "identificador de intento no válido"
-      "$PYTHON" "$CONNECT_TOOL" "$HELPER" "$p" app "$4"
+      config connect "$HELPER" "$p" app "$4"
     else
-      "$PYTHON" "$CONNECT_TOOL" "$HELPER" "$p" app
+      config connect "$HELPER" "$p" app
     fi
   else
     # Desde Nuvex 4 las contraseñas están cifradas en el almacén de la app y
@@ -907,7 +907,7 @@ cmd_connect() {
       die "las contraseñas de Nuvex están cifradas en la app; conecta con «nuvex conectar» o desde la app"
     password=$(security find-generic-password -s "$(profile_keychain "$p")" -a "$(profile "$p" username)" -w) || die "falta la contraseña en el Llavero"
     [ -n "$password" ] || die "contraseña vacía"
-    printf '%s\n' "$password" | "$PYTHON" "$CONNECT_TOOL" "$HELPER" "$p" terminal
+    printf '%s\n' "$password" | config connect "$HELPER" "$p" terminal
   fi
   unset password
   printf 'conectada\n'

@@ -130,7 +130,7 @@ struct InterfazChecks {
         precondition(!generico.detalle.contains("perfil desactivado"))
         precondition(Fallo.interpretar("").detalle.contains("registro"))
 
-        // Validación con las mismas reglas que nuvexconfig.py.
+        // Validación con las mismas reglas que nuvex-config.
         for valido in ["vpn.empresa.com", "vpn.empresa.com:443", "https://vpn.empresa.com:10443/", "[fe80::1]:443"] {
             precondition(Validacion.servidorValido(valido), valido)
         }

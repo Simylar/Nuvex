@@ -76,7 +76,9 @@ extension VPNModel {
                     fh.readabilityHandler = nil
                     return
                 }
-                let texto = String(data: d, encoding: .utf8) ?? ""
+                // Una lectura puede cortar una letra acentuada por la mitad: no
+                // debe perderse el resto, donde puede venir la petición de código.
+                let texto = String(decoding: d, as: UTF8.self)
                 let necesitaCodigo = acumulado.anadir(texto)
                 guard necesitaCodigo else { return }
                 Task { @MainActor in

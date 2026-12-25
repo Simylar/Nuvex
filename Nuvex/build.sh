@@ -69,7 +69,7 @@ else
   if [ -f "$ENGINE_DIR/Makefile" ]; then
     make -C "$ENGINE_DIR" distclean >/dev/null 2>&1 || rm -f "$ENGINE_DIR/Makefile"
   fi
-  if [ ! -x "$ENGINE_DIR/configure" ]; then
+  if [ ! -x "$ENGINE_DIR/configure" ] || [ "$ENGINE_DIR/configure.ac" -nt "$ENGINE_DIR/configure" ]; then
     (cd "$ENGINE_DIR" && ./autogen.sh)
   fi
   (cd "$ENGINE_DIR" && MACOSX_DEPLOYMENT_TARGET="$MACOS_MINIMO" \
@@ -127,8 +127,7 @@ for biblioteca in libssl.3.dylib libcrypto.3.dylib; do
   [ -n "$ANTERIOR" ] || { echo "El sondeo no enlaza con $biblioteca" >&2; exit 1; }
   install_name_tool -change "$ANTERIOR" "@loader_path/$biblioteca" "$SONDEO" 2>/dev/null
 done
-codesign --force --sign - "$SONDEO"
-cp "$ROOT/nuvexctl.sh" "$ROOT/nuvexconfig.py" "$ROOT/nuvexconnect.py" "$APP/Contents/Resources/"
+cp "$ROOT/nuvexctl.sh" .build/release/nuvex-config "$APP/Contents/Resources/"
 cp scripts/install_helper.applescript "$APP/Contents/Resources/"
 cp Resources/nuvex_mark.svg Resources/nuvex_logo.svg Resources/nuvex_wordmark.svg "$APP/Contents/Resources/"
 for extra in Resources/nuvex-vpn-SKILL.md; do
@@ -225,7 +224,19 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null
 # como recursos con su firma ad hoc estable.
 # Ningún binario puede exigir un macOS posterior al que declara la app.
 verificar_minimo_de_app "$APP" || { echo "La app no cumple su macOS mínimo ($MACOS_MINIMO)" >&2; exit 1; }
-codesign --force --sign "$FIRMA" "$APP"
+# Entorno reforzado: macOS ignora DYLD_INSERT_LIBRARIES y no deja depurar estos
+# procesos, que manejan contraseñas y códigos. Sparkle y OpenSSL no llevan un
+# equipo de Apple, así que solo quienes los cargan omiten esa comprobación.
+# openfortivpn conserva su firma: el ayudante fija su hash y sudo ya limpia el
+# entorno.
+RECURSOS="$APP/Contents/Resources"
+codesign --force --options runtime --sign - "$RECURSOS/nuvex-config" "$RECURSOS/bin/nuvex"
+codesign --force --options runtime --entitlements Resources/bibliotecas.entitlements --sign - "$SONDEO"
+codesign --force --options runtime --entitlements Resources/bibliotecas.entitlements --sign "$FIRMA" "$APP"
+for binario in "$APP" "$RECURSOS/nuvex-config" "$RECURSOS/bin/nuvex" "$SONDEO"; do
+  [[ "$(codesign -dv "$binario" 2>&1)" =~ flags=0x[0-9a-f]+\([a-z,-]*runtime ]] \
+    || { echo "Falta el entorno reforzado en $binario" >&2; exit 1; }
+done
 codesign --verify --strict "$APP"
 printf 'Lista: %s/%s · %s (%s) · firma: %s · motor: %s\n' "$(pwd)" "$APP" "$VERSION" "$BUILD_NUMBER" \
   "$([ "$FIRMA" = - ] && echo 'ad hoc' || echo "$FIRMA")" "$(shasum -a 256 "$APP/Contents/Resources/openfortivpn" | cut -c1-12)"

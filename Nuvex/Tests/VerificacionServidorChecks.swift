@@ -285,7 +285,7 @@ struct VerificacionServidorChecks {
         precondition(sistema?.cert?.aceptado == false && sistema?.fortinet == nil)
         precondition(sondeo.argumentos(host: "h", puerto: 1, trust: "sha256:corta") == nil)
         precondition(sondeo.argumentos(host: "h", puerto: 1, trust: "otro") == nil)
-        // «bundle» ya no existe: nuvexconfig.py lo convierte antes de llegar aquí.
+        // «bundle» ya no existe: nuvex-config lo convierte antes de llegar aquí.
         precondition(sondeo.argumentos(host: "h", puerto: 1, trust: "bundle") == nil)
         precondition(sondeo.argumentos(host: "h", puerto: 1, trust: "intermediate:no-es-base64") == nil)
 

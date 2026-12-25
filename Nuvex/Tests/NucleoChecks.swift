@@ -131,6 +131,9 @@ struct NucleoChecks {
         precondition(bloqueada.soloLectura != nil, "un error de lectura no equivale a una instalación nueva")
         precondition(!bloqueada.modificar { $0.autorizarCapacidades() }, "no sobrescribir ajustes que no se pudieron leer")
 
+        // Cada línea del registro lleva la fecha, sin depender del idioma.
+        precondition(Log.marca(Date(timeIntervalSince1970: 1_798_189_507), zona: TimeZone(identifier: "UTC")!)
+            == "2026-12-25 09:05:07")
         // El registro conserva una sola generación y no crece sin límite.
         let registro = base.appendingPathComponent("Nuvex.log").path
         try Data(repeating: 0x61, count: 32).write(to: URL(fileURLWithPath: registro))

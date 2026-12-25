@@ -22,11 +22,19 @@ enum Log {
 
     static func escribir(_ mensaje: String) {
         cerrojo.lock(); defer { cerrojo.unlock() }
-        let linea = "\(Date().formatted(date: .omitted, time: .standard)) \(mensaje)\n"
+        let linea = "\(marca(Date())) \(mensaje)\n"
         guard let datos = linea.data(using: .utf8) else { return }
         rotarSiNecesario(ruta, maximo: maximo)
         guard prepararArchivo(), let fh = FileHandle(forWritingAtPath: ruta) else { return }
         fh.seekToEndOfFile(); fh.write(datos); try? fh.close()
+    }
+
+    /// Fecha y hora locales, siempre «2026-12-25 09:05:07»: sin la fecha no se
+    /// sabe de qué día es una línea, y el idioma de la Mac no cambia el formato.
+    static func marca(_ fecha: Date, zona: TimeZone = .current) -> String {
+        let formato = Date.ISO8601FormatStyle(timeZone: zona).year().month().day()
+            .dateTimeSeparator(.space).time(includingFractionalSeconds: false)
+        return fecha.formatted(formato)
     }
 
     /// Conserva una generación para que el registro no crezca indefinidamente.

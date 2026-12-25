@@ -24,6 +24,13 @@ permisos="$(codesign -d --entitlements - "$APP" 2>/dev/null | grep -o 'com\.appl
 [ "$permisos" = com.apple.security.cs.disable-library-validation ] \
   || { echo "Permisos inesperados en la app: $permisos" >&2; exit 1; }
 
+# macOS solo hace cumplir el entorno reforzado con la protección del sistema
+# (SIP) activa. Hay ejecutores de CI que la tienen desactivada: allí se comprueba
+# la firma, no el rechazo, y se dice. Con SIP activa todo es obligatorio.
+sip="$(csrutil status 2>/dev/null || true)"
+rechaza=true
+case "$sip" in *'status: disabled'*) rechaza=false ;; esac
+
 cat > "$tmp/ajena.c" <<'C'
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,7 +50,7 @@ intentar() {
 }
 intentar "$tmp/control" || { echo "La biblioteca de prueba no funciona" >&2; exit 1; }
 rechazar() {
-  if intentar "$@"; then echo "Cargó una biblioteca ajena: $1" >&2; exit 1; fi
+  if intentar "$@" && $rechaza; then echo "Cargó una biblioteca ajena: $1" >&2; exit 1; fi
   # Tiene que haberse ejecutado: su salida lo demuestra.
   grep -q "$esperado" "$tmp/salida" || { echo "No se ejecutó $1" >&2; cat "$tmp/salida" >&2; exit 1; }
 }
@@ -66,5 +73,9 @@ codesign --force --options runtime --entitlements "$ROOT/Nuvex/Resources/bibliot
 "$tmp/cargar" "$SPARKLE" || { echo "Sparkle no se carga con el entorno reforzado" >&2; exit 1; }
 cp "$tmp/cargar" "$tmp/sin-permiso"
 codesign --force --options runtime --sign - "$tmp/sin-permiso" 2>/dev/null
-if "$tmp/sin-permiso" "$SPARKLE"; then echo "El permiso de bibliotecas ya no hace falta" >&2; exit 1; fi
-echo "Entorno reforzado: correcto"
+if "$tmp/sin-permiso" "$SPARKLE" && $rechaza; then echo "El permiso de bibliotecas ya no hace falta" >&2; exit 1; fi
+if $rechaza; then
+  echo "Entorno reforzado: correcto"
+else
+  echo "Entorno reforzado: firma correcta; rechazo sin comprobar porque SIP está desactivada en esta máquina"
+fi
